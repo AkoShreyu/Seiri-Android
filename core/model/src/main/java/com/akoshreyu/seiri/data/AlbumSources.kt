@@ -24,6 +24,11 @@ object AlbumSources {
 
     fun folder(path: String): String = FOLDER_PREFIX + FolderRules.normalizeFolderPath(path)
 
+    fun folderPath(key: String): String? {
+        if (!key.startsWith(FOLDER_PREFIX)) return null
+        return FolderRules.normalizeFolderPath(key.removePrefix(FOLDER_PREFIX)).takeIf { it.isNotEmpty() }
+    }
+
     fun titleOf(
         key: String,
         volumes: List<VolumeRoot> = emptyList(),

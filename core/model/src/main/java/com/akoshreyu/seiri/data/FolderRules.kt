@@ -56,6 +56,18 @@ object FolderRules {
         return SqlSelection(clauses.joinToString(" AND "), args)
     }
 
+    /** Files whose immediate parent is [folder]. Nested directories are excluded. */
+    fun directChildrenSelection(dataColumn: String, folder: String): SqlSelection {
+        val escaped = escapeLike(normalizeFolderPath(folder))
+        return SqlSelection(
+            "$dataColumn LIKE ? ESCAPE '\\' AND $dataColumn NOT LIKE ? ESCAPE '\\'",
+            listOf("$escaped/%", "$escaped/%/%"),
+        )
+    }
+
+    /** LIKE pattern matching everything under [folder], with `%`, `_`, and `\` escaped. */
+    fun likePrefix(folder: String): String = escapeLike(normalizeFolderPath(folder)) + "/%"
+
     private fun escapeLike(literal: String): String = buildString(literal.length) {
         for (character in literal) {
             if (character == '\\' || character == '%' || character == '_') append('\\')
