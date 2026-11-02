@@ -1,42 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Seiri Gallery</string>
-    <string name="permissions_title">Permissions</string>
-    <string name="permissions_intro">Seiri Gallery reads photos and videos stored on this device. All files access is required. Media management is recommended so Seiri can favourite, trash, and restore items without a confirmation prompt each time.</string>
-    <string name="permission_all_files">All files access</string>
-    <string name="permission_all_files_detail">Required. Lets Seiri list every photo and video, including folders outside the default media folders.</string>
-    <string name="permission_media">Media management</string>
-    <string name="permission_media_detail">Recommended. Lets Seiri favourite, trash, and restore items without a confirmation prompt each time.</string>
-    <string name="permission_granted">Granted</string>
-    <string name="permission_missing">Not granted</string>
-    <string name="permission_grant">Grant</string>
-    <string name="permission_continue">Continue</string>
-    <string name="permission_settings_unavailable">Could not open system settings for this permission.</string>
-    <string name="menu_hidden_folders">Hidden folders</string>
-    <string name="shortcut_all">All</string>
-    <string name="shortcut_favorites">Favorites</string>
-    <string name="shortcut_trash">Trash</string>
-    <string name="empty_library">No photos or videos yet.</string>
-    <string name="empty_albums">No albums.</string>
-    <string name="action_hide">Hide</string>
-    <string name="action_pin">Pin</string>
-    <string name="action_unpin">Unpin</string>
-    <string name="action_unhide">Unhide</string>
-    <string name="hidden_empty">No hidden folders.</string>
-    <string name="hidden_title">Hidden folders</string>
-    <string name="back">Back</string>
-    <string name="more">More</string>
-    <string name="play">Play</string>
-    <string name="video_no_player">No app on this device can open this video.</string>
-    <string name="album_empty">This album is empty.</string>
-    <string name="cd_photo_item">Photo %1$s</string>
-    <string name="cd_video_item">Video %1$s, duration %2$s</string>
-    <string name="cd_open">Open %1$s</string>
-    <string name="cd_album_actions">Album actions</string>
-    <string name="loading">Loading media</string>
-    <string name="internal_storage">Internal storage</string>
-    <plurals name="item_count">
-        <item quantity="one">%d item</item>
-        <item quantity="other">%d items</item>
-    </plurals>
 </resources>

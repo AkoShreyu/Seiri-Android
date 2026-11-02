@@ -1,13 +1,21 @@
 # Seiri Gallery
 
-Android gallery for photos and videos already stored on the device. This phase lists albums, opens a folder (plus All, Favorites, and Trash), and shows a viewer. Images pinch-zoom. Videos open in an external player.
+Android gallery for photos and videos already stored on the device. Albums, a folder grid, and a viewer are backed by a local Room tag index. Sidecar files (`photo.jpg` next to `photo.txt`) are parsed into ratings, characters, and general tags. Images pinch-zoom. Videos open in an external player.
 
-The app needs Android 15 (API 35) or newer. All files access is required. Media management is recommended so system favorite and trash flags stay visible.
+The app needs Android 15 (API 35) or newer. All files access and media management are both required.
+
+Modules:
+
+- `:core:model` and `:core:tags` are plain Kotlin (folder rules, sidecar parser and writer).
+- `:core:data` is Room, MediaStore, and the indexer.
+- `:core:ui` is the theme and shared composables.
+- `:feature:albums`, `:feature:album`, `:feature:viewer`, `:feature:onboarding`, and `:feature:settings` are the screens.
 
 ## Build
 
 ```
-./gradlew assembleDebug testDebugUnitTest lint
+source ~/.android-env
+./gradlew assembleRelease assembleDebug testDebugUnitTest lint
 ```
 
 Screenshot goldens are recorded with `./gradlew recordRoborazziDebug`.

@@ -1,3 +1,12 @@
+/*
+ * Copyright (C) 2026 AkoShreyu
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ */
+
 package com.akoshreyu.seiri.ui
 
 import android.os.Environment
@@ -22,6 +31,7 @@ import com.akoshreyu.seiri.ui.hidden.HiddenFoldersScreen
 import com.akoshreyu.seiri.ui.home.AlbumsHomeScreen
 import com.akoshreyu.seiri.ui.permissions.PermissionsScreen
 import com.akoshreyu.seiri.ui.permissions.permissionsViewModel
+import com.akoshreyu.seiri.ui.settings.SettingsScreen
 import com.akoshreyu.seiri.ui.viewer.ViewerScreen
 
 @Composable
@@ -43,13 +53,13 @@ fun SeiriNavHost(modifier: Modifier = Modifier) {
     LaunchedEffect(access.allFiles, access.mediaManagement) {
         val onPermissions = navController.currentDestination?.hasRoute<PermissionsRoute>() == true
         when {
-            !access.allFiles && !onPermissions -> {
+            !access.ready && !onPermissions -> {
                 navController.navigate(PermissionsRoute) {
                     popUpTo(navController.graph.id) { inclusive = true }
                     launchSingleTop = true
                 }
             }
-            access.allFiles && access.mediaManagement && onPermissions -> {
+            access.ready && onPermissions -> {
                 navController.navigate(AlbumsRoute) {
                     popUpTo<PermissionsRoute> { inclusive = true }
                     launchSingleTop = true
@@ -77,12 +87,16 @@ fun SeiriNavHost(modifier: Modifier = Modifier) {
             AlbumsHomeScreen(
                 onOpenAlbum = { key -> navController.navigate(AlbumRoute(key)) },
                 onOpenHiddenFolders = { navController.navigate(HiddenFoldersRoute) },
+                onOpenSettings = { navController.navigate(SettingsRoute) },
                 overflowExpanded = overflowExpanded.value,
                 onOverflowExpandedChange = { overflowExpanded.value = it },
             )
         }
         composable<HiddenFoldersRoute> {
             HiddenFoldersScreen(onBack = { navController.popBackStack() })
+        }
+        composable<SettingsRoute> {
+            SettingsScreen(onBack = { navController.popBackStack() })
         }
         composable<AlbumRoute> { entry ->
             val route = entry.toRoute<AlbumRoute>()

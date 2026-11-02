@@ -26,12 +26,15 @@ import androidx.compose.ui.test.performTouchInput
 import com.akoshreyu.seiri.data.Album
 import com.akoshreyu.seiri.data.AlbumSources
 import com.akoshreyu.seiri.data.AlbumTitle
+import com.akoshreyu.seiri.data.IndexStatus
 import com.akoshreyu.seiri.data.MediaItem
 import com.akoshreyu.seiri.ui.album.AlbumContent
 import com.akoshreyu.seiri.ui.album.AlbumUiState
 import com.akoshreyu.seiri.ui.home.AlbumsHomeContent
 import com.akoshreyu.seiri.ui.home.AlbumsHomeUiState
 import com.akoshreyu.seiri.ui.home.ShortcutUi
+import com.akoshreyu.seiri.ui.permissions.PermissionsContent
+import com.akoshreyu.seiri.ui.permissions.PermissionsUiState
 import com.akoshreyu.seiri.ui.viewer.ViewerContent
 import com.github.takahirom.roborazzi.captureRoboImage
 import org.junit.Assert.assertEquals
@@ -74,6 +77,18 @@ class GalleryScreenshotTest {
     fun viewerImage_dark() = captureViewerImage(dark = true)
 
     @Test
+    fun permissions_light() = capturePermissions(dark = false, ready = false)
+
+    @Test
+    fun permissions_dark() = capturePermissions(dark = true, ready = true)
+
+    @Test
+    fun albumsHome_indexing_light() = captureIndexing(dark = false)
+
+    @Test
+    fun albumsHome_indexing_dark() = captureIndexing(dark = true)
+
+    @Test
     fun albumCardMenuHidesAndPins() {
         var hidden: String? = null
         var pinned: String? = null
@@ -92,6 +107,8 @@ class GalleryScreenshotTest {
                     onTogglePin = { pinned = it },
                     onHide = { hidden = it },
                     onOpenHiddenFolders = {},
+                    onOpenSettings = {},
+                    onRefresh = {},
                     thumbnail = { item, modifier -> Swatch(item, modifier) },
                 )
             }
@@ -122,6 +139,8 @@ class GalleryScreenshotTest {
                     onTogglePin = {},
                     onHide = {},
                     onOpenHiddenFolders = {},
+                    onOpenSettings = {},
+                    onRefresh = {},
                     thumbnail = { item, modifier -> Swatch(item, modifier) },
                 )
             }
@@ -141,6 +160,7 @@ class GalleryScreenshotTest {
                         title = AlbumTitle.Folder("Camera"),
                         loading = false,
                         items = albumItems(),
+                        totalSizeBytes = albumItems().sumOf { it.sizeBytes },
                     ),
                     onBack = {},
                     onOpenItem = {},
@@ -149,8 +169,12 @@ class GalleryScreenshotTest {
             }
         }
         rule.onNodeWithText("Camera").assertIsDisplayed()
+        rule.onNodeWithText("8.0 MB · 8 items").assertIsDisplayed()
         rule.onNodeWithText("1:05").assertIsDisplayed()
         rule.onNodeWithText("1:02:03").assertIsDisplayed()
+        rule.onNodeWithText("15").assertIsDisplayed()
+        rule.onAllNodesWithContentDescription("Tagged", useUnmergedTree = true).assertCountEquals(6)
+        rule.onAllNodesWithContentDescription("Untagged", useUnmergedTree = true).assertCountEquals(2)
         rule.waitForIdle()
         rule.onRoot().captureRoboImage()
     }
@@ -209,6 +233,7 @@ class GalleryScreenshotTest {
     private fun homeState(): AlbumsHomeUiState {
         val camera = folderAlbum("/storage/emulated/0/DCIM/Camera", "Camera", count = 12, coverId = 1)
         val screenshots = folderAlbum("/storage/emulated/0/Pictures/Screenshots", "Screenshots", count = 4, coverId = 2)
+            .copy(untaggedCount = 4)
         val vacation = folderAlbum("/storage/emulated/0/Pictures/Vacation", "Vacation", count = 30, coverId = 3)
         val cats = folderAlbum("/storage/emulated/0/Pictures/Cats", "Cats", count = 8, coverId = 4)
         return AlbumsHomeUiState(
@@ -243,6 +268,71 @@ class GalleryScreenshotTest {
         media(8, "/storage/emulated/0/DCIM/Camera/IMG_095.jpg", taken = 30, video = false, duration = 0),
     )
 
+    private fun capturePermissions(dark: Boolean, ready: Boolean) {
+        var continued = false
+        var grantedAll = false
+        var grantedMedia = false
+        val state = if (ready) {
+            PermissionsUiState(allFiles = true, mediaManagement = true)
+        } else {
+            PermissionsUiState(allFiles = true, mediaManagement = false)
+        }
+        rule.setContent {
+            SeiriTheme(darkTheme = dark) {
+                PermissionsContent(
+                    state = state,
+                    snackbarHostState = remember { SnackbarHostState() },
+                    onGrantAllFiles = { grantedAll = true },
+                    onGrantMedia = { grantedMedia = true },
+                    onContinue = { continued = true },
+                )
+            }
+        }
+        rule.onNodeWithText("All files access").assertIsDisplayed()
+        rule.onNodeWithText("Media management").assertIsDisplayed()
+        rule.onNodeWithText("Required. Lets Seiri list every photo and video and read the tag files saved beside them.").assertIsDisplayed()
+        if (ready) {
+            rule.onNodeWithText("Continue").assertIsDisplayed().performClick()
+            assertEquals(true, continued)
+        } else {
+            rule.onAllNodesWithText("Continue").assertCountEquals(0)
+            rule.onAllNodesWithText("Grant")[1].performClick()
+            assertEquals(true, grantedMedia)
+            assertEquals(false, grantedAll)
+        }
+        rule.waitForIdle()
+        rule.onRoot().captureRoboImage()
+    }
+
+    private fun captureIndexing(dark: Boolean) {
+        rule.setContent {
+            SeiriTheme(darkTheme = dark) {
+                AlbumsHomeContent(
+                    state = homeState().copy(
+                        indexStatus = IndexStatus(indexed = 4120, total = 9372, running = true, firstScan = true),
+                        showUntaggedCounts = true,
+                    ),
+                    overflowExpanded = false,
+                    onOverflowExpandedChange = {},
+                    onOpenShortcut = {},
+                    onOpenAlbum = {},
+                    onOpenMenu = {},
+                    onDismissMenu = {},
+                    onTogglePin = {},
+                    onHide = {},
+                    onOpenHiddenFolders = {},
+                    onOpenSettings = {},
+                    onRefresh = {},
+                    thumbnail = { item, modifier -> Swatch(item, modifier) },
+                )
+            }
+        }
+        rule.onNodeWithText("4,120 of 9,372 indexed").assertIsDisplayed()
+        rule.onNodeWithText("4 untagged").assertIsDisplayed()
+        rule.waitForIdle()
+        rule.onRoot().captureRoboImage()
+    }
+
     private fun media(id: Long, path: String, taken: Long, video: Boolean, duration: Long) = MediaItem(
         id = id,
         path = path,
@@ -254,6 +344,9 @@ class GalleryScreenshotTest {
         isFavorite = false,
         isTrashed = false,
         contentUri = "content://media/external/file/$id",
+        sizeBytes = 1024L * 1024L,
+        hasSidecar = id % 4 != 0L,
+        tagCount = if (id % 4 == 0L) 0 else (id * 3).toInt(),
     )
 }
 

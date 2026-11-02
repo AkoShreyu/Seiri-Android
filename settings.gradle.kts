@@ -6,4 +6,10 @@ include(
     ":core:model",
     ":core:tags",
     ":core:data",
+    ":core:ui",
+    ":feature:albums",
+    ":feature:album",
+    ":feature:viewer",
+    ":feature:onboarding",
+    ":feature:settings",
 )

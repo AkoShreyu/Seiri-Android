@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="gallery_title">Seiri Gallery</string>
+    <string name="back">Back</string>
+    <string name="loading">Loading media</string>
+    <string name="shortcut_all">All</string>
+    <string name="shortcut_favorites">Favorites</string>
+    <string name="shortcut_trash">Trash</string>
+    <string name="album_empty">This album is empty.</string>
+    <plurals name="item_count">
+        <item quantity="one">%d item</item>
+        <item quantity="other">%d items</item>
+    </plurals>
+</resources>

@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="permissions_title">Permissions</string>
+    <string name="permissions_intro">Seiri Gallery reads photos, videos, and the tag files saved next to them. All files access and media management are both required.</string>
+    <string name="permission_all_files">All files access</string>
+    <string name="permission_all_files_detail">Required. Lets Seiri list every photo and video and read the tag files saved beside them.</string>
+    <string name="permission_media">Media management</string>
+    <string name="permission_media_detail">Required. Lets Seiri favourite, trash, and restore items without a confirmation prompt each time.</string>
+    <string name="permission_granted">Granted</string>
+    <string name="permission_missing">Not granted</string>
+    <string name="permission_grant">Grant</string>
+    <string name="permission_continue">Continue</string>
+    <string name="permission_settings_unavailable">Could not open system settings for this permission.</string>
+</resources>

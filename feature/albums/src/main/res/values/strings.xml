@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="menu_hidden_folders">Hidden folders</string>
+    <string name="menu_settings">Settings</string>
+    <string name="menu_refresh">Refresh library</string>
+    <string name="empty_library">No photos or videos yet.</string>
+    <string name="empty_albums">No albums.</string>
+    <string name="action_hide">Hide</string>
+    <string name="action_pin">Pin</string>
+    <string name="action_unpin">Unpin</string>
+    <string name="cd_open">Open %1$s</string>
+    <string name="cd_album_actions">Album actions</string>
+    <string name="more">More</string>
+    <string name="index_progress">%1$s of %2$s indexed</string>
+    <plurals name="untagged_count">
+        <item quantity="one">%d untagged</item>
+        <item quantity="other">%d untagged</item>
+    </plurals>
+</resources>

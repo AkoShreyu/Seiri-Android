@@ -1,3 +1,12 @@
+/*
+ * Copyright (C) 2026 AkoShreyu
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ */
+
 package com.akoshreyu.seiri
 
 import android.os.Bundle
@@ -6,7 +15,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.CompositionLocalProvider
 import com.akoshreyu.seiri.di.AppContainer
-import com.akoshreyu.seiri.ui.LocalAppContainer
+import com.akoshreyu.seiri.ui.LocalSeiriGraph
 import com.akoshreyu.seiri.ui.SeiriNavHost
 import com.akoshreyu.seiri.ui.SeiriTheme
 
@@ -18,7 +27,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         container = (application as SeiriApplication).container
         setContent {
-            CompositionLocalProvider(LocalAppContainer provides container) {
+            CompositionLocalProvider(LocalSeiriGraph provides container) {
                 SeiriTheme {
                     SeiriNavHost()
                 }

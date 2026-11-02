@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="hidden_empty">No hidden folders.</string>
+    <string name="hidden_title">Hidden folders</string>
+    <string name="action_unhide">Unhide</string>
+    <string name="settings_title">Settings</string>
+    <string name="settings_untagged">Show untagged counts</string>
+    <string name="settings_untagged_detail">Show how many items in each album have no tag file.</string>
+</resources>
