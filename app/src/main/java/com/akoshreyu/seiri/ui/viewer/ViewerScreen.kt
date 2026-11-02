@@ -22,7 +22,7 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -224,12 +224,11 @@ fun ViewerContent(
         snackbarHostState = snackbarHostState,
         onBack = onBack,
         modifier = modifier,
-    ) { innerPadding ->
+    ) { _ ->
         HorizontalPager(
             state = pagerState,
             modifier = Modifier
                 .fillMaxSize()
-                .padding(innerPadding)
                 .background(Color.Black),
         ) { page ->
             val item = items[page]
@@ -245,6 +244,10 @@ fun ViewerContent(
                         modifier = Modifier
                             .align(Alignment.Center)
                             .size(72.dp),
+                        colors = IconButtonDefaults.filledIconButtonColors(
+                            containerColor = Color.Black.copy(alpha = 0.55f),
+                            contentColor = Color.White,
+                        ),
                     ) {
                         Icon(
                             imageVector = Icons.Filled.PlayArrow,
@@ -278,15 +281,26 @@ private fun ViewerScaffold(
             if (showChrome) {
                 TopAppBar(
                     title = {
-                        Text(text = title, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(
+                            text = title,
+                            color = Color.White,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                     },
                     navigationIcon = {
                         IconButton(onClick = onBack) {
-                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.back))
+                            Icon(
+                                Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = stringResource(R.string.back),
+                                tint = Color.White,
+                            )
                         }
                     },
                     colors = TopAppBarDefaults.topAppBarColors(
-                        containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
+                        containerColor = Color.Black.copy(alpha = 0.72f),
+                        titleContentColor = Color.White,
+                        navigationIconContentColor = Color.White,
                     ),
                 )
             }

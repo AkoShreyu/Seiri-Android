@@ -29,7 +29,6 @@ data class MediaLibrary(
     val loading: Boolean = true,
     val items: List<MediaItem> = emptyList(),
     val albums: List<Album> = emptyList(),
-    val hiddenFolders: List<String> = emptyList(),
     val pinnedPaths: List<String> = emptyList(),
 )
 
@@ -117,7 +116,6 @@ class MediaRepository(
             loading = false,
             items = items,
             albums = albums,
-            hiddenFolders = snapshot.hiddenFolders.toList().sorted(),
             pinnedPaths = snapshot.pinnedPaths,
         )
     }
@@ -143,15 +141,10 @@ class MediaRepository(
         cursor.use { rows ->
             val idIndex = rows.getColumnIndexOrThrow(MediaStore.Files.FileColumns._ID)
             val dataIndex = rows.getColumnIndexOrThrow(MediaStore.MediaColumns.DATA)
-            val relativeIndex = rows.getColumnIndexOrThrow(MediaStore.MediaColumns.RELATIVE_PATH)
-            val bucketIndex = rows.getColumnIndexOrThrow(MediaStore.MediaColumns.BUCKET_DISPLAY_NAME)
             val nameIndex = rows.getColumnIndexOrThrow(MediaStore.MediaColumns.DISPLAY_NAME)
             val mimeIndex = rows.getColumnIndexOrThrow(MediaStore.MediaColumns.MIME_TYPE)
             val takenIndex = rows.getColumnIndexOrThrow(MediaStore.MediaColumns.DATE_TAKEN)
             val modifiedIndex = rows.getColumnIndexOrThrow(MediaStore.MediaColumns.DATE_MODIFIED)
-            val sizeIndex = rows.getColumnIndexOrThrow(MediaStore.MediaColumns.SIZE)
-            val widthIndex = rows.getColumnIndexOrThrow(MediaStore.MediaColumns.WIDTH)
-            val heightIndex = rows.getColumnIndexOrThrow(MediaStore.MediaColumns.HEIGHT)
             val durationIndex = rows.getColumnIndexOrThrow(MediaStore.MediaColumns.DURATION)
             val favoriteIndex = rows.getColumnIndexOrThrow(MediaStore.MediaColumns.IS_FAVORITE)
             val trashedIndex = rows.getColumnIndexOrThrow(MediaStore.MediaColumns.IS_TRASHED)
@@ -168,15 +161,10 @@ class MediaRepository(
                 items += MediaItem(
                     id = id,
                     path = path,
-                    relativePath = rows.optionalString(relativeIndex).orEmpty(),
-                    bucketName = rows.optionalString(bucketIndex).orEmpty(),
                     displayName = displayName,
                     mimeType = mime,
                     dateTakenMillis = rows.optionalLong(takenIndex),
                     dateModifiedMillis = modifiedSeconds * 1000L,
-                    sizeBytes = rows.optionalLong(sizeIndex),
-                    width = rows.optionalInt(widthIndex),
-                    height = rows.optionalInt(heightIndex),
                     durationMillis = rows.optionalLong(durationIndex),
                     isFavorite = rows.optionalInt(favoriteIndex) == 1,
                     isTrashed = rows.optionalInt(trashedIndex) == 1,
@@ -205,15 +193,10 @@ class MediaRepository(
         val PROJECTION = arrayOf(
             MediaStore.Files.FileColumns._ID,
             MediaStore.MediaColumns.DATA,
-            MediaStore.MediaColumns.RELATIVE_PATH,
-            MediaStore.MediaColumns.BUCKET_DISPLAY_NAME,
             MediaStore.MediaColumns.DISPLAY_NAME,
             MediaStore.MediaColumns.MIME_TYPE,
             MediaStore.MediaColumns.DATE_TAKEN,
             MediaStore.MediaColumns.DATE_MODIFIED,
-            MediaStore.MediaColumns.SIZE,
-            MediaStore.MediaColumns.WIDTH,
-            MediaStore.MediaColumns.HEIGHT,
             MediaStore.MediaColumns.DURATION,
             MediaStore.MediaColumns.IS_FAVORITE,
             MediaStore.MediaColumns.IS_TRASHED,

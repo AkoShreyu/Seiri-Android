@@ -16,6 +16,7 @@ import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.longClick
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -65,6 +66,12 @@ class GalleryScreenshotTest {
 
     @Test
     fun viewer_dark() = captureViewer(dark = true)
+
+    @Test
+    fun viewerImage_light() = captureViewerImage(dark = false)
+
+    @Test
+    fun viewerImage_dark() = captureViewerImage(dark = true)
 
     @Test
     fun albumCardMenuHidesAndPins() {
@@ -175,6 +182,30 @@ class GalleryScreenshotTest {
         assertEquals(video.id, playedId)
     }
 
+    private fun captureViewerImage(dark: Boolean) {
+        val image = albumItems().first { !it.isVideo }
+        rule.setContent {
+            SeiriTheme(darkTheme = dark) {
+                ViewerContent(
+                    items = listOf(image),
+                    loading = false,
+                    initialIndex = 0,
+                    chromeVisible = true,
+                    snackbarHostState = remember { SnackbarHostState() },
+                    onToggleChrome = {},
+                    onBack = {},
+                    onPlay = {},
+                    thumbnail = { item, modifier -> Swatch(item, modifier) },
+                    image = { item, modifier, _ -> Swatch(item, modifier) },
+                )
+            }
+        }
+        rule.onAllNodesWithText(image.displayName).assertCountEquals(2)
+        rule.onAllNodesWithContentDescription("Play").assertCountEquals(0)
+        rule.waitForIdle()
+        rule.onRoot().captureRoboImage()
+    }
+
     private fun homeState(): AlbumsHomeUiState {
         val camera = folderAlbum("/storage/emulated/0/DCIM/Camera", "Camera", count = 12, coverId = 1)
         val screenshots = folderAlbum("/storage/emulated/0/Pictures/Screenshots", "Screenshots", count = 4, coverId = 2)
@@ -215,15 +246,10 @@ class GalleryScreenshotTest {
     private fun media(id: Long, path: String, taken: Long, video: Boolean, duration: Long) = MediaItem(
         id = id,
         path = path,
-        relativePath = "DCIM/Camera/",
-        bucketName = "Camera",
         displayName = path.substringAfterLast('/'),
         mimeType = if (video) "video/mp4" else "image/jpeg",
         dateTakenMillis = taken,
         dateModifiedMillis = taken,
-        sizeBytes = 1000 + id,
-        width = 100,
-        height = 100,
         durationMillis = duration,
         isFavorite = false,
         isTrashed = false,
