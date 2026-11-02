@@ -9,31 +9,50 @@
 
 package com.akoshreyu.seiri.ui.home
 
+import com.akoshreyu.seiri.data.Album
 import com.akoshreyu.seiri.data.AlbumSources
 import com.akoshreyu.seiri.data.AlbumTitle
-import com.akoshreyu.seiri.data.MediaLibrary
-import com.akoshreyu.seiri.data.newestOrNull
+import com.akoshreyu.seiri.data.IndexStatus
+import com.akoshreyu.seiri.data.LibraryBrowse
 
-internal fun mapLibrary(library: MediaLibrary, menuPath: String?): AlbumsHomeUiState {
-    val nonTrashed = library.items.filter { !it.isTrashed }
-    val favorites = nonTrashed.filter { it.isFavorite }
-    val trashed = library.items.filter { it.isTrashed }
+internal fun mapLibrary(
+    browse: LibraryBrowse,
+    menuPath: String?,
+    indexStatus: IndexStatus = IndexStatus.Idle,
+    untagged: Map<String, Int> = emptyMap(),
+): AlbumsHomeUiState {
+    val albums = applyUntagged(browse.albums, untagged)
     val shortcuts = buildList {
-        add(ShortcutUi(AlbumSources.ALL, AlbumTitle.All, nonTrashed.size, nonTrashed.newestOrNull()))
-        add(ShortcutUi(AlbumSources.FAVORITES, AlbumTitle.Favorites, favorites.size, favorites.newestOrNull()))
-        add(ShortcutUi(AlbumSources.TRASH, AlbumTitle.Trash, trashed.size, trashed.newestOrNull()))
-        for (path in library.pinnedPaths) {
-            val album = library.albums.find { it.path == path } ?: continue
+        add(ShortcutUi(AlbumSources.ALL, AlbumTitle.All, browse.allCount, browse.allCover))
+        add(ShortcutUi(AlbumSources.FAVORITES, AlbumTitle.Favorites, browse.favoritesCount, browse.favoritesCover))
+        add(ShortcutUi(AlbumSources.TRASH, AlbumTitle.Trash, browse.trashCount, browse.trashCover))
+        for (path in browse.pinnedPaths) {
+            val album = albums.find { it.path == path } ?: continue
             add(ShortcutUi(AlbumSources.folder(album.path), AlbumTitle.Folder(album.name), album.count, album.cover))
         }
     }
-    val openMenu = menuPath?.takeIf { path -> library.albums.any { it.path == path } }
+    val openMenu = menuPath?.takeIf { path -> albums.any { it.path == path } }
     return AlbumsHomeUiState(
-        loading = library.loading,
+        loading = browse.loading,
         shortcuts = shortcuts,
-        albums = library.albums,
-        pinnedPaths = library.pinnedPaths.toSet(),
+        albums = albums,
+        pinnedPaths = browse.pinnedPaths.toSet(),
         menuAlbumPath = openMenu,
-        indexStatus = library.indexStatus,
+        indexStatus = indexStatus,
     )
+}
+
+internal fun applyUntagged(albums: List<Album>, untagged: Map<String, Int>): List<Album> {
+    if (untagged.isEmpty()) return albums
+    var changed = false
+    val mapped = albums.map { album ->
+        val count = untagged[album.path]
+        if (count == null || count == album.untaggedCount) {
+            album
+        } else {
+            changed = true
+            album.copy(untaggedCount = count)
+        }
+    }
+    return if (changed) mapped else albums
 }

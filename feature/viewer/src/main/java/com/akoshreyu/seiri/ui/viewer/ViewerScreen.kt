@@ -66,16 +66,14 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.akoshreyu.seiri.viewer.R
 import com.akoshreyu.seiri.ui.R as UiR
-import com.akoshreyu.seiri.data.AlbumSources
 import com.akoshreyu.seiri.data.MediaItem
 import com.akoshreyu.seiri.data.MediaRepository
 import com.akoshreyu.seiri.ui.LocalSeiriGraph
 import com.akoshreyu.seiri.ui.MediaThumbnail
 import com.akoshreyu.seiri.ui.launchIntent
-import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import me.saket.telephoto.zoomable.coil3.ZoomableAsyncImage
 
@@ -86,21 +84,18 @@ data class ViewerUiState(
 
 class ViewerViewModel(
     repository: MediaRepository,
-    private val albumKey: String,
+    albumKey: String,
     val initialIndex: Int,
 ) : ViewModel() {
-    val uiState: StateFlow<ViewerUiState> = repository.library
-        .map { library ->
-            ViewerUiState(
-                loading = library.loading,
-                items = AlbumSources.items(albumKey, library.items),
-            )
+    private val _uiState = MutableStateFlow(ViewerUiState(loading = true, items = emptyList()))
+    val uiState: StateFlow<ViewerUiState> = _uiState.asStateFlow()
+
+    init {
+        viewModelScope.launch {
+            val items = repository.loadAlbum(albumKey)
+            _uiState.value = ViewerUiState(loading = false, items = items)
         }
-        .stateIn(
-            viewModelScope,
-            SharingStarted.WhileSubscribed(5_000),
-            ViewerUiState(loading = true, items = emptyList()),
-        )
+    }
 
     companion object {
         fun factory(
@@ -188,7 +183,7 @@ fun ViewerContent(
     },
     image: @Composable (MediaItem, Modifier, () -> Unit) -> Unit = { item, itemModifier, onClick ->
         ZoomableAsyncImage(
-            model = item.path,
+            model = item.contentUri,
             contentDescription = item.displayName,
             modifier = itemModifier,
             contentScale = ContentScale.Fit,

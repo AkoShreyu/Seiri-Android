@@ -27,6 +27,7 @@ import coil3.SingletonImageLoader
 import coil3.compose.rememberAsyncImagePainter
 import coil3.request.ImageRequest
 import coil3.request.SuccessResult
+import coil3.request.crossfade
 import com.akoshreyu.seiri.data.MediaItem
 
 /** MediaStore URI. A filesystem path decode is cancelled when the next scan batch changes the cover. */
@@ -36,10 +37,11 @@ internal fun thumbnailCacheKey(item: MediaItem): String = "${item.id}:${item.dat
 
 internal fun thumbnailRequest(context: android.content.Context, item: MediaItem): ImageRequest =
     ImageRequest.Builder(context)
-        .data(thumbnailModel(item))
+        .data(MediaStoreThumb(thumbnailModel(item)))
         .size(512)
         .memoryCacheKey(thumbnailCacheKey(item))
         .diskCacheKey(thumbnailCacheKey(item))
+        .crossfade(false)
         .build()
 
 @Composable

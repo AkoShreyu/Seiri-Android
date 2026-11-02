@@ -1,6 +1,6 @@
 # Seiri Gallery
 
-Android gallery for photos and videos already stored on the device. Albums, a folder grid, and a viewer are backed by a local Room tag index. Sidecar files (`photo.jpg` next to `photo.txt`) are parsed into ratings, characters, and general tags. Images pinch-zoom. Videos open in an external player.
+Android gallery for photos and videos already stored on the device. Albums, the photo grid, and the viewer read MediaStore directly, so they open before tagging finishes. A background Room index parses sidecar files (`photo.jpg` next to `photo.txt`) into ratings, characters, and general tags, then fills in badges without blocking scrolling. Images pinch-zoom. Videos open in an external player.
 
 The app needs Android 15 (API 35) or newer. All files access and media management are both required.
 

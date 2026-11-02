@@ -65,6 +65,7 @@ import com.akoshreyu.seiri.data.AlbumTitle
 import com.akoshreyu.seiri.data.FileSize
 import com.akoshreyu.seiri.data.IndexStatus
 import com.akoshreyu.seiri.data.MediaItem
+import com.akoshreyu.seiri.data.LibraryBrowse
 import com.akoshreyu.seiri.data.MediaRepository
 import com.akoshreyu.seiri.data.UserPreferences
 import com.akoshreyu.seiri.ui.LocalSeiriGraph
@@ -103,16 +104,25 @@ class AlbumsViewModel(
     private val menuPath = MutableStateFlow<String?>(null)
 
     val uiState: StateFlow<AlbumsHomeUiState> = combine(
-        repository.library,
+        combine(
+            repository.browse,
+            repository.indexStatus,
+            repository.untaggedCounts,
+            repository.refreshing,
+        ) { browse, status, untagged, refreshing ->
+            HomeInputs(browse, status, untagged, refreshing)
+        },
         menuPath,
         preferences.showUntaggedCounts,
-        repository.refreshing,
-    ) { library, menu, showUntagged, refreshing ->
-        mapLibrary(library, menu).copy(showUntaggedCounts = showUntagged, refreshing = refreshing)
+    ) { inputs, menu, showUntagged ->
+        mapLibrary(inputs.browse, menu, inputs.status, inputs.untagged).copy(
+            showUntaggedCounts = showUntagged,
+            refreshing = inputs.refreshing,
+        )
     }.stateIn(
         viewModelScope,
         SharingStarted.WhileSubscribed(5_000),
-        mapLibrary(repository.library.value, null),
+        mapLibrary(repository.browse.value, null, repository.indexStatus.value, repository.untaggedCounts.value),
     )
 
     fun openMenu(path: String) {
@@ -125,13 +135,12 @@ class AlbumsViewModel(
 
     fun hide(path: String) {
         menuPath.value = null
-        viewModelScope.launch { preferences.hideFolder(path) }
+        repository.hideAlbum(path)
     }
 
     fun togglePin(path: String) {
-        val pinnedNow = repository.library.value.pinnedPaths.any { it == path }
         menuPath.value = null
-        viewModelScope.launch { preferences.setPinned(path, pinned = !pinnedNow) }
+        repository.togglePin(path)
     }
 
     fun refresh() {
@@ -145,6 +154,13 @@ class AlbumsViewModel(
             }
     }
 }
+
+private data class HomeInputs(
+    val browse: LibraryBrowse,
+    val status: IndexStatus,
+    val untagged: Map<String, Int>,
+    val refreshing: Boolean,
+)
 
 @Composable
 fun AlbumsHomeScreen(
@@ -390,7 +406,7 @@ private fun AlbumCard(
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                if (showUntagged) {
+                if (showUntagged && album.untaggedCount >= 0) {
                     Text(
                         text = pluralStringResource(R.plurals.untagged_count, album.untaggedCount, album.untaggedCount),
                         style = MaterialTheme.typography.labelMedium,

@@ -12,8 +12,8 @@ package com.akoshreyu.seiri.ui.home
 import com.akoshreyu.seiri.data.Album
 import com.akoshreyu.seiri.data.AlbumSources
 import com.akoshreyu.seiri.data.IndexStatus
+import com.akoshreyu.seiri.data.LibraryBrowse
 import com.akoshreyu.seiri.data.MediaItem
-import com.akoshreyu.seiri.data.MediaLibrary
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
@@ -28,21 +28,26 @@ class AlbumsHomeMappingTest {
             name = "Twitter",
             count = 500,
             cover = cover,
+            untaggedCount = -1,
         )
         val state = mapLibrary(
-            MediaLibrary(
+            LibraryBrowse(
                 loading = false,
-                items = listOf(cover),
+                allCount = 500,
+                allCover = cover,
                 albums = listOf(album),
-                indexStatus = IndexStatus(indexed = 500, total = 9372, running = true, firstScan = true),
             ),
             menuPath = null,
+            indexStatus = IndexStatus(indexed = 500, total = 9372, running = true, firstScan = true),
+            untagged = mapOf(album.path to 4),
         )
         assertTrue(state.indexStatus.showLine)
         assertEquals(500, state.indexStatus.indexed)
         assertEquals(9372, state.indexStatus.total)
         assertNotNull(state.shortcuts.first { it.key == AlbumSources.ALL }.cover)
+        assertEquals(500, state.shortcuts.first { it.key == AlbumSources.ALL }.count)
         assertEquals(cover.id, state.albums.single().cover.id)
+        assertEquals(4, state.albums.single().untaggedCount)
     }
 
     private fun item(id: Long, path: String) = MediaItem(

@@ -41,7 +41,7 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
-import com.akoshreyu.seiri.data.UserPreferences
+import com.akoshreyu.seiri.data.MediaRepository
 import com.akoshreyu.seiri.settings.R
 import com.akoshreyu.seiri.ui.LocalSeiriGraph
 import com.akoshreyu.seiri.ui.R as UiR
@@ -49,17 +49,16 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
-import kotlinx.coroutines.launch
 
 data class HiddenFolderUi(val path: String, val name: String)
 
 data class HiddenFoldersUiState(val folders: List<HiddenFolderUi>)
 
-class HiddenFoldersViewModel(private val preferences: UserPreferences) : ViewModel() {
-    val uiState: StateFlow<HiddenFoldersUiState> = preferences.libraryPrefs
-        .map { snapshot ->
+class HiddenFoldersViewModel(private val repository: MediaRepository) : ViewModel() {
+    val uiState: StateFlow<HiddenFoldersUiState> = repository.hiddenFolders
+        .map { hidden ->
             HiddenFoldersUiState(
-                folders = snapshot.hiddenFolders
+                folders = hidden
                     .map { path ->
                         HiddenFolderUi(
                             path = path,
@@ -72,12 +71,12 @@ class HiddenFoldersViewModel(private val preferences: UserPreferences) : ViewMod
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), HiddenFoldersUiState(emptyList()))
 
     fun unhide(path: String) {
-        viewModelScope.launch { preferences.unhideFolder(path) }
+        repository.unhideAlbum(path)
     }
 
     companion object {
-        fun factory(preferences: UserPreferences): ViewModelProvider.Factory = viewModelFactory {
-            initializer { HiddenFoldersViewModel(preferences) }
+        fun factory(repository: MediaRepository): ViewModelProvider.Factory = viewModelFactory {
+            initializer { HiddenFoldersViewModel(repository) }
         }
     }
 }
@@ -86,7 +85,7 @@ class HiddenFoldersViewModel(private val preferences: UserPreferences) : ViewMod
 fun HiddenFoldersScreen(onBack: () -> Unit) {
     val graph = LocalSeiriGraph.current
     val viewModel: HiddenFoldersViewModel = viewModel(
-        factory = HiddenFoldersViewModel.factory(graph.preferences),
+        factory = HiddenFoldersViewModel.factory(graph.repository),
     )
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     HiddenFoldersContent(state = state, onBack = onBack, onUnhide = viewModel::unhide)
