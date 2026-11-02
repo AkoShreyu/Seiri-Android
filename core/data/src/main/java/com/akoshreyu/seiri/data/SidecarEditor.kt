@@ -1,0 +1,187 @@
+/*
+ * Copyright (C) 2026 AkoShreyu
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ */
+
+package com.akoshreyu.seiri.data
+
+import androidx.room.withTransaction
+import com.akoshreyu.seiri.data.db.IndexedSidecar
+import com.akoshreyu.seiri.data.db.ItemTagEntity
+import com.akoshreyu.seiri.data.db.LibraryDao
+import com.akoshreyu.seiri.data.db.SeiriDatabase
+import com.akoshreyu.seiri.data.db.TagEntity
+import com.akoshreyu.seiri.data.db.TagSuggestion
+import com.akoshreyu.seiri.tags.ParsedSidecar
+import com.akoshreyu.seiri.tags.SidecarParser
+import com.akoshreyu.seiri.tags.TagCategory
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.IOException
+
+sealed interface SidecarSaveResult {
+    data class Saved(val parsed: ParsedSidecar, val stat: SidecarStat, val text: String) : SidecarSaveResult
+    data class Conflict(val parsed: ParsedSidecar, val stat: SidecarStat, val text: String) : SidecarSaveResult
+    data object Failed : SidecarSaveResult
+}
+
+data class LoadedSidecar(
+    val text: String?,
+    val parsed: ParsedSidecar,
+    val hasFile: Boolean,
+)
+
+/** Index stamp matches the file currently on disk. */
+fun sidecarMatchesIndex(
+    indexedPath: String?,
+    indexedMtime: Long,
+    indexedSize: Long,
+    stat: SidecarStat,
+): Boolean {
+    val indexedExists = indexedPath != null
+    if (indexedExists != stat.exists) return false
+    if (!stat.exists) return true
+    return indexedMtime == stat.mtimeMillis && indexedSize == stat.sizeBytes
+}
+
+/** LIKE prefix with `%`, `_`, and `\` escaped, then a trailing `%`. */
+fun tagLikePrefix(prefix: String): String = buildString(prefix.length + 1) {
+    for (character in prefix) {
+        if (character == '\\' || character == '%' || character == '_') append('\\')
+        append(character)
+    }
+    append('%')
+}
+
+/**
+ * Writes a sidecar only when its mtime and size still match the Room index, then updates the
+ * item, tags, usage counts, and FTS in one transaction. A failed write leaves both alone.
+ * An external change is reloaded into Room instead of being overwritten.
+ */
+class SidecarEditor(
+    private val database: SeiriDatabase,
+    private val sidecars: SidecarStore,
+    private val gate: suspend (suspend () -> Unit) -> Unit = { block -> block() },
+) {
+    suspend fun load(mediaPath: String): LoadedSidecar = withContext(Dispatchers.IO) {
+        val stat = sidecars.stat(mediaPath)
+        if (!stat.exists) {
+            return@withContext LoadedSidecar(text = null, parsed = EMPTY, hasFile = false)
+        }
+        val text = sidecars.read(mediaPath)
+        LoadedSidecar(text = text, parsed = SidecarParser.parse(text), hasFile = true)
+    }
+
+    suspend fun suggest(category: String, prefix: String, limit: Int = 8): List<TagSuggestion> =
+        withContext(Dispatchers.IO) {
+            database.library().tagsWithPrefix(category, tagLikePrefix(prefix), limit)
+        }
+
+    suspend fun save(itemId: Long, mediaPath: String, text: String): SidecarSaveResult =
+        withContext(Dispatchers.IO) {
+            var result: SidecarSaveResult = SidecarSaveResult.Failed
+            gate {
+                val stamp = database.library().sidecarStamp(itemId)
+                val stat = sidecars.stat(mediaPath)
+                if (!matches(stamp, stat)) {
+                    result = reload(itemId, mediaPath, stat)
+                    return@gate
+                }
+                val written = try {
+                    sidecars.write(mediaPath, text)
+                } catch (_: IOException) {
+                    result = SidecarSaveResult.Failed
+                    return@gate
+                }
+                val parsed = SidecarParser.parse(text)
+                updateIndex(itemId, parsed, written)
+                result = SidecarSaveResult.Saved(parsed, written, text)
+            }
+            result
+        }
+
+    private suspend fun reload(itemId: Long, mediaPath: String, stat: SidecarStat): SidecarSaveResult {
+        val text = if (stat.exists) {
+            try {
+                sidecars.read(mediaPath)
+            } catch (_: IOException) {
+                return SidecarSaveResult.Failed
+            }
+        } else {
+            ""
+        }
+        val parsed = if (text.isEmpty() && !stat.exists) EMPTY else SidecarParser.parse(text)
+        updateIndex(itemId, parsed, stat)
+        return SidecarSaveResult.Conflict(parsed, stat, text)
+    }
+
+    private fun matches(stamp: IndexedSidecar?, stat: SidecarStat): Boolean = sidecarMatchesIndex(
+        indexedPath = stamp?.sidecarPath,
+        indexedMtime = stamp?.sidecarMtime ?: 0L,
+        indexedSize = stamp?.sidecarSize ?: 0L,
+        stat = stat,
+    )
+
+    private suspend fun updateIndex(itemId: Long, parsed: ParsedSidecar, stat: SidecarStat) {
+        val dao = database.library()
+        if (dao.sidecarStamp(itemId) == null) return
+        database.withTransaction {
+            dao.updateSidecar(
+                id = itemId,
+                sidecarPath = stat.path,
+                sidecarMtime = if (stat.exists) stat.mtimeMillis else 0L,
+                sidecarSize = if (stat.exists) stat.sizeBytes else 0L,
+                rating = parsed.rating,
+                tagCount = parsed.tagCount,
+            )
+            // Diff this item only. Room's FTS content triggers follow tag inserts, usage updates,
+            // and deletes, which is the same path the indexer uses.
+            val previous = dao.itemTagIds(itemId).toSet()
+            val next = LinkedHashSet<Long>()
+            for (ref in tagRefs(parsed)) next += tagId(dao, ref)
+            val removed = (previous - next).toList()
+            val added = (next - previous).toList()
+            if (removed.isNotEmpty()) {
+                dao.deleteItemTagLinks(itemId, removed)
+                dao.adjustUsage(removed, -1)
+                dao.deleteTagsIfUnused(removed)
+            }
+            if (added.isNotEmpty()) {
+                dao.insertItemTags(added.map { ItemTagEntity(itemId = itemId, tagId = it) })
+                dao.adjustUsage(added, 1)
+            }
+        }
+    }
+
+    private fun tagRefs(parsed: ParsedSidecar): List<TagRef> {
+        val refs = ArrayList<TagRef>(parsed.tagCount)
+        val rating = parsed.rating
+        if (rating != null) refs += TagRef(rating, TagCategory.RATING)
+        for (tag in parsed.characters) refs += TagRef(tag.name, TagCategory.CHARACTER)
+        for (tag in parsed.general) refs += TagRef(tag.name, TagCategory.GENERAL)
+        return refs
+    }
+
+    private data class TagRef(val name: String, val category: String)
+
+    private suspend fun tagId(dao: LibraryDao, ref: TagRef): Long {
+        dao.findTag(ref.name, ref.category)?.let { return it }
+        return dao.insertTag(
+            TagEntity(name = ref.name, displayName = ref.name, category = ref.category, usageCount = 0),
+        )
+    }
+
+    private companion object {
+        val EMPTY = ParsedSidecar(
+            rating = null,
+            ratingLabel = null,
+            characters = emptyList(),
+            general = emptyList(),
+            hasCharacterLine = false,
+        )
+    }
+}

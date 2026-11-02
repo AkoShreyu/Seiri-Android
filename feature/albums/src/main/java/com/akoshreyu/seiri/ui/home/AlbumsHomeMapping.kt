@@ -14,6 +14,7 @@ import com.akoshreyu.seiri.data.AlbumSources
 import com.akoshreyu.seiri.data.AlbumTitle
 import com.akoshreyu.seiri.data.IndexStatus
 import com.akoshreyu.seiri.data.LibraryBrowse
+import com.akoshreyu.seiri.ui.SeiriShare
 
 internal fun mapLibrary(
     browse: LibraryBrowse,
@@ -40,6 +41,12 @@ internal fun mapLibrary(
         menuAlbumPath = openMenu,
         indexStatus = indexStatus,
     )
+}
+
+/** Folder cards that are also pinned shortcuts must not register a second shared element. */
+internal fun folderCardShareKey(path: String, shortcutKeys: Set<String>): String? {
+    val key = AlbumSources.folder(path)
+    return if (key in shortcutKeys) null else SeiriShare.album(key)
 }
 
 internal fun applyUntagged(albums: List<Album>, untagged: Map<String, Int>): List<Album> {

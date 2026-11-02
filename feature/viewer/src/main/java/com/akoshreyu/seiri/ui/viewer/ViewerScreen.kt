@@ -28,13 +28,16 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
@@ -43,7 +46,10 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -70,7 +76,10 @@ import com.akoshreyu.seiri.data.MediaItem
 import com.akoshreyu.seiri.data.MediaRepository
 import com.akoshreyu.seiri.ui.LocalSeiriGraph
 import com.akoshreyu.seiri.ui.MediaThumbnail
+import com.akoshreyu.seiri.ui.SeiriShare
 import com.akoshreyu.seiri.ui.launchIntent
+import com.akoshreyu.seiri.ui.sharedTransitionKey
+import com.akoshreyu.seiri.ui.viewerImageRequest
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -83,7 +92,7 @@ data class ViewerUiState(
 )
 
 class ViewerViewModel(
-    repository: MediaRepository,
+    private val repository: MediaRepository,
     albumKey: String,
     val initialIndex: Int,
 ) : ViewModel() {
@@ -94,6 +103,13 @@ class ViewerViewModel(
         viewModelScope.launch {
             val items = repository.loadAlbum(albumKey)
             _uiState.value = ViewerUiState(loading = false, items = items)
+        }
+    }
+
+    /** Runs after the info sheet is gone. [viewModelScope] outlives that sheet. */
+    fun restoreSidecar(itemId: Long, path: String, previousText: String) {
+        viewModelScope.launch {
+            repository.saveSidecar(itemId, path, previousText)
         }
     }
 
@@ -113,6 +129,7 @@ fun ViewerScreen(
     albumKey: String,
     initialIndex: Int,
     onBack: () -> Unit,
+    onVisibleItem: (Long) -> Unit = {},
 ) {
     val graph = LocalSeiriGraph.current
     val viewModel: ViewerViewModel = viewModel(
@@ -123,8 +140,12 @@ fun ViewerScreen(
     var chromeVisible by rememberSaveable { mutableStateOf(true) }
     val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
+    val undoSnackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val unavailable = stringResource(R.string.video_no_player)
+    var infoItem by remember { mutableStateOf<MediaItem?>(null) }
+    var restoreGeneration by remember { mutableIntStateOf(0) }
+    val sheetOpen = rememberUpdatedState(infoItem != null)
     ViewerSystemBars()
     ViewerContent(
         items = state.items,
@@ -134,6 +155,11 @@ fun ViewerScreen(
         snackbarHostState = snackbarHostState,
         onToggleChrome = { chromeVisible = !chromeVisible },
         onBack = onBack,
+        onPageItem = { page ->
+            onVisibleItem(page.id)
+            if (infoItem != null && infoItem?.id != page.id) infoItem = null
+        },
+        onInfo = { infoItem = it },
         onPlay = { item ->
             val intent = Intent(Intent.ACTION_VIEW).apply {
                 setDataAndType(item.contentUri.toUri(), item.mimeType.ifBlank { "video/*" })
@@ -144,6 +170,55 @@ fun ViewerScreen(
             }
         },
     )
+    suspend fun showUndoOnViewer(
+        message: String,
+        actionLabel: String,
+        itemId: Long,
+        path: String,
+        previousText: String,
+    ) {
+        val shownAfter = snackbarHostState.showSnackbar(
+            message = message,
+            actionLabel = actionLabel,
+            duration = SnackbarDuration.Long,
+        )
+        if (shownAfter == SnackbarResult.ActionPerformed) {
+            viewModel.restoreSidecar(itemId, path, previousText)
+            restoreGeneration++
+        }
+    }
+    infoItem?.let { item ->
+        TagInfoSheet(
+            item = item,
+            onDismiss = { infoItem = null },
+            restoreGeneration = restoreGeneration,
+            undoSnackbarHostState = undoSnackbarHostState,
+            onDeleted = { message, actionLabel, previousText ->
+                val itemId = item.id
+                val path = item.path
+                scope.launch {
+                    if (!sheetOpen.value) {
+                        showUndoOnViewer(message, actionLabel, itemId, path, previousText)
+                        return@launch
+                    }
+                    val shownInSheet = undoSnackbarHostState.showSnackbar(
+                        message = message,
+                        actionLabel = actionLabel,
+                        duration = SnackbarDuration.Long,
+                    )
+                    if (shownInSheet == SnackbarResult.ActionPerformed) {
+                        viewModel.restoreSidecar(itemId, path, previousText)
+                        restoreGeneration++
+                        return@launch
+                    }
+                    // Dismissing the sheet disposes its snackbar host. Show the same undo on the viewer.
+                    if (!sheetOpen.value && shownInSheet == SnackbarResult.Dismissed) {
+                        showUndoOnViewer(message, actionLabel, itemId, path, previousText)
+                    }
+                }
+            },
+        )
+    }
 }
 
 @Composable
@@ -178,12 +253,18 @@ fun ViewerContent(
     onBack: () -> Unit,
     onPlay: (MediaItem) -> Unit,
     modifier: Modifier = Modifier,
+    onPageItem: (MediaItem) -> Unit = {},
+    onInfo: ((MediaItem) -> Unit)? = null,
     thumbnail: @Composable (MediaItem, Modifier) -> Unit = { item, itemModifier ->
         MediaThumbnail(item, itemModifier, ContentScale.Fit)
     },
     image: @Composable (MediaItem, Modifier, () -> Unit) -> Unit = { item, itemModifier, onClick ->
+        val context = LocalContext.current
+        val request = remember(item.id, item.dateModifiedMillis, item.contentUri) {
+            viewerImageRequest(context, item)
+        }
         ZoomableAsyncImage(
-            model = item.contentUri,
+            model = request,
             contentDescription = item.displayName,
             modifier = itemModifier,
             contentScale = ContentScale.Fit,
@@ -223,11 +304,13 @@ fun ViewerContent(
         if (pagerState.currentPage > last) pagerState.scrollToPage(last)
     }
     val pageItem = items[pagerState.currentPage.coerceIn(0, items.lastIndex)]
+    SideEffect { onPageItem(pageItem) }
     ViewerScaffold(
         title = pageItem.displayName,
         showChrome = chromeVisible,
         snackbarHostState = snackbarHostState,
         onBack = onBack,
+        onInfo = onInfo?.let { callback -> { callback(pageItem) } },
         modifier = modifier,
     ) { _ ->
         HorizontalPager(
@@ -237,13 +320,14 @@ fun ViewerContent(
                 .background(Color.Black),
         ) { page ->
             val item = items[page]
+            val shareKey = if (page == pagerState.currentPage) SeiriShare.media(item.id) else null
             if (item.isVideo) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
                         .clickable(onClick = onToggleChrome),
                 ) {
-                    thumbnail(item, Modifier.fillMaxSize())
+                    thumbnail(item, Modifier.fillMaxSize().sharedTransitionKey(shareKey))
                     FilledIconButton(
                         onClick = { onPlay(item) },
                         modifier = Modifier
@@ -262,7 +346,7 @@ fun ViewerContent(
                     }
                 }
             } else {
-                image(item, Modifier.fillMaxSize(), onToggleChrome)
+                image(item, Modifier.fillMaxSize().sharedTransitionKey(shareKey), onToggleChrome)
             }
         }
     }
@@ -275,6 +359,7 @@ private fun ViewerScaffold(
     snackbarHostState: SnackbarHostState,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
+    onInfo: (() -> Unit)? = null,
     content: @Composable (androidx.compose.foundation.layout.PaddingValues) -> Unit,
 ) {
     Scaffold(
@@ -300,6 +385,17 @@ private fun ViewerScaffold(
                                 contentDescription = stringResource(UiR.string.back),
                                 tint = Color.White,
                             )
+                        }
+                    },
+                    actions = {
+                        if (onInfo != null) {
+                            IconButton(onClick = onInfo) {
+                                Icon(
+                                    Icons.Outlined.Info,
+                                    contentDescription = stringResource(R.string.info),
+                                    tint = Color.White,
+                                )
+                            }
                         }
                     },
                     colors = TopAppBarDefaults.topAppBarColors(

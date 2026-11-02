@@ -84,6 +84,18 @@ interface LibraryDao {
     @Query("DELETE FROM item_tags WHERE item_id IN (:ids)")
     suspend fun deleteItemTags(ids: List<Long>)
 
+    @Query("SELECT tag_id FROM item_tags WHERE item_id = :itemId")
+    suspend fun itemTagIds(itemId: Long): List<Long>
+
+    @Query("DELETE FROM item_tags WHERE item_id = :itemId AND tag_id IN (:tagIds)")
+    suspend fun deleteItemTagLinks(itemId: Long, tagIds: List<Long>)
+
+    @Query("UPDATE tags SET usage_count = usage_count + :delta WHERE id IN (:ids)")
+    suspend fun adjustUsage(ids: List<Long>, delta: Int)
+
+    @Query("DELETE FROM tags WHERE id IN (:ids) AND usage_count <= 0")
+    suspend fun deleteTagsIfUnused(ids: List<Long>)
+
     @Insert
     suspend fun insertItemTags(links: List<ItemTagEntity>)
 
@@ -193,7 +205,58 @@ interface LibraryDao {
 
     @Query("DELETE FROM folders WHERE path = :path OR path LIKE :like ESCAPE '\\'")
     suspend fun deleteFoldersUnder(path: String, like: String)
+
+    @Query(
+        """
+        SELECT sidecar_path, sidecar_mtime, sidecar_size
+        FROM items WHERE id = :id
+        """,
+    )
+    suspend fun sidecarStamp(id: Long): IndexedSidecar?
+
+    @Query(
+        """
+        UPDATE items SET
+            sidecar_path = :sidecarPath,
+            sidecar_mtime = :sidecarMtime,
+            sidecar_size = :sidecarSize,
+            rating = :rating,
+            tag_count = :tagCount
+        WHERE id = :id
+        """,
+    )
+    suspend fun updateSidecar(
+        id: Long,
+        sidecarPath: String?,
+        sidecarMtime: Long,
+        sidecarSize: Long,
+        rating: String?,
+        tagCount: Int,
+    )
+
+    @Query(
+        """
+        SELECT name, category, usage_count
+        FROM tags
+        WHERE category = :category AND name LIKE :like ESCAPE '\'
+        ORDER BY usage_count DESC, name ASC
+        LIMIT :limit
+        """,
+    )
+    suspend fun tagsWithPrefix(category: String, like: String, limit: Int): List<TagSuggestion>
 }
+
+data class IndexedSidecar(
+    @ColumnInfo(name = "sidecar_path") val sidecarPath: String?,
+    @ColumnInfo(name = "sidecar_mtime") val sidecarMtime: Long,
+    @ColumnInfo(name = "sidecar_size") val sidecarSize: Long,
+)
+
+data class TagSuggestion(
+    val name: String,
+    val category: String,
+    @ColumnInfo(name = "usage_count") val usageCount: Int,
+)
 
 data class StoredBadge(
     val id: Long,

@@ -23,6 +23,8 @@ import androidx.paging.PagingConfig
 import androidx.paging.PagingData
 import com.akoshreyu.seiri.data.db.ItemFingerprint
 import com.akoshreyu.seiri.data.db.SeiriDatabase
+import com.akoshreyu.seiri.data.db.TagSuggestion
+import com.akoshreyu.seiri.tags.ParsedSidecar
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -56,6 +58,9 @@ class MediaRepository(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val writeGate = Mutex()
     private val indexer = LibraryIndexer(database, FileSidecarStore) { block ->
+        writeGate.withLock { block() }
+    }
+    private val editor = SidecarEditor(database, FileSidecarStore) { block ->
         writeGate.withLock { block() }
     }
     private val signals = kotlinx.coroutines.flow.MutableSharedFlow<Unit>(extraBufferCapacity = 64)
@@ -228,6 +233,28 @@ class MediaRepository(
         kotlinx.coroutines.withContext(Dispatchers.IO) {
             mediaStore.listAlbum(albumKey, snapshot().hidden)
         }
+
+    suspend fun loadSidecar(mediaPath: String): LoadedSidecar = editor.load(mediaPath)
+
+    suspend fun suggestTags(category: String, prefix: String, limit: Int = 8): List<TagSuggestion> =
+        editor.suggest(category, prefix, limit)
+
+    /** Writes the sidecar and publishes the new badge immediately. A failed write changes nothing. */
+    suspend fun saveSidecar(itemId: Long, mediaPath: String, text: String): SidecarSaveResult {
+        val result = editor.save(itemId, mediaPath, text)
+        when (result) {
+            is SidecarSaveResult.Saved -> publishEdit(itemId, result.parsed, result.stat)
+            is SidecarSaveResult.Conflict -> publishEdit(itemId, result.parsed, result.stat)
+            SidecarSaveResult.Failed -> Unit
+        }
+        return result
+    }
+
+    private suspend fun publishEdit(itemId: Long, parsed: ParsedSidecar, stat: SidecarStat) {
+        mergeBadges(mapOf(itemId to TagBadge(tagCount = parsed.tagCount, hasSidecar = stat.exists)))
+        _tagBadges.value = synchronized(lock) { badgeBuffer.toMap() }
+        _untaggedCounts.value = database.library().untaggedByFolder().associate { it.path to it.count }
+    }
 
     private fun ensureWorker() {
         if (started) return

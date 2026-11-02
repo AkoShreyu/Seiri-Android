@@ -16,5 +16,6 @@ android {
 dependencies {
     implementation(project(":core:ui"))
     implementation(libs.androidx.core.ktx)
+    implementation(libs.androidx.compose.material.icons.extended)
     implementation(libs.telephoto.zoomable.coil3)
 }

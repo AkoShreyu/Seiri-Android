@@ -71,6 +71,8 @@ import com.akoshreyu.seiri.data.UserPreferences
 import com.akoshreyu.seiri.ui.LocalSeiriGraph
 import com.akoshreyu.seiri.ui.MediaThumbnail
 import com.akoshreyu.seiri.ui.R as UiR
+import com.akoshreyu.seiri.ui.SeiriShare
+import com.akoshreyu.seiri.ui.sharedTransitionKey
 import com.akoshreyu.seiri.ui.text
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -270,6 +272,7 @@ fun AlbumsHomeContent(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
+                val shortcutKeys = state.shortcuts.mapTo(HashSet()) { it.key }
                 LazyRow(
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -319,6 +322,7 @@ fun AlbumsHomeContent(
                                     onTogglePin = { onTogglePin(album.path) },
                                     onHide = { onHide(album.path) },
                                     thumbnail = thumbnail,
+                                    shareKey = folderCardShareKey(album.path, shortcutKeys),
                                 )
                             }
                         }
@@ -346,7 +350,10 @@ private fun ShortcutCard(
     ) {
         val cover = shortcut.cover
         if (cover != null) {
-            thumbnail(cover, Modifier.fillMaxWidth().height(84.dp))
+            thumbnail(
+                cover,
+                Modifier.fillMaxWidth().height(84.dp).sharedTransitionKey(SeiriShare.album(shortcut.key)),
+            )
         } else {
             Box(
                 Modifier
@@ -383,6 +390,7 @@ private fun AlbumCard(
     onTogglePin: () -> Unit,
     onHide: () -> Unit,
     thumbnail: @Composable (MediaItem, Modifier) -> Unit,
+    shareKey: String? = null,
 ) {
     Box {
         Card(
@@ -393,7 +401,10 @@ private fun AlbumCard(
                 onLongClickLabel = stringResource(R.string.cd_album_actions),
             ),
         ) {
-            thumbnail(album.cover, Modifier.fillMaxWidth().height(120.dp))
+            thumbnail(
+                album.cover,
+                Modifier.fillMaxWidth().height(120.dp).sharedTransitionKey(shareKey),
+            )
             Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
                 Text(
                     text = album.name,

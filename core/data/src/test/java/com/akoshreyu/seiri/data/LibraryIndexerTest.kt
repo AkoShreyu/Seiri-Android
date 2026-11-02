@@ -221,6 +221,12 @@ class LibraryIndexerTest {
             return files.getValue(mediaPath).text
         }
 
+        override fun write(mediaPath: String, text: String): SidecarStat {
+            val bytes = text.toByteArray(Charsets.UTF_8)
+            files[mediaPath] = Entry(text, mtime = System.currentTimeMillis(), size = bytes.size.toLong())
+            return stat(mediaPath)
+        }
+
         private data class Entry(val text: String, val mtime: Long, val size: Long)
     }
 

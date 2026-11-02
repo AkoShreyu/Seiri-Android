@@ -25,6 +25,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import coil3.SingletonImageLoader
 import coil3.compose.rememberAsyncImagePainter
+import coil3.memory.MemoryCache
 import coil3.request.ImageRequest
 import coil3.request.SuccessResult
 import coil3.request.crossfade
@@ -33,7 +34,16 @@ import com.akoshreyu.seiri.data.MediaItem
 /** MediaStore URI. A filesystem path decode is cancelled when the next scan batch changes the cover. */
 internal fun thumbnailModel(item: MediaItem): String = item.contentUri
 
-internal fun thumbnailCacheKey(item: MediaItem): String = "${item.id}:${item.dateModifiedMillis}"
+fun thumbnailCacheKey(item: MediaItem): String = "${item.id}:${item.dateModifiedMillis}"
+
+/** Full-size viewer request. The grid thumbnail is the placeholder, so the shared move does not flash. */
+fun viewerImageRequest(context: android.content.Context, item: MediaItem): ImageRequest =
+    ImageRequest.Builder(context)
+        .data(item.contentUri)
+        .memoryCacheKey("full:${thumbnailCacheKey(item)}")
+        .placeholderMemoryCacheKey(MemoryCache.Key(thumbnailCacheKey(item)))
+        .crossfade(false)
+        .build()
 
 internal fun thumbnailRequest(context: android.content.Context, item: MediaItem): ImageRequest =
     ImageRequest.Builder(context)

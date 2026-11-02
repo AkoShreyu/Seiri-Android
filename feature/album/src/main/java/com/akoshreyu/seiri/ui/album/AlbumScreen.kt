@@ -24,9 +24,11 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -43,7 +45,13 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -77,7 +85,10 @@ import com.akoshreyu.seiri.data.TagBadge
 import com.akoshreyu.seiri.ui.LocalSeiriGraph
 import com.akoshreyu.seiri.ui.MediaThumbnail
 import com.akoshreyu.seiri.ui.R as UiR
+import com.akoshreyu.seiri.ui.SeiriShare
+import com.akoshreyu.seiri.ui.sharedTransitionKey
 import com.akoshreyu.seiri.ui.text
+import kotlinx.coroutines.flow.first
 import androidx.paging.cachedIn
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -163,6 +174,7 @@ fun AlbumScreen(
     albumKey: String,
     onBack: () -> Unit,
     onOpenItem: (Int) -> Unit,
+    revealItemId: Long? = null,
 ) {
     val graph = LocalSeiriGraph.current
     val viewModel: AlbumViewModel = viewModel(
@@ -173,9 +185,11 @@ fun AlbumScreen(
     val pages = viewModel.pages.collectAsLazyPagingItems()
     val badges by viewModel.badges.collectAsStateWithLifecycle()
     AlbumBrowseContent(
+        albumKey = albumKey,
         header = header,
         pages = pages,
         badges = badges,
+        revealItemId = revealItemId,
         onBack = onBack,
         onOpenItem = onOpenItem,
     )
@@ -183,9 +197,11 @@ fun AlbumScreen(
 
 @Composable
 private fun AlbumBrowseContent(
+    albumKey: String,
     header: AlbumHeaderState,
     pages: androidx.paging.compose.LazyPagingItems<MediaItem>,
     badges: Map<Long, TagBadge>,
+    revealItemId: Long?,
     onBack: () -> Unit,
     onOpenItem: (Int) -> Unit,
 ) {
@@ -234,6 +250,7 @@ private fun AlbumBrowseContent(
                     cover = cover,
                     onBack = onBack,
                     thumbnail = { item, itemModifier -> MediaThumbnail(item, itemModifier) },
+                    shareKey = SeiriShare.album(albumKey),
                 )
             } else {
                 TopAppBar(
@@ -250,8 +267,10 @@ private fun AlbumBrowseContent(
                     CircularProgressIndicator()
                 }
             } else {
+                val gridState = rememberRevealGridState(revealItemId, pages)
                 LazyVerticalGrid(
                     columns = GridCells.Adaptive(100.dp),
+                    state = gridState,
                     modifier = Modifier
                         .fillMaxWidth()
                         .weight(1f),
@@ -276,7 +295,12 @@ private fun AlbumBrowseContent(
                             ThumbnailCell(
                                 item = item,
                                 onClick = { onOpenItem(index) },
-                                thumbnail = { thumb, itemModifier -> MediaThumbnail(thumb, itemModifier) },
+                                thumbnail = { thumb, itemModifier ->
+                                    MediaThumbnail(
+                                        thumb,
+                                        itemModifier.sharedTransitionKey(SeiriShare.media(thumb.id)),
+                                    )
+                                },
                                 badge = badge,
                                 showTags = badge != null,
                             )
@@ -342,6 +366,7 @@ fun AlbumContent(
                 cover = state.items.first(),
                 onBack = onBack,
                 thumbnail = thumbnail,
+                shareKey = null,
             )
             LazyVerticalGrid(
                 columns = GridCells.Adaptive(100.dp),
@@ -356,12 +381,57 @@ fun AlbumContent(
                     ThumbnailCell(
                         item = item,
                         onClick = { onOpenItem(index) },
-                        thumbnail = thumbnail,
+                        thumbnail = { thumb, itemModifier ->
+                            thumbnail(thumb, itemModifier.sharedTransitionKey(SeiriShare.media(thumb.id)))
+                        },
                     )
                 }
             }
         }
     }
+}
+
+@Composable
+private fun rememberRevealGridState(
+    revealItemId: Long?,
+    pages: androidx.paging.compose.LazyPagingItems<MediaItem>,
+): LazyGridState {
+    val gridState = rememberLazyGridState()
+    var consumed by remember { mutableStateOf<Long?>(null) }
+    val reveal = revealItemId
+    val index = if (reveal != null && consumed != reveal) {
+        pages.itemSnapshotList.indexOfFirst { it?.id == reveal }.takeIf { it >= 0 }
+    } else {
+        null
+    }
+    if (index != null) gridState.requestScrollToItem(index)
+    SideEffect {
+        if (index != null && reveal != null) consumed = reveal
+    }
+    LaunchedEffect(reveal) {
+        val id = reveal ?: return@LaunchedEffect
+        var steps = 0
+        while (steps++ < 200 && pages.itemSnapshotList.none { it?.id == id }) {
+            val append = pages.loadState.append
+            if (append is LoadState.Error) return@LaunchedEffect
+            val count = pages.itemCount
+            if (count == 0) {
+                snapshotFlow { pages.itemCount to pages.loadState.refresh }.first { (newCount, refresh) ->
+                    newCount > 0 || refresh is LoadState.Error
+                }
+                continue
+            }
+            if (append is LoadState.NotLoading && append.endOfPaginationReached) return@LaunchedEffect
+            gridState.scrollToItem(count - 1)
+            snapshotFlow { pages.itemCount to pages.loadState.append }.first { (newCount, state) ->
+                newCount > count ||
+                    pages.itemSnapshotList.any { it?.id == id } ||
+                    state is LoadState.Error ||
+                    (state is LoadState.NotLoading && state.endOfPaginationReached)
+            }
+        }
+    }
+    return gridState
 }
 
 @Composable
@@ -371,13 +441,14 @@ private fun AlbumHeader(
     cover: MediaItem,
     onBack: () -> Unit,
     thumbnail: @Composable (MediaItem, Modifier) -> Unit,
+    shareKey: String? = null,
 ) {
     Box(
         modifier = Modifier
             .fillMaxWidth()
             .height(188.dp),
     ) {
-        thumbnail(cover, Modifier.fillMaxSize())
+        thumbnail(cover, Modifier.fillMaxSize().sharedTransitionKey(shareKey))
         Box(
             modifier = Modifier
                 .fillMaxSize()

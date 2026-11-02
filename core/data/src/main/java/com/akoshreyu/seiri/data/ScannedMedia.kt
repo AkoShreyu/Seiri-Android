@@ -35,6 +35,13 @@ data class SidecarStat(
 interface SidecarStore {
     fun stat(mediaPath: String): SidecarStat
     fun read(mediaPath: String): String
+
+    /**
+     * Replaces the sidecar with [text]. Implementations write a temp file in the same folder,
+     * flush and sync it, then rename it over the sidecar. A failed write leaves the previous
+     * file in place.
+     */
+    fun write(mediaPath: String, text: String): SidecarStat
 }
 
 data class FolderSync(
