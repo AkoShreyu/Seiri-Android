@@ -74,8 +74,8 @@ class LibraryIndexerTest {
         val updated = dao.allItems().single { it.id == 2L }
         assertEquals("explicit", updated.rating)
         assertEquals(2, updated.tagCount)
-        assertEquals(setOf(1L, 2L), TagIndex(dao).itemsWithTag("1girl", TagCategory.GENERAL).toSet())
-        assertTrue(TagIndex(dao).itemsWithTag("long hair", TagCategory.GENERAL).contains(1L))
+        assertEquals(setOf(1L, 2L), dao.itemIdsWithTag("1girl", TagCategory.GENERAL).toSet())
+        assertTrue(dao.itemIdsWithTag("long hair", TagCategory.GENERAL).contains(1L))
 
         val hidden = setOf("/storage/emulated/0/Pictures/Album")
         indexer.index(listOf(first, changed), FolderSync(hidden, emptyList()))
@@ -115,18 +115,11 @@ class LibraryIndexerTest {
             SidecarParser.parse(sidecarFor(index)).general.any { it.name == "tag 0" }
         }.map { it + 1L }.toSet()
         val lookupStarted = System.nanoTime()
-        val found = TagIndex(database.library()).itemsWithTag("tag 0", TagCategory.GENERAL).toSet()
+        val found = database.library().itemIdsWithTag("tag 0", TagCategory.GENERAL).toSet()
         val lookupMs = (System.nanoTime() - lookupStarted) / 1_000_000
         println("tag lookup tag 0: ${lookupMs}ms, hits ${found.size}")
         assertEquals(expected, found)
         assertTrue("tag lookup took ${lookupMs}ms", lookupMs < 100)
-
-        val suggestStarted = System.nanoTime()
-        val suggestions = TagIndex(database.library()).suggest("blue", limit = 8)
-        val suggestMs = (System.nanoTime() - suggestStarted) / 1_000_000
-        println("suggest blue: ${suggestMs}ms -> ${suggestions.map { it.name }}")
-        assertTrue(suggestions.any { it.name == "blue eyes" })
-        assertTrue("suggestion lookup took ${suggestMs}ms", suggestMs < 30)
 
         val names = database.library().tagKeys().map { it.name }.toSet()
         assertTrue(names.contains("sensitive"))

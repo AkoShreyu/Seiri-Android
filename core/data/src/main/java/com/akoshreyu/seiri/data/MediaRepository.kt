@@ -56,7 +56,6 @@ class MediaRepository(
 ) {
     private val appContext = context.applicationContext
     private val database = index
-    val tagIndex: TagIndex = TagIndex(database.library())
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val signals = kotlinx.coroutines.flow.MutableSharedFlow<Unit>(extraBufferCapacity = 64)
     private val queue = Channel<CompletableDeferred<Unit>>(Channel.UNLIMITED)

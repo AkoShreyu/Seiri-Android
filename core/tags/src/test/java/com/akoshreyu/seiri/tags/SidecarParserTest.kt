@@ -15,7 +15,6 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
-import java.nio.file.Files
 
 class SidecarParserTest {
     @Test
@@ -85,47 +84,9 @@ class SidecarParserTest {
     }
 
     @Test
-    fun suggestionMatchUsesTokenPrefixes() {
-        assertEquals("blue*", TagSuggestions.matchExpression("blue"))
-        assertEquals("ganyu*", TagSuggestions.matchExpression("Ganyu_"))
-        assertEquals("long* hair*", TagSuggestions.matchExpression("long hair"))
-        assertEquals(null, TagSuggestions.matchExpression("   "))
-    }
-
-    @Test
     fun siblingSidecarDropsOnlyTheLastExtension() {
         assertEquals("/a/b/foo.txt", SidecarFiles.fileFor("/a/b/foo.jpg").path)
         assertEquals("/a/b/foo.bar.txt", SidecarFiles.fileFor("/a/b/foo.bar.jpg").path)
-    }
-}
-
-class SidecarWriterTest {
-    @Test
-    fun roundTripKeepsLabelsAndLineOrder() {
-        val original = "rating: sensitive\ncharacter: hatsune_miku, rio (blue archive)\nlong_hair, >_<, 1girl\n"
-        val parsed = SidecarParser.parse(original)
-        val again = SidecarParser.parse(SidecarWriter.render(parsed))
-        assertEquals(parsed, again)
-        assertTrue(SidecarWriter.render(parsed).startsWith("rating: sensitive\ncharacter: "))
-    }
-
-    @Test
-    fun failedReplaceLeavesTheOriginalFile() {
-        val directory = Files.createTempDirectory("seiri-sidecar").toFile()
-        val target = File(directory, "foo.txt")
-        target.writeText("original")
-        try {
-            SidecarWriter.writeAtomically(target, "replacement") { error("disk full") }
-            error("write should have failed")
-        } catch (error: IllegalStateException) {
-            assertEquals("disk full", error.message)
-        }
-        assertEquals("original", target.readText())
-        assertFalse(File(directory, "foo.txt.tmp").exists())
-        val parsed = SidecarParser.parse("rating: general\n1girl, solo\n")
-        SidecarWriter.writeAtomically(target, parsed)
-        assertEquals(SidecarWriter.render(parsed), target.readText())
-        assertEquals(parsed, SidecarParser.parse(target.readText()))
     }
 }
 

@@ -40,13 +40,6 @@ data class TagKey(
     val category: String,
 )
 
-data class TagHit(
-    val name: String,
-    @ColumnInfo(name = "display_name") val displayName: String,
-    val category: String,
-    @ColumnInfo(name = "usage_count") val usageCount: Int,
-)
-
 @Dao
 interface LibraryDao {
     @Query(
@@ -146,21 +139,6 @@ interface LibraryDao {
         """,
     )
     suspend fun itemIdsWithTag(name: String, category: String): List<Long>
-
-    @Query(
-        """
-        SELECT tags.name AS name,
-               tags.display_name AS display_name,
-               tags.category AS category,
-               tags.usage_count AS usage_count
-        FROM tags_fts
-        JOIN tags ON tags.id = tags_fts.rowid
-        WHERE tags_fts MATCH :match
-        ORDER BY tags.usage_count DESC, tags.name ASC
-        LIMIT :limit
-        """,
-    )
-    suspend fun suggest(match: String, limit: Int): List<TagHit>
 
     @Query("SELECT COUNT(*) FROM items")
     suspend fun itemCount(): Int

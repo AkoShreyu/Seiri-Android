@@ -6,7 +6,7 @@ The app needs Android 15 (API 35) or newer. All files access and media managemen
 
 Modules:
 
-- `:core:model` and `:core:tags` are plain Kotlin (folder rules, sidecar parser and writer).
+- `:core:model` and `:core:tags` are plain Kotlin (folder rules and the sidecar parser).
 - `:core:data` is Room, MediaStore, and the indexer.
 - `:core:ui` is the theme and shared composables.
 - `:feature:albums`, `:feature:album`, `:feature:viewer`, `:feature:onboarding`, and `:feature:settings` are the screens.
