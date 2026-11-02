@@ -6,6 +6,16 @@ plugins {
 }
 
 android {
+    buildTypes {
+        release {
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
+            // Personal sideloaded app: sign release with the local debug key so it installs over test builds.
+            signingConfig = signingConfigs.getByName("debug")
+        }
+    }
+
     namespace = "com.akoshreyu.seiri"
     compileSdk {
         version = release(37)
