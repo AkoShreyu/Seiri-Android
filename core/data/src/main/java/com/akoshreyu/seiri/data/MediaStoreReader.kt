@@ -13,82 +13,262 @@ package com.akoshreyu.seiri.data
 // Library.kt — MediaStore files query that includes trashed items.
 
 import android.content.ContentResolver
+import android.content.ContentUris
 import android.content.Context
+import android.database.Cursor
 import android.os.Bundle
 import android.provider.MediaStore
+
+/** Album summaries from one MediaStore pass. Callers must not invoke this on the main thread. */
+data class LibraryCatalog(
+    val allCount: Int = 0,
+    val allSizeBytes: Long = 0L,
+    val allCover: MediaItem? = null,
+    val favoritesCount: Int = 0,
+    val favoritesSizeBytes: Long = 0L,
+    val favoritesCover: MediaItem? = null,
+    val trashCount: Int = 0,
+    val trashSizeBytes: Long = 0L,
+    val trashCover: MediaItem? = null,
+    val albums: List<Album> = emptyList(),
+)
 
 class MediaStoreReader(context: Context) {
     private val resolver = context.applicationContext.contentResolver
 
-    fun query(hiddenFolders: Set<String>): List<ScannedMedia> {
+    fun query(hiddenFolders: Set<String>): List<ScannedMedia> =
+        readRows(librarySelection(hiddenFolders), sort = null, limit = null, offset = null)
+            .filter { FolderRules.isPathVisible(it.path, hiddenFolders) }
+
+    /** Files under [folder], including nested albums, for a folder-only index. */
+    fun queryUnder(folder: String, hiddenFolders: Set<String>): List<ScannedMedia> {
         val visibility = FolderRules.visibilitySelection(MediaStore.MediaColumns.DATA, hiddenFolders)
-        val selection = "${MediaStore.Files.FileColumns.MEDIA_TYPE} IN (?, ?) AND ${visibility.clause}"
-        val selectionArgs = arrayOf(
-            MediaStore.Files.FileColumns.MEDIA_TYPE_IMAGE.toString(),
-            MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO.toString(),
-        ) + visibility.args.toTypedArray()
-        val queryArgs = Bundle().apply {
-            putString(ContentResolver.QUERY_ARG_SQL_SELECTION, selection)
-            putStringArray(ContentResolver.QUERY_ARG_SQL_SELECTION_ARGS, selectionArgs)
-            putInt(MediaStore.QUERY_ARG_MATCH_TRASHED, MediaStore.MATCH_INCLUDE)
-        }
-        val cursor = resolver.query(
-            MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL),
-            PROJECTION,
-            queryArgs,
-            null,
-        ) ?: return emptyList()
+        val selection = "${mediaTypeClause()} AND ${MediaStore.MediaColumns.DATA} LIKE ? ESCAPE '\\' AND ${visibility.clause}"
+        val args = mediaTypeArgs() + FolderRules.likePrefix(folder) + visibility.args
+        return readRows(SqlSelection(selection, args), sort = null, limit = null, offset = null)
+            .filter { FolderRules.isPathVisible(it.path, hiddenFolders) }
+    }
+
+    /**
+     * Counts, sizes, and covers for the home screen.
+     * MediaStore has no parent-path column, so this streams one cursor into a handful of folder
+     * accumulators instead of retaining every photo or grouping in Kotlin on each UI emission.
+     */
+    fun queryCatalog(hiddenFolders: Set<String>): LibraryCatalog {
+        val cursor = queryCursor(librarySelection(hiddenFolders), sort = null, limit = null, offset = null)
+            ?: return LibraryCatalog()
         cursor.use { rows ->
-            val idIndex = rows.getColumnIndexOrThrow(MediaStore.Files.FileColumns._ID)
-            val dataIndex = rows.getColumnIndexOrThrow(MediaStore.MediaColumns.DATA)
-            val nameIndex = rows.getColumnIndexOrThrow(MediaStore.MediaColumns.DISPLAY_NAME)
-            val mimeIndex = rows.getColumnIndexOrThrow(MediaStore.MediaColumns.MIME_TYPE)
-            val takenIndex = rows.getColumnIndexOrThrow(MediaStore.MediaColumns.DATE_TAKEN)
-            val modifiedIndex = rows.getColumnIndexOrThrow(MediaStore.MediaColumns.DATE_MODIFIED)
-            val durationIndex = rows.getColumnIndexOrThrow(MediaStore.MediaColumns.DURATION)
-            val favoriteIndex = rows.getColumnIndexOrThrow(MediaStore.MediaColumns.IS_FAVORITE)
-            val trashedIndex = rows.getColumnIndexOrThrow(MediaStore.MediaColumns.IS_TRASHED)
-            val sizeIndex = rows.getColumnIndexOrThrow(MediaStore.MediaColumns.SIZE)
-            val widthIndex = rows.getColumnIndexOrThrow(MediaStore.MediaColumns.WIDTH)
-            val heightIndex = rows.getColumnIndexOrThrow(MediaStore.MediaColumns.HEIGHT)
+            val columns = Columns(rows)
+            val all = CoverAcc()
+            val favorites = CoverAcc()
+            val trash = CoverAcc()
+            val folders = HashMap<String, CoverAcc>()
+            while (rows.moveToNext()) {
+                val item = columns.read(rows) ?: continue
+                if (!FolderRules.isPathVisible(item.path, hiddenFolders)) continue
+                if (item.isTrashed) {
+                    trash.accept(item)
+                    continue
+                }
+                all.accept(item)
+                if (item.isFavorite) favorites.accept(item)
+                val parent = AlbumGrouping.parentFolderPath(item.path) ?: continue
+                folders.getOrPut(parent) { CoverAcc() }.accept(item)
+            }
+            val albums = folders.mapNotNull { (path, acc) ->
+                val cover = acc.cover ?: return@mapNotNull null
+                Album(
+                    path = path,
+                    name = path.substringAfterLast('/').ifEmpty { path },
+                    count = acc.count,
+                    cover = cover,
+                    totalSizeBytes = acc.size,
+                    untaggedCount = UNKNOWN_UNTAGGED,
+                )
+            }.sortedWith(compareByDescending<Album> { it.cover.sortTimeMillis() }.thenBy { it.path })
+            return LibraryCatalog(
+                allCount = all.count,
+                allSizeBytes = all.size,
+                allCover = all.cover,
+                favoritesCount = favorites.count,
+                favoritesSizeBytes = favorites.size,
+                favoritesCover = favorites.cover,
+                trashCount = trash.count,
+                trashSizeBytes = trash.size,
+                trashCover = trash.cover,
+                albums = albums,
+            )
+        }
+    }
+
+    fun page(albumKey: String, hiddenFolders: Set<String>, limit: Int, offset: Int): List<MediaItem> =
+        loadAlbum(albumKey, hiddenFolders, limit, offset)
+
+    fun listAlbum(albumKey: String, hiddenFolders: Set<String>): List<MediaItem> =
+        loadAlbum(albumKey, hiddenFolders, limit = null, offset = null)
+
+    private fun loadAlbum(albumKey: String, hiddenFolders: Set<String>, limit: Int?, offset: Int?): List<MediaItem> {
+        val selection = AlbumQueries.pageSelection(
+            key = albumKey,
+            hiddenFolders = hiddenFolders,
+            imageType = MediaStore.Files.FileColumns.MEDIA_TYPE_IMAGE.toString(),
+            videoType = MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO.toString(),
+            dataColumn = MediaStore.MediaColumns.DATA,
+            mediaTypeColumn = MediaStore.Files.FileColumns.MEDIA_TYPE,
+            favoriteColumn = MediaStore.MediaColumns.IS_FAVORITE,
+            trashedColumn = MediaStore.MediaColumns.IS_TRASHED,
+        ) ?: return emptyList()
+        return readRows(selection, NEWEST_SQL, limit, offset).map { it.toMediaItem() }
+    }
+
+    private fun readRows(selection: SqlSelection, sort: String?, limit: Int?, offset: Int?): List<ScannedMedia> {
+        val cursor = queryCursor(selection, sort, limit, offset) ?: return emptyList()
+        cursor.use { rows ->
+            val columns = Columns(rows)
             val items = ArrayList<ScannedMedia>(rows.count.coerceAtLeast(0))
             while (rows.moveToNext()) {
-                val path = rows.optionalString(dataIndex) ?: continue
-                if (!FolderRules.isPathVisible(path, hiddenFolders)) continue
-                val mime = rows.optionalString(mimeIndex) ?: continue
-                if (!mime.startsWith("image/") && !mime.startsWith("video/")) continue
-                val id = rows.getLong(idIndex)
-                val displayName = rows.optionalString(nameIndex).orEmpty().ifBlank { path.substringAfterLast('/') }
-                val modifiedSeconds = rows.optionalLong(modifiedIndex)
-                items += ScannedMedia(
-                    id = id,
-                    path = path,
-                    displayName = displayName,
-                    mimeType = mime,
-                    sizeBytes = rows.optionalLong(sizeIndex),
-                    width = rows.optionalInt(widthIndex),
-                    height = rows.optionalInt(heightIndex),
-                    dateTakenMillis = rows.optionalLong(takenIndex),
-                    dateModifiedMillis = modifiedSeconds * 1000L,
-                    durationMillis = rows.optionalLong(durationIndex),
-                    isFavorite = rows.optionalInt(favoriteIndex) == 1,
-                    isTrashed = rows.optionalInt(trashedIndex) == 1,
-                )
+                columns.read(rows)?.let { items += it }
             }
             return items
         }
     }
 
-    private fun android.database.Cursor.optionalString(index: Int): String? =
-        if (isNull(index)) null else getString(index)
+    private fun queryCursor(selection: SqlSelection, sort: String?, limit: Int?, offset: Int?): Cursor? {
+        val queryArgs = Bundle().apply {
+            putString(ContentResolver.QUERY_ARG_SQL_SELECTION, selection.clause)
+            putStringArray(ContentResolver.QUERY_ARG_SQL_SELECTION_ARGS, selection.args.toTypedArray())
+            if (sort != null) putString(ContentResolver.QUERY_ARG_SQL_SORT_ORDER, sort)
+            if (limit != null) putInt(ContentResolver.QUERY_ARG_LIMIT, limit)
+            if (offset != null) putInt(ContentResolver.QUERY_ARG_OFFSET, offset)
+            putInt(MediaStore.QUERY_ARG_MATCH_TRASHED, MediaStore.MATCH_INCLUDE)
+        }
+        return resolver.query(
+            MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL),
+            PROJECTION,
+            queryArgs,
+            null,
+        )
+    }
 
-    private fun android.database.Cursor.optionalLong(index: Int): Long =
-        if (isNull(index)) 0L else getLong(index)
+    private fun librarySelection(hiddenFolders: Set<String>): SqlSelection {
+        val visibility = FolderRules.visibilitySelection(MediaStore.MediaColumns.DATA, hiddenFolders)
+        return SqlSelection(
+            "${mediaTypeClause()} AND ${visibility.clause}",
+            mediaTypeArgs() + visibility.args,
+        )
+    }
 
-    private fun android.database.Cursor.optionalInt(index: Int): Int =
-        if (isNull(index)) 0 else getInt(index)
+    private fun mediaTypeClause(): String =
+        "${MediaStore.Files.FileColumns.MEDIA_TYPE} IN (?, ?)"
+
+    private fun mediaTypeArgs(): List<String> = listOf(
+        MediaStore.Files.FileColumns.MEDIA_TYPE_IMAGE.toString(),
+        MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO.toString(),
+    )
+
+    private fun ScannedMedia.toMediaItem(): MediaItem = MediaItem(
+        id = id,
+        path = path,
+        displayName = displayName,
+        mimeType = mimeType,
+        dateTakenMillis = dateTakenMillis,
+        dateModifiedMillis = dateModifiedMillis,
+        durationMillis = durationMillis,
+        isFavorite = isFavorite,
+        isTrashed = isTrashed,
+        contentUri = contentUri(id),
+        sizeBytes = sizeBytes,
+        width = width,
+        height = height,
+    )
+
+    private inner class Columns(cursor: Cursor) {
+        val id = cursor.getColumnIndexOrThrow(MediaStore.Files.FileColumns._ID)
+        val data = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.DATA)
+        val name = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.DISPLAY_NAME)
+        val mime = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.MIME_TYPE)
+        val taken = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.DATE_TAKEN)
+        val modified = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.DATE_MODIFIED)
+        val duration = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.DURATION)
+        val favorite = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.IS_FAVORITE)
+        val trashed = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.IS_TRASHED)
+        val size = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.SIZE)
+        val width = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.WIDTH)
+        val height = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.HEIGHT)
+
+        fun read(rows: Cursor): ScannedMedia? {
+            val path = rows.optionalString(data) ?: return null
+            val mimeType = rows.optionalString(mime) ?: return null
+            if (!mimeType.startsWith("image/") && !mimeType.startsWith("video/")) return null
+            val modifiedSeconds = rows.optionalLong(modified)
+            return ScannedMedia(
+                id = rows.getLong(id),
+                path = path,
+                displayName = rows.optionalString(name).orEmpty().ifBlank { path.substringAfterLast('/') },
+                mimeType = mimeType,
+                sizeBytes = rows.optionalLong(size),
+                width = rows.optionalInt(width),
+                height = rows.optionalInt(height),
+                dateTakenMillis = rows.optionalLong(taken),
+                dateModifiedMillis = modifiedSeconds * 1000L,
+                durationMillis = rows.optionalLong(duration),
+                isFavorite = rows.optionalInt(favorite) == 1,
+                isTrashed = rows.optionalInt(trashed) == 1,
+            )
+        }
+    }
+
+    /** Keeps only the newest cover plus a count and size. */
+    private class CoverAcc {
+        var count: Int = 0
+        var size: Long = 0L
+        var cover: MediaItem? = null
+
+        fun accept(item: ScannedMedia) {
+            count += 1
+            size += item.sizeBytes
+            val current = cover
+            if (current == null || newer(item, current)) {
+                cover = MediaItem(
+                    id = item.id,
+                    path = item.path,
+                    displayName = item.displayName,
+                    mimeType = item.mimeType,
+                    dateTakenMillis = item.dateTakenMillis,
+                    dateModifiedMillis = item.dateModifiedMillis,
+                    durationMillis = item.durationMillis,
+                    isFavorite = item.isFavorite,
+                    isTrashed = item.isTrashed,
+                    contentUri = contentUri(item.id),
+                    sizeBytes = item.sizeBytes,
+                    width = item.width,
+                    height = item.height,
+                )
+            }
+        }
+
+        private fun newer(item: ScannedMedia, current: MediaItem): Boolean {
+            val time = if (item.dateTakenMillis > 0L) item.dateTakenMillis else item.dateModifiedMillis
+            val currentTime = current.sortTimeMillis()
+            if (time != currentTime) return time > currentTime
+            return item.id > current.id
+        }
+    }
+
+    private fun Cursor.optionalString(index: Int): String? = if (isNull(index)) null else getString(index)
+
+    private fun Cursor.optionalLong(index: Int): Long = if (isNull(index)) 0L else getLong(index)
+
+    private fun Cursor.optionalInt(index: Int): Int = if (isNull(index)) 0 else getInt(index)
 
     private companion object {
+        const val UNKNOWN_UNTAGGED = -1
+
+        val NEWEST_SQL =
+            "CASE WHEN ${MediaStore.MediaColumns.DATE_TAKEN} > 0 THEN ${MediaStore.MediaColumns.DATE_TAKEN} " +
+                "ELSE ${MediaStore.MediaColumns.DATE_MODIFIED} * 1000 END DESC, " +
+                "${MediaStore.Files.FileColumns._ID} DESC"
+
         val PROJECTION = arrayOf(
             MediaStore.Files.FileColumns._ID,
             MediaStore.MediaColumns.DATA,
@@ -103,5 +283,10 @@ class MediaStoreReader(context: Context) {
             MediaStore.MediaColumns.WIDTH,
             MediaStore.MediaColumns.HEIGHT,
         )
+
+        fun contentUri(id: Long): String = ContentUris.withAppendedId(
+            MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL),
+            id,
+        ).toString()
     }
 }

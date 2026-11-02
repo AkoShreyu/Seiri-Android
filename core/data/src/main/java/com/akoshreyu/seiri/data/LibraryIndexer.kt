@@ -9,6 +9,7 @@
 
 package com.akoshreyu.seiri.data
 
+import android.os.Process
 import androidx.room.withTransaction
 import com.akoshreyu.seiri.data.db.FolderEntity
 import com.akoshreyu.seiri.data.db.ItemEntity
@@ -25,16 +26,40 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.yield
 import java.io.IOException
 
 class LibraryIndexer(
     private val database: SeiriDatabase,
     private val sidecars: SidecarStore,
+    private val gate: suspend (suspend () -> Unit) -> Unit = { block -> block() },
 ) {
     suspend fun index(
         media: List<ScannedMedia>,
         sync: FolderSync,
+        pruneMissing: Boolean = true,
+        include: (ScannedMedia) -> Boolean = { true },
+        retainMissing: (ItemFingerprint) -> Boolean = { false },
+        onBadges: suspend (Map<Long, TagBadge>) -> Unit = {},
         onProgress: suspend (indexed: Int, total: Int, running: Boolean) -> Unit = { _, _, _ -> },
+    ) {
+        val previousPriority = Process.getThreadPriority(Process.myTid())
+        Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND)
+        try {
+            indexAtBackground(media, sync, pruneMissing, include, retainMissing, onBadges, onProgress)
+        } finally {
+            Process.setThreadPriority(previousPriority)
+        }
+    }
+
+    private suspend fun indexAtBackground(
+        media: List<ScannedMedia>,
+        sync: FolderSync,
+        pruneMissing: Boolean,
+        include: (ScannedMedia) -> Boolean,
+        retainMissing: (ItemFingerprint) -> Boolean,
+        onBadges: suspend (Map<Long, TagBadge>) -> Unit,
+        onProgress: suspend (Int, Int, Boolean) -> Unit,
     ) {
         val hidden = sync.hiddenPaths.map(FolderRules::normalizeFolderPath).filter { it.isNotEmpty() }.toSet()
         val visible = media.filter { item ->
@@ -48,60 +73,89 @@ class LibraryIndexer(
         val full = ArrayList<ScannedMedia>()
         val meta = ArrayList<ScannedMedia>()
         val stats = HashMap<Long, SidecarStat>(visible.size)
-        for (item in visible) {
+        for ((index, item) in visible.withIndex()) {
             seen += item.id
             val stat = sidecars.stat(item.path)
             stats[item.id] = stat
+            if (index % 32 == 31) yield()
             val fingerprint = existing[item.id]
             when {
                 fingerprint == null || contentChanged(fingerprint, item, stat) -> full += item
                 metadataChanged(fingerprint, item) -> meta += item
             }
         }
-        val removed = existing.keys.filter { it !in seen }
+        val removed = if (pruneMissing) {
+            existing.values.filter { it.id !in seen && !retainMissing(it) }.map { it.id }
+        } else {
+            emptyList()
+        }
         val folderIds = HashMap<String, Long>()
-        database.withTransaction {
-            removed.chunked(BATCH).forEach { ids ->
-                dao.deleteItemTags(ids)
-                dao.deleteItems(ids)
+        gate {
+            database.withTransaction {
+                removed.chunked(BATCH).forEach { ids ->
+                    dao.deleteItemTags(ids)
+                    dao.deleteItems(ids)
+                }
+                meta.forEach { item -> dao.updateMeta(item) }
+                folderIds.putAll(ensureFolders(dao, visible, hidden))
             }
-            meta.forEach { item -> dao.updateMeta(item) }
-            folderIds.putAll(ensureFolders(dao, visible, hidden))
         }
         var indexed = total - full.size
         if (full.isEmpty()) {
-            database.withTransaction {
-                refreshFolders(dao, sync, seen)
-                dao.recomputeUsage()
-                dao.deleteUnusedTags()
+            gate {
+                database.withTransaction {
+                    refreshFolders(dao, sync, seen)
+                    dao.recomputeUsage()
+                    dao.deleteUnusedTags()
+                }
             }
             onProgress(total, total, false)
             return
         }
         onProgress(indexed, total, true)
         val tagCache = dao.tagKeys().associate { (it.name to it.category) to it.id }.toMutableMap()
-        for (batch in full.chunked(BATCH)) {
-            val prepared = coroutineScope {
-                batch.map { item ->
-                    async(sidecarReads) {
-                        prepare(item, stats.getValue(item.id))
+        for (chunk in full.chunked(BATCH)) {
+            val batch = chunk.filter(include)
+            var live = emptyList<Prepared>()
+            if (batch.isNotEmpty()) {
+                val prepared = coroutineScope {
+                    batch.map { item ->
+                        async(sidecarReads) {
+                            prepare(item, stats.getValue(item.id))
+                        }
+                    }.awaitAll()
+                }
+                gate {
+                    live = prepared.filter { include(it.media) }
+                    if (live.isNotEmpty()) {
+                        database.withTransaction {
+                            if (folderIds.isEmpty()) folderIds.putAll(ensureFolders(dao, visible, hidden))
+                            writeBatch(dao, live, folderIds, tagCache)
+                            dao.refreshFolderStats()
+                        }
                     }
-                }.awaitAll()
+                }
             }
-            database.withTransaction {
-                if (folderIds.isEmpty()) folderIds.putAll(ensureFolders(dao, visible, hidden))
-                writeBatch(dao, prepared, folderIds, tagCache)
-                refreshFolders(dao, sync, seen)
-            }
-            indexed += batch.size
+            if (live.isNotEmpty()) onBadges(badgesOf(live))
+            indexed += chunk.size
+            yield()
             onProgress(indexed, total, true)
         }
-        database.withTransaction {
-            refreshFolders(dao, sync, seen)
-            dao.recomputeUsage()
-            dao.deleteUnusedTags()
+        gate {
+            database.withTransaction {
+                refreshFolders(dao, sync, seen)
+                dao.recomputeUsage()
+                dao.deleteUnusedTags()
+            }
         }
         onProgress(total, total, false)
+    }
+
+    private fun badgesOf(prepared: List<Prepared>): Map<Long, TagBadge> = prepared.associate { row ->
+        row.media.id to TagBadge(
+            tagCount = row.parsed?.tagCount ?: 0,
+            hasSidecar = row.stat.path != null,
+        )
     }
 
     private fun contentChanged(fingerprint: ItemFingerprint, item: ScannedMedia, stat: SidecarStat): Boolean {
@@ -127,6 +181,7 @@ class LibraryIndexer(
     }
 
     private fun prepare(item: ScannedMedia, stat: SidecarStat): Prepared {
+        Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND)
         if (!stat.exists) return Prepared(item, stat, parsed = null)
         return try {
             Prepared(item, stat, SidecarParser.parse(sidecars.read(item.path)))
@@ -216,37 +271,31 @@ class LibraryIndexer(
     }
 
     private suspend fun refreshFolders(dao: LibraryDao, sync: FolderSync, seenItemIds: Set<Long>) {
+        dao.refreshFolderStats()
         val hidden = sync.hiddenPaths.map(FolderRules::normalizeFolderPath).filter { it.isNotEmpty() }.toSet()
         val pinned = sync.pinnedPaths.map(FolderRules::normalizeFolderPath).filter { it.isNotEmpty() }
-        val items = dao.allItems()
-        val byParent = LinkedHashMap<String, MutableList<ItemEntity>>()
-        for (item in items) {
-            val parent = AlbumGrouping.parentFolderPath(item.path) ?: continue
-            byParent.getOrPut(parent) { mutableListOf() }.add(item)
-        }
         val existing = dao.allFolders().associateBy { it.path }
         val paths = LinkedHashSet<String>()
-        paths += byParent.keys
+        paths += existing.keys
         paths += hidden
         val keep = ArrayList<Long>()
         for (path in paths) {
-            val group = byParent[path].orEmpty()
-            val listed = group.filter { !it.isTrashed && path !in hidden }
-            val newest = listed.maxWithOrNull(compareBy<ItemEntity> { it.sortMillis() }.thenBy { it.id })
             val previous = existing[path]
             val pinIndex = pinned.indexOf(path)
-            val entity = FolderEntity(
-                id = previous?.id ?: 0,
+            val hiddenFolder = path in hidden
+            val base = previous ?: emptyFolder(path, hidden)
+            if (!hiddenFolder && base.itemCount <= 0 && previous != null) continue
+            if (!hiddenFolder && previous == null) continue
+            val entity = base.copy(
                 path = path,
                 name = path.substringAfterLast('/').ifEmpty { path },
-                hidden = path in hidden,
-                pinned = pinIndex >= 0 && path !in hidden,
+                hidden = hiddenFolder,
+                pinned = pinIndex >= 0 && !hiddenFolder,
                 pinOrder = if (pinIndex >= 0) pinIndex else 0,
-                backdropItemId = previous?.backdropItemId?.takeIf { it in seenItemIds },
-                columns = previous?.columns,
-                itemCount = listed.size,
-                totalSize = listed.sumOf { it.size },
-                newestItemId = newest?.id,
+                backdropItemId = base.backdropItemId?.takeIf { it in seenItemIds },
+                itemCount = if (hiddenFolder) 0 else base.itemCount,
+                totalSize = if (hiddenFolder) 0L else base.totalSize,
+                newestItemId = if (hiddenFolder) null else base.newestItemId,
             )
             val id = if (previous == null) {
                 dao.insertFolder(entity)
@@ -316,8 +365,6 @@ class LibraryIndexer(
 
     private fun ScannedMedia.mediaType(): String = if (mimeType.startsWith("video/")) "video" else "image"
 
-    private fun ItemEntity.sortMillis(): Long = if (dateTaken > 0L) dateTaken else dateModified
-
     private data class Prepared(
         val media: ScannedMedia,
         val stat: SidecarStat,
@@ -327,11 +374,11 @@ class LibraryIndexer(
     private data class TagRef(val name: String, val category: String)
 
     private companion object {
-        const val BATCH = 500
+        const val BATCH = 100
         const val UPSERT_ROWS = 40
-        const val PARALLEL_READS = 8
+        const val PARALLEL_READS = 4
 
-        // Keep sidecar reads off the shared IO pool so Coil can decode covers during the scan.
+        // A private pool at background priority so thumbnail decodes keep the rest of Dispatchers.IO.
         val sidecarReads: CoroutineDispatcher = Dispatchers.IO.limitedParallelism(PARALLEL_READS)
     }
 }

@@ -145,4 +145,66 @@ interface LibraryDao {
 
     @Query("SELECT COUNT(*) FROM tags")
     suspend fun tagCount(): Int
+
+    @Query(
+        """
+        UPDATE folders SET
+            item_count = (
+                SELECT COUNT(*) FROM items
+                WHERE items.folder_id = folders.id AND items.is_trashed = 0
+            ),
+            total_size = (
+                SELECT COALESCE(SUM(items.size), 0) FROM items
+                WHERE items.folder_id = folders.id AND items.is_trashed = 0
+            ),
+            newest_item_id = (
+                SELECT items.id FROM items
+                WHERE items.folder_id = folders.id AND items.is_trashed = 0
+                ORDER BY CASE WHEN items.date_taken > 0 THEN items.date_taken ELSE items.date_modified END DESC,
+                         items.id DESC
+                LIMIT 1
+            )
+        """,
+    )
+    suspend fun refreshFolderStats(): Int
+
+    @Query(
+        """
+        SELECT id, tag_count, CASE WHEN sidecar_path IS NULL THEN 0 ELSE 1 END AS has_sidecar
+        FROM items
+        """,
+    )
+    suspend fun storedBadges(): List<StoredBadge>
+
+    @Query(
+        """
+        SELECT folders.path AS path, COUNT(items.id) AS count
+        FROM folders
+        LEFT JOIN items ON items.folder_id = folders.id
+            AND items.sidecar_path IS NULL
+            AND items.is_trashed = 0
+        GROUP BY folders.path
+        """,
+    )
+    suspend fun untaggedByFolder(): List<FolderCount>
+
+    @Query("DELETE FROM item_tags WHERE item_id IN (SELECT id FROM items WHERE path LIKE :like ESCAPE '\\')")
+    suspend fun deleteTagsUnder(like: String)
+
+    @Query("DELETE FROM items WHERE path LIKE :like ESCAPE '\\'")
+    suspend fun deleteItemsUnder(like: String)
+
+    @Query("DELETE FROM folders WHERE path = :path OR path LIKE :like ESCAPE '\\'")
+    suspend fun deleteFoldersUnder(path: String, like: String)
 }
+
+data class StoredBadge(
+    val id: Long,
+    @ColumnInfo(name = "tag_count") val tagCount: Int,
+    @ColumnInfo(name = "has_sidecar") val hasSidecar: Int,
+)
+
+data class FolderCount(
+    val path: String,
+    val count: Int,
+)

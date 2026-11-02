@@ -28,6 +28,7 @@ dependencies {
     implementation(libs.androidx.datastore.preferences)
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.androidx.room.runtime)
+    api(libs.androidx.paging.common)
     ksp(libs.androidx.room.compiler)
 
     testImplementation(libs.junit)

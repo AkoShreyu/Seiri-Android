@@ -32,21 +32,21 @@ data class LibraryPrefs(
 
 private val Context.seiriDataStore: DataStore<Preferences> by preferencesDataStore(name = "seiri_gallery")
 
-class UserPreferences(
-    private val dataStore: DataStore<Preferences>,
+class UserPreferences private constructor(
+    private val resolve: () -> DataStore<Preferences>,
 ) {
-    constructor(context: Context) : this(context.applicationContext.seiriDataStore)
+    private val dataStore: DataStore<Preferences> by lazy(LazyThreadSafetyMode.SYNCHRONIZED) { resolve() }
+
+    constructor(dataStore: DataStore<Preferences>) : this({ dataStore })
+
+    constructor(context: Context) : this({ context.applicationContext.seiriDataStore })
 
     private val json = Json { ignoreUnknownKeys = true }
     private val listSerializer = ListSerializer(String.serializer())
 
-    val libraryPrefs: Flow<LibraryPrefs> = dataStore.data
-        .map { it.toLibraryPrefs() }
-        .distinctUntilChanged()
-
-    val showUntaggedCounts: Flow<Boolean> = dataStore.data
-        .map { it[SHOW_UNTAGGED] == true }
-        .distinctUntilChanged()
+    val showUntaggedCounts: Flow<Boolean> by lazy {
+        dataStore.data.map { it[SHOW_UNTAGGED] == true }.distinctUntilChanged()
+    }
 
     suspend fun currentLibraryPrefs(): LibraryPrefs = dataStore.data.first().toLibraryPrefs()
 

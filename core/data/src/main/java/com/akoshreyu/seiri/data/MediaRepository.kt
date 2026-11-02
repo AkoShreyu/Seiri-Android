@@ -9,7 +9,6 @@
 
 package com.akoshreyu.seiri.data
 
-import android.content.ContentUris
 import android.content.Context
 import android.database.ContentObserver
 import android.net.Uri
@@ -19,8 +18,10 @@ import android.os.Looper
 import android.os.storage.StorageManager
 import android.provider.MediaStore
 import android.util.Log
-import com.akoshreyu.seiri.data.db.FolderEntity
-import com.akoshreyu.seiri.data.db.ItemEntity
+import androidx.paging.Pager
+import androidx.paging.PagingConfig
+import androidx.paging.PagingData
+import com.akoshreyu.seiri.data.db.ItemFingerprint
 import com.akoshreyu.seiri.data.db.SeiriDatabase
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -28,46 +29,60 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.isActive
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.util.concurrent.atomic.AtomicLong
 
-data class MediaLibrary(
-    val loading: Boolean = true,
-    val items: List<MediaItem> = emptyList(),
-    val albums: List<Album> = emptyList(),
-    val pinnedPaths: List<String> = emptyList(),
-    val volumeRoots: List<VolumeRoot> = emptyList(),
-    val internalStorageLabel: String = "",
-    val indexStatus: IndexStatus = IndexStatus.Idle,
-)
-
+/**
+ * Home, album, and viewer state comes from MediaStore. Room is only the tag index.
+ * Index batches never republish the photo list. Hide and pin update [browse] before any disk I/O.
+ */
 class MediaRepository(
     context: Context,
     private val preferences: UserPreferences,
     index: SeiriDatabase = SeiriDatabase.create(context),
     private val mediaStore: MediaStoreReader = MediaStoreReader(context),
-    private val indexer: LibraryIndexer = LibraryIndexer(index, FileSidecarStore),
 ) {
     private val appContext = context.applicationContext
     private val database = index
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val writeGate = Mutex()
+    private val indexer = LibraryIndexer(database, FileSidecarStore) { block ->
+        writeGate.withLock { block() }
+    }
     private val signals = kotlinx.coroutines.flow.MutableSharedFlow<Unit>(extraBufferCapacity = 64)
-    private val queue = Channel<CompletableDeferred<Unit>>(Channel.UNLIMITED)
     private val session = AtomicLong()
-    private val _library = MutableStateFlow(MediaLibrary())
-    val library: StateFlow<MediaLibrary> = _library.asStateFlow()
+    private val lock = Any()
+    private val ready = CompletableDeferred<Unit>()
+    private val overlayThrottle = ProgressThrottle()
+    private val badgeBuffer = HashMap<Long, TagBadge>()
+    private var inputs = Inputs()
+    @Volatile private var prefsApplied = false
+    private var started = false
+    private var registered = false
+    private var indexJob: Job? = null
+
+    private val _browse = MutableStateFlow(LibraryBrowse())
+    val browse: StateFlow<LibraryBrowse> = _browse.asStateFlow()
+    private val _hiddenFolders = MutableStateFlow<Set<String>>(emptySet())
+    val hiddenFolders: StateFlow<Set<String>> = _hiddenFolders.asStateFlow()
+    private val _indexStatus = MutableStateFlow(IndexStatus.Idle)
+    val indexStatus: StateFlow<IndexStatus> = _indexStatus.asStateFlow()
+    private val _tagBadges = MutableStateFlow<Map<Long, TagBadge>>(emptyMap())
+    val tagBadges: StateFlow<Map<Long, TagBadge>> = _tagBadges.asStateFlow()
+    private val _untaggedCounts = MutableStateFlow<Map<String, Int>>(emptyMap())
+    val untaggedCounts: StateFlow<Map<String, Int>> = _untaggedCounts.asStateFlow()
     private val _refreshing = MutableStateFlow(false)
     val refreshing: StateFlow<Boolean> = _refreshing.asStateFlow()
-
-    private var registered = false
-    private var started = false
+    private val generation = MutableStateFlow(0)
 
     private val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
         override fun onChange(selfChange: Boolean) {
@@ -79,77 +94,303 @@ class MediaRepository(
         }
     }
 
+    init {
+        scope.launch {
+            val prefs = preferences.currentLibraryPrefs()
+            update { current ->
+                if (prefsApplied) current
+                else current.copy(hidden = prefs.hiddenFolders, pinned = prefs.pinnedPaths)
+            }
+            prefsApplied = true
+            ready.complete(Unit)
+        }
+    }
+
     fun onAppVisible() {
         registerObserver()
         ensureWorker()
-        requestScan()
+        val ticket = session.get()
+        scope.launch {
+            ready.await()
+            if (session.get() != ticket) return@launch
+            reloadCatalog(invalidatePages = true)
+            if (session.get() != ticket) return@launch
+            launchIndex()
+        }
     }
 
     fun onAppHidden() {
         session.incrementAndGet()
+        indexJob?.cancel()
         if (registered) {
             appContext.contentResolver.unregisterContentObserver(observer)
             registered = false
         }
     }
 
-    fun requestScan() {
-        scope.launch { scanNow() }
-    }
-
     suspend fun refresh() {
         _refreshing.value = true
         try {
-            scanNow()
+            ready.await()
+            reloadCatalog(invalidatePages = true)
+            launchIndex()
         } finally {
             _refreshing.value = false
         }
     }
 
+    fun hideAlbum(path: String) {
+        val folder = FolderRules.normalizeFolderPath(path)
+        if (folder.isEmpty()) return
+        if (!prefsApplied) {
+            scope.launch {
+                ready.await()
+                hideAlbum(folder)
+            }
+            return
+        }
+        update { current ->
+            val hiding = (current.catalog.albums + current.stashed.values).filter { coveredBy(it.path, folder) }
+            current.copy(
+                hidden = current.hidden + folder,
+                pinned = current.pinned.filterNot { coveredBy(it, folder) },
+                stashed = current.stashed + hiding.associateBy { it.path },
+            )
+        }
+        scope.launch {
+            writeGate.withLock { deleteIndexedFolder(folder) }
+            preferences.hideFolder(folder)
+            reloadCatalog(invalidatePages = false)
+        }
+    }
+
+    fun unhideAlbum(path: String) {
+        val folder = FolderRules.normalizeFolderPath(path)
+        if (folder.isEmpty()) return
+        if (!prefsApplied) {
+            scope.launch {
+                ready.await()
+                unhideAlbum(folder)
+            }
+            return
+        }
+        update { it.copy(hidden = it.hidden - folder) }
+        scope.launch {
+            preferences.unhideFolder(folder)
+            reloadCatalog(invalidatePages = true)
+            val current = snapshot()
+            val media = mediaStore.queryUnder(folder, current.hidden)
+            indexMedia(
+                media = media,
+                hiddenAtQuery = current.hidden,
+                pinned = current.pinned,
+                pruneMissing = false,
+                publishStatus = false,
+                ticket = session.get(),
+            )
+        }
+    }
+
+    fun togglePin(path: String) {
+        val folder = FolderRules.normalizeFolderPath(path)
+        if (folder.isEmpty()) return
+        if (!prefsApplied) {
+            scope.launch {
+                ready.await()
+                togglePin(folder)
+            }
+            return
+        }
+        var nowPinned = false
+        update { current ->
+            val without = current.pinned.filterNot { FolderRules.normalizeFolderPath(it) == folder }
+            val next = if (without.size != current.pinned.size) without else current.pinned + folder
+            nowPinned = next.any { FolderRules.normalizeFolderPath(it) == folder }
+            current.copy(pinned = next)
+        }
+        scope.launch { preferences.setPinned(folder, nowPinned) }
+    }
+
+    fun albumPages(albumKey: String): Flow<PagingData<MediaItem>> = generation.flatMapLatest {
+        val hidden = snapshot().hidden
+        Pager(
+            config = PagingConfig(
+                pageSize = PAGE_SIZE,
+                initialLoadSize = PAGE_SIZE,
+                prefetchDistance = PAGE_SIZE / 2,
+                enablePlaceholders = false,
+            ),
+            pagingSourceFactory = { AlbumPagingSource(mediaStore, albumKey, hidden) },
+        ).flow
+    }
+
+    suspend fun loadAlbum(albumKey: String): List<MediaItem> =
+        kotlinx.coroutines.withContext(Dispatchers.IO) {
+            mediaStore.listAlbum(albumKey, snapshot().hidden)
+        }
+
     private fun ensureWorker() {
         if (started) return
         started = true
         scope.launch {
-            preferences.libraryPrefs.collect { requestScan() }
-        }
-        scope.launch {
             var pending: Job? = null
             signals.collect {
                 pending?.cancel()
+                val ticket = session.get()
                 pending = launch {
                     delay(REFRESH_DEBOUNCE_MS)
-                    requestScan()
-                }
-            }
-        }
-        scope.launch {
-            while (isActive) {
-                val first = queue.receive()
-                val waiting = mutableListOf(first)
-                while (true) {
-                    val extra = queue.tryReceive().getOrNull() ?: break
-                    waiting += extra
-                }
-                try {
-                    runScan()
-                    waiting.forEach { it.complete(Unit) }
-                } catch (cancelled: CancellationException) {
-                    waiting.forEach { it.completeExceptionally(cancelled) }
-                    throw cancelled
-                } catch (error: Exception) {
-                    Log.e(TAG, "Library scan failed", error)
-                    _library.value = _library.value.copy(loading = false, indexStatus = IndexStatus.Idle)
-                    waiting.forEach { it.complete(Unit) }
+                    if (session.get() != ticket) return@launch
+                    reloadCatalog(invalidatePages = true)
+                    if (session.get() != ticket) return@launch
+                    launchIndex()
                 }
             }
         }
     }
 
-    private suspend fun scanNow() {
-        val done = CompletableDeferred<Unit>()
-        queue.send(done)
-        done.await()
+    private fun launchIndex() {
+        val ticket = session.get()
+        indexJob?.cancel()
+        indexJob = scope.launch {
+            if (session.get() != ticket) return@launch
+            try {
+                val current = snapshot()
+                indexMedia(
+                    media = mediaStore.query(current.hidden),
+                    hiddenAtQuery = current.hidden,
+                    pinned = current.pinned,
+                    pruneMissing = true,
+                    publishStatus = true,
+                    ticket = ticket,
+                )
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                Log.e(TAG, "Library index failed", error)
+                if (session.get() == ticket) _indexStatus.value = IndexStatus.Idle
+            }
+        }
     }
+
+    private suspend fun indexMedia(
+        media: List<ScannedMedia>,
+        hiddenAtQuery: Set<String>,
+        pinned: List<String>,
+        pruneMissing: Boolean,
+        publishStatus: Boolean,
+        ticket: Long,
+    ) {
+        if (session.get() != ticket) return
+        val firstScan = isFirstLibraryScan(
+            databaseEmpty = database.library().itemCount() == 0,
+            markedComplete = preferences.isInitialIndexComplete(),
+        )
+        if (publishStatus) loadStoredBadges(ticket)
+        indexer.index(
+            media = media,
+            sync = FolderSync(hiddenAtQuery, pinned),
+            pruneMissing = pruneMissing,
+            include = { item ->
+                val parent = AlbumGrouping.parentFolderPath(item.path) ?: return@index false
+                snapshot().hidden.none { coveredBy(parent, it) }
+            },
+            retainMissing = { fingerprint -> stillUnhidden(fingerprint, hiddenAtQuery) },
+            onBadges = { batch ->
+                if (session.get() == ticket) mergeBadges(batch)
+            },
+        ) { indexed, total, running ->
+            if (session.get() != ticket) return@index
+            val status = if (publishStatus) {
+                IndexStatus(indexed, total, running, firstScan)
+            } else {
+                null
+            }
+            publishOverlay(force = !running, status = status)
+        }
+        if (session.get() != ticket) return
+        if (publishStatus && shouldStoreInitialIndex(Environment.isExternalStorageManager())) {
+            preferences.setInitialIndexComplete(true)
+        }
+    }
+
+    private fun stillUnhidden(fingerprint: ItemFingerprint, hiddenAtQuery: Set<String>): Boolean {
+        val parent = AlbumGrouping.parentFolderPath(fingerprint.path) ?: return false
+        val wasHidden = hiddenAtQuery.any { coveredBy(parent, it) }
+        val nowHidden = snapshot().hidden.any { coveredBy(parent, it) }
+        return wasHidden && !nowHidden
+    }
+
+    private suspend fun loadStoredBadges(ticket: Long) {
+        val stored = database.library().storedBadges()
+        if (stored.isEmpty() || session.get() != ticket) return
+        mergeBadges(stored.associate { row -> row.id to TagBadge(row.tagCount, row.hasSidecar != 0) })
+        _tagBadges.value = synchronized(lock) { badgeBuffer.toMap() }
+        _untaggedCounts.value = database.library().untaggedByFolder().associate { it.path to it.count }
+    }
+
+    private fun mergeBadges(batch: Map<Long, TagBadge>) {
+        if (batch.isEmpty()) return
+        synchronized(lock) { badgeBuffer.putAll(batch) }
+    }
+
+    private suspend fun publishOverlay(force: Boolean, status: IndexStatus?) {
+        val allowed = synchronized(lock) { overlayThrottle.allow(force) }
+        if (!allowed) return
+        if (status != null) _indexStatus.value = status
+        _tagBadges.value = synchronized(lock) { badgeBuffer.toMap() }
+        _untaggedCounts.value = database.library().untaggedByFolder().associate { it.path to it.count }
+    }
+
+    private suspend fun reloadCatalog(invalidatePages: Boolean) {
+        val ticket = session.get()
+        val hidden = snapshot().hidden
+        val loaded = try {
+            mediaStore.queryCatalog(hidden)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            Log.e(TAG, "MediaStore catalog failed", error)
+            update { current -> current.copy(catalog = current.catalog.copy(loading = false)) }
+            return
+        }
+        if (session.get() != ticket) return
+        val named = loaded.toBrowse(readVolumeRoots(), appContext.getString(R.string.internal_storage))
+        update { current ->
+            if (current.hidden != hidden) return@update current
+            val present = named.albums.map { it.path }.toSet()
+            current.copy(catalog = named, stashed = current.stashed.filterKeys { it !in present })
+        }
+        if (snapshot().hidden != hidden) {
+            reloadCatalog(invalidatePages)
+            return
+        }
+        if (invalidatePages) generation.update { it + 1 }
+    }
+
+    private suspend fun deleteIndexedFolder(folder: String) {
+        val dao = database.library()
+        val like = FolderRules.likePrefix(folder)
+        dao.deleteTagsUnder(like)
+        dao.deleteItemsUnder(like)
+        dao.deleteFoldersUnder(folder, like)
+        dao.recomputeUsage()
+        dao.deleteUnusedTags()
+    }
+
+    private fun update(block: (Inputs) -> Inputs) {
+        synchronized(lock) {
+            inputs = block(inputs)
+            _browse.value = AlbumVisibility.apply(
+                catalog = inputs.catalog,
+                hidden = inputs.hidden,
+                pinned = inputs.pinned,
+                stashed = inputs.stashed.values.toList(),
+            )
+            _hiddenFolders.value = inputs.hidden
+        }
+    }
+
+    private fun snapshot(): Inputs = synchronized(lock) { inputs }
 
     private fun registerObserver() {
         if (registered) return
@@ -159,78 +400,6 @@ class MediaRepository(
             observer,
         )
         registered = true
-    }
-
-    private suspend fun runScan() {
-        val ticket = session.get()
-        val prefs = preferences.currentLibraryPrefs()
-        // A scan before All files access returns no media and must not consume the first scan.
-        // An empty database is still the first scan even if that flag was set early.
-        val firstScan = isFirstLibraryScan(
-            databaseEmpty = database.library().itemCount() == 0,
-            markedComplete = preferences.isInitialIndexComplete(),
-        )
-        val volumes = withContext(Dispatchers.IO) { readVolumeRoots() }
-        if (session.get() != ticket) return
-        val media = try {
-            withContext(Dispatchers.IO) { mediaStore.query(prefs.hiddenFolders) }
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (error: Exception) {
-            Log.e(TAG, "MediaStore query failed", error)
-            if (session.get() == ticket) {
-                _library.value = _library.value.copy(loading = false, indexStatus = IndexStatus.Idle)
-            }
-            return
-        }
-        if (session.get() != ticket) return
-        indexer.index(media, FolderSync(prefs.hiddenFolders, prefs.pinnedPaths)) { indexed, total, running ->
-            if (session.get() != ticket) return@index
-            val status = IndexStatus(indexed, total, running, firstScan)
-            publish(prefs, volumes, status)
-        }
-        if (session.get() != ticket) return
-        if (shouldStoreInitialIndex(Environment.isExternalStorageManager())) {
-            preferences.setInitialIndexComplete(true)
-        }
-    }
-
-    private suspend fun publish(prefs: LibraryPrefs, volumes: List<VolumeRoot>, status: IndexStatus) {
-        val label = appContext.getString(R.string.internal_storage)
-        val snapshot = withContext(Dispatchers.IO) {
-            val dao = database.library()
-            val items = dao.allItems().map { it.toMediaItem() }
-            val folders = dao.allFolders()
-            val albums = albumsFrom(folders, items, volumes, label)
-            MediaLibrary(
-                loading = false,
-                items = items,
-                albums = albums,
-                pinnedPaths = prefs.pinnedPaths,
-                volumeRoots = volumes,
-                internalStorageLabel = label,
-                indexStatus = status,
-            )
-        }
-        _library.value = snapshot.copy(loading = snapshot.items.isEmpty() && status.running)
-    }
-
-    private fun albumsFrom(
-        folders: List<FolderEntity>,
-        items: List<MediaItem>,
-        volumes: List<VolumeRoot>,
-        label: String,
-    ): List<Album> {
-        val grouped = AlbumGrouping.group(items.filter { !it.isTrashed }, volumes, label)
-        if (folders.isEmpty()) return grouped
-        val byPath = grouped.associateBy { it.path }
-        val indexed = folders.mapNotNull { folder ->
-            if (folder.hidden || folder.itemCount <= 0) return@mapNotNull null
-            val derived = byPath[folder.path] ?: return@mapNotNull null
-            derived.copy(count = folder.itemCount, totalSizeBytes = folder.totalSize)
-        }
-        if (indexed.size != grouped.size) return grouped
-        return indexed.sortedWith(compareByDescending<Album> { it.cover.sortTimeMillis() }.thenBy { it.path })
     }
 
     private fun readVolumeRoots(): List<VolumeRoot> {
@@ -245,33 +414,41 @@ class MediaRepository(
         }
     }
 
-    private fun ItemEntity.toMediaItem(): MediaItem = MediaItem(
-        id = id,
-        path = path,
-        displayName = name,
-        mimeType = mime,
-        dateTakenMillis = dateTaken,
-        dateModifiedMillis = dateModified,
-        durationMillis = duration,
-        isFavorite = isFavorite,
-        isTrashed = isTrashed,
-        contentUri = ContentUris.withAppendedId(
-            MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL),
-            id,
-        ).toString(),
-        sizeBytes = size,
-        width = width,
-        height = height,
-        sidecarPath = sidecarPath,
-        sidecarMtimeMillis = sidecarMtime,
-        sidecarSizeBytes = sidecarSize,
-        rating = rating,
-        tagCount = tagCount,
-        hasSidecar = sidecarPath != null,
+    private fun LibraryCatalog.toBrowse(volumes: List<VolumeRoot>, label: String) = LibraryBrowse(
+        loading = false,
+        allCount = allCount,
+        allSizeBytes = allSizeBytes,
+        allCover = allCover,
+        favoritesCount = favoritesCount,
+        favoritesSizeBytes = favoritesSizeBytes,
+        favoritesCover = favoritesCover,
+        trashCount = trashCount,
+        trashSizeBytes = trashSizeBytes,
+        trashCover = trashCover,
+        albums = albums.map { album ->
+            album.copy(name = AlbumNames.displayName(album.path, volumes, label))
+        },
+        volumeRoots = volumes,
+        internalStorageLabel = label,
+    )
+
+    private data class Inputs(
+        val catalog: LibraryBrowse = LibraryBrowse(),
+        val hidden: Set<String> = emptySet(),
+        val pinned: List<String> = emptyList(),
+        val stashed: Map<String, Album> = emptyMap(),
     )
 
     private companion object {
         const val TAG = "SeiriMedia"
         const val REFRESH_DEBOUNCE_MS = 300L
+        const val PAGE_SIZE = 60
     }
+}
+
+private fun coveredBy(path: String, folder: String): Boolean {
+    val normal = FolderRules.normalizeFolderPath(path)
+    val hidden = FolderRules.normalizeFolderPath(folder)
+    if (hidden.isEmpty()) return false
+    return normal == hidden || normal.startsWith("$hidden/")
 }

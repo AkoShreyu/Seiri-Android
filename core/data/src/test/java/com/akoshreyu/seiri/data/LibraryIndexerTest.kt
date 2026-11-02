@@ -104,15 +104,15 @@ class LibraryIndexerTest {
         var coverAtFirstBatch: Long? = null
         indexer.index(media, FolderSync(emptySet(), emptyList())) { indexed, count, running ->
             progress += Triple(indexed, count, running)
-            if (running && indexed == 500 && coverAtFirstBatch == null) {
+            if (running && indexed in 1 until total && coverAtFirstBatch == null) {
                 val folder = database.library().allFolders().first { it.itemCount > 0 }
                 coverAtFirstBatch = folder.newestItemId
-                assertEquals(500, database.library().itemCount())
+                assertTrue(database.library().itemCount() in 1 until total)
             }
         }
         assertEquals(0, progress.first().first)
         assertTrue(progress.first().third)
-        assertTrue(progress.any { it.first == 500 && it.third && it.second == total })
+        assertTrue(progress.any { it.third && it.first in 1 until total && it.second == total })
         assertEquals(total, progress.last().first)
         assertFalse(progress.last().third)
         assertNotNull(coverAtFirstBatch)
