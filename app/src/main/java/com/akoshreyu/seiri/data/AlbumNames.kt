@@ -1,0 +1,37 @@
+package com.akoshreyu.seiri.data
+
+/** A mounted storage volume, as reported by [android.os.storage.StorageManager]. */
+data class VolumeRoot(
+    val path: String,
+    val isPrimary: Boolean,
+    val description: String,
+)
+
+object AlbumNames {
+    private val EMULATED_VOLUME_ROOT = Regex("^/storage/emulated/[0-9]+$")
+    private val UUID_VOLUME_ROOT = Regex("^/storage/(?!emulated$|self$)[^/]+$")
+
+    /** True for `/storage/emulated/<n>` and `/storage/<uuid>`, not for folders inside them. */
+    fun isStorageVolumeRoot(path: String): Boolean {
+        val normalized = FolderRules.normalizeFolderPath(path)
+        return EMULATED_VOLUME_ROOT.matches(normalized) || UUID_VOLUME_ROOT.matches(normalized)
+    }
+
+    /**
+     * Folder name, except a storage volume root: the primary volume uses [internalStorageLabel],
+     * and any other volume uses its StorageManager description.
+     */
+    fun displayName(
+        albumPath: String,
+        volumes: List<VolumeRoot>,
+        internalStorageLabel: String,
+    ): String {
+        val normalized = FolderRules.normalizeFolderPath(albumPath)
+        val folderName = normalized.substringAfterLast('/').ifEmpty { normalized }
+        if (!isStorageVolumeRoot(normalized)) return folderName
+        val volume = volumes.firstOrNull { FolderRules.normalizeFolderPath(it.path) == normalized }
+            ?: return folderName
+        if (volume.isPrimary) return internalStorageLabel.ifBlank { folderName }
+        return volume.description.trim().ifEmpty { folderName }
+    }
+}

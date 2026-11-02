@@ -16,7 +16,11 @@ object AlbumGrouping {
     }
 
     /** Groups [items] by parent folder. Cover is the newest item. Albums are newest-first. */
-    fun group(items: List<MediaItem>): List<Album> {
+    fun group(
+        items: List<MediaItem>,
+        volumes: List<VolumeRoot> = emptyList(),
+        internalStorageLabel: String = "",
+    ): List<Album> {
         val grouped = LinkedHashMap<String, MutableList<MediaItem>>()
         for (item in items) {
             val parent = parentFolderPath(item.path) ?: continue
@@ -26,7 +30,7 @@ object AlbumGrouping {
             val cover = group.maxWith(BY_CAPTURE_TIME)
             Album(
                 path = path,
-                name = path.substringAfterLast('/').ifEmpty { path },
+                name = AlbumNames.displayName(path, volumes, internalStorageLabel),
                 count = group.size,
                 cover = cover,
             )

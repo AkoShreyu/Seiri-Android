@@ -15,13 +15,17 @@ object AlbumSources {
 
     fun folder(path: String): String = FOLDER_PREFIX + FolderRules.normalizeFolderPath(path)
 
-    fun titleOf(key: String): AlbumTitle = when (key) {
+    fun titleOf(
+        key: String,
+        volumes: List<VolumeRoot> = emptyList(),
+        internalStorageLabel: String = "",
+    ): AlbumTitle = when (key) {
         ALL -> AlbumTitle.All
         FAVORITES -> AlbumTitle.Favorites
         TRASH -> AlbumTitle.Trash
         else -> {
             val path = FolderRules.normalizeFolderPath(key.removePrefix(FOLDER_PREFIX))
-            AlbumTitle.Folder(path.substringAfterLast('/').ifEmpty { path })
+            AlbumTitle.Folder(AlbumNames.displayName(path, volumes, internalStorageLabel))
         }
     }
 

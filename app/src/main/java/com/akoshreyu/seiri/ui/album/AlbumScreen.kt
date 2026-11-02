@@ -73,7 +73,7 @@ class AlbumViewModel(
     val uiState: StateFlow<AlbumUiState> = repository.library
         .map { library ->
             AlbumUiState(
-                title = AlbumSources.titleOf(albumKey),
+                title = AlbumSources.titleOf(albumKey, library.volumeRoots, library.internalStorageLabel),
                 loading = library.loading,
                 items = AlbumSources.items(albumKey, library.items),
             )
@@ -81,7 +81,15 @@ class AlbumViewModel(
         .stateIn(
             viewModelScope,
             SharingStarted.WhileSubscribed(5_000),
-            AlbumUiState(AlbumSources.titleOf(albumKey), loading = true, items = emptyList()),
+            AlbumUiState(
+                title = AlbumSources.titleOf(
+                    albumKey,
+                    repository.library.value.volumeRoots,
+                    repository.library.value.internalStorageLabel,
+                ),
+                loading = true,
+                items = emptyList(),
+            ),
         )
 
     companion object {

@@ -10,8 +10,10 @@ import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.storage.StorageManager
 import android.provider.MediaStore
 import android.util.Log
+import com.akoshreyu.seiri.R
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -30,6 +32,8 @@ data class MediaLibrary(
     val items: List<MediaItem> = emptyList(),
     val albums: List<Album> = emptyList(),
     val pinnedPaths: List<String> = emptyList(),
+    val volumeRoots: List<VolumeRoot> = emptyList(),
+    val internalStorageLabel: String = "",
 )
 
 class MediaRepository(
@@ -99,8 +103,10 @@ class MediaRepository(
 
     private suspend fun load(snapshot: PreferenceSnapshot) {
         val ticket = generation.incrementAndGet()
-        val items = try {
-            withContext(Dispatchers.IO) { query(snapshot.hiddenFolders) }
+        val loaded = try {
+            withContext(Dispatchers.IO) {
+                LoadedMedia(query(snapshot.hiddenFolders), readVolumeRoots())
+            }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {
@@ -111,13 +117,32 @@ class MediaRepository(
             return
         }
         if (generation.get() != ticket) return
-        val albums = AlbumGrouping.group(items.filter { !it.isTrashed })
+        val internalStorageLabel = appContext.getString(R.string.internal_storage)
+        val albums = AlbumGrouping.group(
+            loaded.items.filter { !it.isTrashed },
+            loaded.volumeRoots,
+            internalStorageLabel,
+        )
         _library.value = MediaLibrary(
             loading = false,
-            items = items,
+            items = loaded.items,
             albums = albums,
             pinnedPaths = snapshot.pinnedPaths,
+            volumeRoots = loaded.volumeRoots,
+            internalStorageLabel = internalStorageLabel,
         )
+    }
+
+    private fun readVolumeRoots(): List<VolumeRoot> {
+        val manager = appContext.getSystemService(StorageManager::class.java) ?: return emptyList()
+        return manager.storageVolumes.mapNotNull { volume ->
+            val directory = volume.directory ?: return@mapNotNull null
+            VolumeRoot(
+                path = directory.absolutePath,
+                isPrimary = volume.isPrimary,
+                description = volume.getDescription(appContext),
+            )
+        }
     }
 
     private fun query(hiddenFolders: Set<String>): List<MediaItem> {
@@ -186,6 +211,8 @@ class MediaRepository(
 
     private fun android.database.Cursor.optionalInt(index: Int): Int =
         if (isNull(index)) 0 else getInt(index)
+
+    private data class LoadedMedia(val items: List<MediaItem>, val volumeRoots: List<VolumeRoot>)
 
     private companion object {
         const val TAG = "SeiriMedia"

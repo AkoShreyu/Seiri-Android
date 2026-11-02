@@ -2,11 +2,11 @@
 <resources>
     <string name="app_name">Seiri Gallery</string>
     <string name="permissions_title">Permissions</string>
-    <string name="permissions_intro">Seiri Gallery reads photos and videos stored on this device. All files access is required. Media management is recommended so favorites and trash stay in sync with other apps.</string>
+    <string name="permissions_intro">Seiri Gallery reads photos and videos stored on this device. All files access is required. Media management is recommended so Seiri can favourite, trash, and restore items without a confirmation prompt each time.</string>
     <string name="permission_all_files">All files access</string>
     <string name="permission_all_files_detail">Required. Lets Seiri list every photo and video, including folders outside the default media folders.</string>
     <string name="permission_media">Media management</string>
-    <string name="permission_media_detail">Recommended. Lets Seiri read the system favorite and trash flags.</string>
+    <string name="permission_media_detail">Recommended. Lets Seiri favourite, trash, and restore items without a confirmation prompt each time.</string>
     <string name="permission_granted">Granted</string>
     <string name="permission_missing">Not granted</string>
     <string name="permission_grant">Grant</string>
@@ -34,6 +34,7 @@
     <string name="cd_open">Open %1$s</string>
     <string name="cd_album_actions">Album actions</string>
     <string name="loading">Loading media</string>
+    <string name="internal_storage">Internal storage</string>
     <plurals name="item_count">
         <item quantity="one">%d item</item>
         <item quantity="other">%d items</item>
