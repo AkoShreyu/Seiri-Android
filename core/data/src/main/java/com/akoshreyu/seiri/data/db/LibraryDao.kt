@@ -51,9 +51,6 @@ interface LibraryDao {
     )
     suspend fun fingerprints(): List<ItemFingerprint>
 
-    @Query("SELECT * FROM items")
-    suspend fun allItems(): List<ItemEntity>
-
     @Query("SELECT * FROM folders")
     suspend fun allFolders(): List<FolderEntity>
 

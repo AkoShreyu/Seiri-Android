@@ -73,7 +73,7 @@ class LibraryIndexerTest {
         store.put(second.path, "rating: explicit\n1girl\n", mtime = 7, size = 12)
         indexer.index(listOf(first, changed), FolderSync(emptySet(), emptyList()))
         assertEquals(readsAfterFirst + 1, store.reads)
-        val updated = dao.allItems().single { it.id == 2L }
+        val updated = itemRow(2L)
         assertEquals("explicit", updated.rating)
         assertEquals(2, updated.tagCount)
         assertEquals(setOf(1L, 2L), dao.itemIdsWithTag("1girl", TagCategory.GENERAL).toSet())
@@ -139,7 +139,7 @@ class LibraryIndexerTest {
         assertEquals(10_000, store.reads)
         assertEquals(10_000, database.library().itemCount())
 
-        val sample = database.library().allItems().single { it.id == 1L }
+        val sample = itemRow(1L)
         val parsed = SidecarParser.parse(sidecarFor(0))
         assertEquals(parsed.rating, sample.rating)
         assertEquals(parsed.tagCount, sample.tagCount)
@@ -227,4 +227,14 @@ class LibraryIndexerTest {
     private companion object {
         val RATINGS = arrayOf("general", "sensitive", "questionable", "explicit")
     }
+
+    private data class ItemRow(val rating: String?, val tagCount: Int, val type: String, val sidecarPath: String?)
+
+    private fun itemRow(id: Long): ItemRow =
+        database.openHelper.readableDatabase
+            .query("SELECT rating, tag_count, type, sidecar_path FROM items WHERE id = ?", arrayOf<Any>(id))
+            .use { c ->
+                check(c.moveToFirst())
+                ItemRow(c.getString(0), c.getInt(1), c.getString(2), c.getString(3))
+            }
 }
