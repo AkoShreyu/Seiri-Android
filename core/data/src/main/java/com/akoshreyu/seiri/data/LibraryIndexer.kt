@@ -1,0 +1,336 @@
+/*
+ * Copyright (C) 2026 AkoShreyu
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ */
+
+package com.akoshreyu.seiri.data
+
+import androidx.room.withTransaction
+import com.akoshreyu.seiri.data.db.FolderEntity
+import com.akoshreyu.seiri.data.db.ItemEntity
+import com.akoshreyu.seiri.data.db.ItemFingerprint
+import com.akoshreyu.seiri.data.db.ItemTagEntity
+import com.akoshreyu.seiri.data.db.LibraryDao
+import com.akoshreyu.seiri.data.db.SeiriDatabase
+import com.akoshreyu.seiri.data.db.TagEntity
+import com.akoshreyu.seiri.tags.ParsedSidecar
+import com.akoshreyu.seiri.tags.SidecarParser
+import com.akoshreyu.seiri.tags.TagCategory
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import java.io.IOException
+
+class LibraryIndexer(
+    private val database: SeiriDatabase,
+    private val sidecars: SidecarStore,
+) {
+    suspend fun index(
+        media: List<ScannedMedia>,
+        sync: FolderSync,
+        onProgress: suspend (indexed: Int, total: Int, running: Boolean) -> Unit = { _, _, _ -> },
+    ) {
+        val hidden = sync.hiddenPaths.map(FolderRules::normalizeFolderPath).filter { it.isNotEmpty() }.toSet()
+        val visible = media.filter { item ->
+            FolderRules.isPathVisible(item.path, hidden) && AlbumGrouping.parentFolderPath(item.path) != null
+        }
+        val total = visible.size
+        onProgress(0, total, true)
+        val dao = database.library()
+        val existing = dao.fingerprints().associateBy { it.id }
+        val seen = HashSet<Long>(visible.size)
+        val full = ArrayList<ScannedMedia>()
+        val meta = ArrayList<ScannedMedia>()
+        val stats = HashMap<Long, SidecarStat>(visible.size)
+        for (item in visible) {
+            seen += item.id
+            val stat = sidecars.stat(item.path)
+            stats[item.id] = stat
+            val fingerprint = existing[item.id]
+            when {
+                fingerprint == null || contentChanged(fingerprint, item, stat) -> full += item
+                metadataChanged(fingerprint, item) -> meta += item
+            }
+        }
+        val removed = existing.keys.filter { it !in seen }
+        val folderIds = HashMap<String, Long>()
+        database.withTransaction {
+            removed.chunked(BATCH).forEach { ids ->
+                dao.deleteItemTags(ids)
+                dao.deleteItems(ids)
+            }
+            meta.forEach { item -> dao.updateMeta(item) }
+            folderIds.putAll(ensureFolders(dao, visible, hidden))
+        }
+        var indexed = total - full.size
+        if (full.isEmpty()) {
+            database.withTransaction {
+                refreshFolders(dao, sync, seen)
+                dao.recomputeUsage()
+                dao.deleteUnusedTags()
+            }
+            onProgress(total, total, false)
+            return
+        }
+        onProgress(indexed, total, true)
+        val tagCache = dao.tagKeys().associate { (it.name to it.category) to it.id }.toMutableMap()
+        val gate = Semaphore(PARALLEL_READS)
+        for (batch in full.chunked(BATCH)) {
+            val prepared = coroutineScope {
+                batch.map { item ->
+                    async(Dispatchers.IO) {
+                        gate.withPermit { prepare(item, stats.getValue(item.id)) }
+                    }
+                }.awaitAll()
+            }
+            database.withTransaction {
+                if (folderIds.isEmpty()) folderIds.putAll(ensureFolders(dao, visible, hidden))
+                writeBatch(dao, prepared, folderIds, tagCache)
+                refreshFolders(dao, sync, seen)
+            }
+            indexed += batch.size
+            onProgress(indexed, total, true)
+        }
+        database.withTransaction {
+            refreshFolders(dao, sync, seen)
+            dao.recomputeUsage()
+            dao.deleteUnusedTags()
+        }
+        onProgress(total, total, false)
+    }
+
+    private fun contentChanged(fingerprint: ItemFingerprint, item: ScannedMedia, stat: SidecarStat): Boolean {
+        if (fingerprint.path != item.path) return true
+        if (fingerprint.dateModified != item.dateModifiedMillis || fingerprint.size != item.sizeBytes) return true
+        val hadSidecar = fingerprint.sidecarPath != null
+        if (hadSidecar != stat.exists) return true
+        if (stat.exists && (fingerprint.sidecarMtime != stat.mtimeMillis || fingerprint.sidecarSize != stat.sizeBytes)) {
+            return true
+        }
+        return false
+    }
+
+    private fun metadataChanged(fingerprint: ItemFingerprint, item: ScannedMedia): Boolean {
+        return fingerprint.isFavorite != item.isFavorite ||
+            fingerprint.isTrashed != item.isTrashed ||
+            fingerprint.width != item.width ||
+            fingerprint.height != item.height ||
+            fingerprint.mime != item.mimeType ||
+            fingerprint.name != item.displayName ||
+            fingerprint.duration != item.durationMillis ||
+            fingerprint.dateTaken != item.dateTakenMillis
+    }
+
+    private fun prepare(item: ScannedMedia, stat: SidecarStat): Prepared {
+        if (!stat.exists) return Prepared(item, stat, parsed = null)
+        return try {
+            Prepared(item, stat, SidecarParser.parse(sidecars.read(item.path)))
+        } catch (_: IOException) {
+            // Leave the sidecar stamp at zero so the next scan tries again.
+            Prepared(item, stat.copy(mtimeMillis = 0L, sizeBytes = 0L), parsed = null)
+        }
+    }
+
+    private suspend fun writeBatch(
+        dao: LibraryDao,
+        prepared: List<Prepared>,
+        folderIds: Map<String, Long>,
+        tagCache: MutableMap<Pair<String, String>, Long>,
+    ) {
+        val ids = prepared.map { it.media.id }
+        dao.deleteItemTags(ids)
+        val entities = ArrayList<ItemEntity>(prepared.size)
+        val links = ArrayList<ItemTagEntity>()
+        for (row in prepared) {
+            val parent = AlbumGrouping.parentFolderPath(row.media.path) ?: continue
+            val folderId = folderIds[parent] ?: continue
+            val parsed = row.parsed
+            val tags = tagRefs(parsed)
+            entities += row.media.toEntity(folderId, row.stat, parsed, tags.size)
+            for (ref in tags) {
+                val tagId = tagId(dao, tagCache, ref.name, ref.category)
+                links += ItemTagEntity(itemId = row.media.id, tagId = tagId)
+            }
+        }
+        entities.chunked(UPSERT_ROWS).forEach { dao.upsertItems(it) }
+        links.chunked(BATCH).forEach { dao.insertItemTags(it) }
+    }
+
+    private fun tagRefs(parsed: ParsedSidecar?): List<TagRef> {
+        if (parsed == null) return emptyList()
+        val refs = ArrayList<TagRef>(parsed.tagCount)
+        val rating = parsed.rating
+        if (rating != null) refs += TagRef(rating, TagCategory.RATING)
+        for (tag in parsed.characters) refs += TagRef(tag.name, TagCategory.CHARACTER)
+        for (tag in parsed.general) refs += TagRef(tag.name, TagCategory.GENERAL)
+        return refs
+    }
+
+    private suspend fun tagId(
+        dao: LibraryDao,
+        cache: MutableMap<Pair<String, String>, Long>,
+        name: String,
+        category: String,
+    ): Long {
+        val key = name to category
+        cache[key]?.let { return it }
+        val existing = dao.findTag(name, category)
+        if (existing != null) {
+            cache[key] = existing
+            return existing
+        }
+        val id = dao.insertTag(
+            TagEntity(name = name, displayName = name, category = category, usageCount = 0),
+        )
+        cache[key] = id
+        return id
+    }
+
+    private suspend fun ensureFolders(
+        dao: LibraryDao,
+        visible: List<ScannedMedia>,
+        hidden: Set<String>,
+    ): Map<String, Long> {
+        val paths = LinkedHashSet<String>()
+        for (item in visible) {
+            val parent = AlbumGrouping.parentFolderPath(item.path) ?: continue
+            paths += parent
+        }
+        paths += hidden
+        val existing = dao.allFolders().associateBy { it.path }
+        val ids = HashMap<String, Long>(paths.size)
+        for (path in paths) {
+            val previous = existing[path]
+            if (previous != null) {
+                ids[path] = previous.id
+            } else {
+                ids[path] = dao.insertFolder(emptyFolder(path, hidden))
+            }
+        }
+        return ids
+    }
+
+    private suspend fun refreshFolders(dao: LibraryDao, sync: FolderSync, seenItemIds: Set<Long>) {
+        val hidden = sync.hiddenPaths.map(FolderRules::normalizeFolderPath).filter { it.isNotEmpty() }.toSet()
+        val pinned = sync.pinnedPaths.map(FolderRules::normalizeFolderPath).filter { it.isNotEmpty() }
+        val items = dao.allItems()
+        val byParent = LinkedHashMap<String, MutableList<ItemEntity>>()
+        for (item in items) {
+            val parent = AlbumGrouping.parentFolderPath(item.path) ?: continue
+            byParent.getOrPut(parent) { mutableListOf() }.add(item)
+        }
+        val existing = dao.allFolders().associateBy { it.path }
+        val paths = LinkedHashSet<String>()
+        paths += byParent.keys
+        paths += hidden
+        val keep = ArrayList<Long>()
+        for (path in paths) {
+            val group = byParent[path].orEmpty()
+            val listed = group.filter { !it.isTrashed && path !in hidden }
+            val newest = listed.maxWithOrNull(compareBy<ItemEntity> { it.sortMillis() }.thenBy { it.id })
+            val previous = existing[path]
+            val pinIndex = pinned.indexOf(path)
+            val entity = FolderEntity(
+                id = previous?.id ?: 0,
+                path = path,
+                name = path.substringAfterLast('/').ifEmpty { path },
+                hidden = path in hidden,
+                pinned = pinIndex >= 0 && path !in hidden,
+                pinOrder = if (pinIndex >= 0) pinIndex else 0,
+                backdropItemId = previous?.backdropItemId?.takeIf { it in seenItemIds },
+                columns = previous?.columns,
+                itemCount = listed.size,
+                totalSize = listed.sumOf { it.size },
+                newestItemId = newest?.id,
+            )
+            val id = if (previous == null) {
+                dao.insertFolder(entity)
+            } else {
+                dao.updateFolder(entity)
+                previous.id
+            }
+            keep += id
+        }
+        if (keep.isEmpty()) dao.deleteAllFolders() else dao.deleteFoldersExcept(keep)
+    }
+
+    private fun emptyFolder(path: String, hidden: Set<String>) = FolderEntity(
+        path = path,
+        name = path.substringAfterLast('/').ifEmpty { path },
+        hidden = path in hidden,
+        pinned = false,
+        pinOrder = 0,
+        backdropItemId = null,
+        columns = null,
+        itemCount = 0,
+        totalSize = 0,
+        newestItemId = null,
+    )
+
+    private suspend fun LibraryDao.updateMeta(item: ScannedMedia) {
+        updateMeta(
+            id = item.id,
+            name = item.displayName,
+            mime = item.mimeType,
+            type = item.mediaType(),
+            width = item.width,
+            height = item.height,
+            dateTaken = item.dateTakenMillis,
+            duration = item.durationMillis,
+            favorite = item.isFavorite,
+            trashed = item.isTrashed,
+        )
+    }
+
+    private fun ScannedMedia.toEntity(
+        folderId: Long,
+        stat: SidecarStat,
+        parsed: ParsedSidecar?,
+        tagCount: Int,
+    ) = ItemEntity(
+        id = id,
+        path = path,
+        folderId = folderId,
+        name = displayName,
+        mime = mimeType,
+        type = mediaType(),
+        size = sizeBytes,
+        width = width,
+        height = height,
+        dateTaken = dateTakenMillis,
+        dateModified = dateModifiedMillis,
+        duration = durationMillis,
+        sidecarPath = stat.path,
+        sidecarMtime = stat.mtimeMillis,
+        sidecarSize = if (stat.exists) stat.sizeBytes else 0L,
+        rating = parsed?.rating,
+        tagCount = tagCount,
+        isFavorite = isFavorite,
+        isTrashed = isTrashed,
+    )
+
+    private fun ScannedMedia.mediaType(): String = if (mimeType.startsWith("video/")) "video" else "image"
+
+    private fun ItemEntity.sortMillis(): Long = if (dateTaken > 0L) dateTaken else dateModified
+
+    private data class Prepared(
+        val media: ScannedMedia,
+        val stat: SidecarStat,
+        val parsed: ParsedSidecar?,
+    )
+
+    private data class TagRef(val name: String, val category: String)
+
+    private companion object {
+        const val BATCH = 500
+        const val UPSERT_ROWS = 40
+        const val PARALLEL_READS = 32
+    }
+}

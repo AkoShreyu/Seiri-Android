@@ -1,0 +1,202 @@
+/*
+ * Copyright (C) 2026 AkoShreyu
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ */
+
+package com.akoshreyu.seiri.data
+
+import android.app.Application
+import androidx.room.Room
+import androidx.test.core.app.ApplicationProvider
+import com.akoshreyu.seiri.data.db.SeiriDatabase
+import com.akoshreyu.seiri.tags.SidecarParser
+import com.akoshreyu.seiri.tags.TagCategory
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import java.util.concurrent.atomic.AtomicInteger
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], application = Application::class)
+class LibraryIndexerTest {
+    private lateinit var database: SeiriDatabase
+    private lateinit var store: MemorySidecars
+
+    @Before
+    fun setUp() {
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        database = Room.inMemoryDatabaseBuilder(context, SeiriDatabase::class.java).build()
+        store = MemorySidecars()
+    }
+
+    @After
+    fun tearDown() {
+        database.close()
+    }
+
+    @Test
+    fun incrementalScanKeepsUntouchedSidecarsAndPreservesFolderColumns() = runBlocking {
+        val indexer = LibraryIndexer(database, store)
+        val first = media(1, "/storage/emulated/0/Pictures/Album/a.jpg", modified = 10, size = 100)
+        val second = media(2, "/storage/emulated/0/Pictures/Album/b.jpg", modified = 20, size = 200)
+        store.put(first.path, "rating: sensitive\ncharacter: hatsune_miku\n1girl, long_hair, blue_eyes\n", mtime = 5, size = 40)
+        store.put(second.path, "rating: general\nsolo\n", mtime = 6, size = 10)
+        indexer.index(listOf(first, second), FolderSync(emptySet(), listOf("/storage/emulated/0/Pictures/Album")))
+        val dao = database.library()
+        val folder = dao.allFolders().single { it.path == "/storage/emulated/0/Pictures/Album" }
+        dao.updateFolder(folder.copy(backdropItemId = 2L, columns = 5))
+        val readsAfterFirst = store.reads
+
+        indexer.index(listOf(first, second), FolderSync(emptySet(), listOf("/storage/emulated/0/Pictures/Album")))
+        assertEquals(readsAfterFirst, store.reads)
+        val kept = dao.allFolders().single { it.path == "/storage/emulated/0/Pictures/Album" }
+        assertEquals(2L, kept.backdropItemId)
+        assertEquals(5, kept.columns)
+        assertTrue(kept.pinned)
+        assertEquals(0, kept.pinOrder)
+        assertEquals(2, kept.itemCount)
+        assertEquals(300L, kept.totalSize)
+
+        val changed = second.copy(dateModifiedMillis = 99)
+        store.put(second.path, "rating: explicit\n1girl\n", mtime = 7, size = 12)
+        indexer.index(listOf(first, changed), FolderSync(emptySet(), emptyList()))
+        assertEquals(readsAfterFirst + 1, store.reads)
+        val updated = dao.allItems().single { it.id == 2L }
+        assertEquals("explicit", updated.rating)
+        assertEquals(2, updated.tagCount)
+        assertEquals(setOf(1L, 2L), TagIndex(dao).itemsWithTag("1girl", TagCategory.GENERAL).toSet())
+        assertTrue(TagIndex(dao).itemsWithTag("long hair", TagCategory.GENERAL).contains(1L))
+
+        val hidden = setOf("/storage/emulated/0/Pictures/Album")
+        indexer.index(listOf(first, changed), FolderSync(hidden, emptyList()))
+        assertEquals(0, dao.itemCount())
+        assertTrue(dao.allFolders().single { it.path == hidden.single() }.hidden)
+    }
+
+    @Test(timeout = 120_000)
+    fun indexesTenThousandItemsAndLooksUpTagsQuickly() = runBlocking {
+        val indexer = LibraryIndexer(database, store)
+        val media = ArrayList<ScannedMedia>(10_000)
+        for (index in 0 until 10_000) {
+            val item = media(
+                id = index + 1L,
+                path = "/storage/emulated/0/Pictures/Batch${index % 20}/img_$index.jpg",
+                modified = 1_000L + index,
+                size = 1_000L + index,
+            )
+            media += item
+            store.put(item.path, sidecarFor(index), mtime = 50L + index, size = 80L + (index % 17))
+        }
+        val started = System.nanoTime()
+        indexer.index(media, FolderSync(emptySet(), emptyList()))
+        val scanMs = (System.nanoTime() - started) / 1_000_000
+        println("scan 10000 items: ${scanMs}ms, sidecar reads ${store.reads}")
+        assertEquals(10_000, store.reads)
+        assertEquals(10_000, database.library().itemCount())
+
+        val sample = database.library().allItems().single { it.id == 1L }
+        val parsed = SidecarParser.parse(sidecarFor(0))
+        assertEquals(parsed.rating, sample.rating)
+        assertEquals(parsed.tagCount, sample.tagCount)
+        assertEquals("image", sample.type)
+        assertTrue(sample.sidecarPath != null)
+
+        val expected = (0 until 10_000).filter { index ->
+            SidecarParser.parse(sidecarFor(index)).general.any { it.name == "tag 0" }
+        }.map { it + 1L }.toSet()
+        val lookupStarted = System.nanoTime()
+        val found = TagIndex(database.library()).itemsWithTag("tag 0", TagCategory.GENERAL).toSet()
+        val lookupMs = (System.nanoTime() - lookupStarted) / 1_000_000
+        println("tag lookup tag 0: ${lookupMs}ms, hits ${found.size}")
+        assertEquals(expected, found)
+        assertTrue("tag lookup took ${lookupMs}ms", lookupMs < 100)
+
+        val suggestStarted = System.nanoTime()
+        val suggestions = TagIndex(database.library()).suggest("blue", limit = 8)
+        val suggestMs = (System.nanoTime() - suggestStarted) / 1_000_000
+        println("suggest blue: ${suggestMs}ms -> ${suggestions.map { it.name }}")
+        assertTrue(suggestions.any { it.name == "blue eyes" })
+        assertTrue("suggestion lookup took ${suggestMs}ms", suggestMs < 30)
+
+        val names = database.library().tagKeys().map { it.name }.toSet()
+        assertTrue(names.contains("sensitive"))
+        assertTrue(names.contains("hatsune miku") || names.contains("char 0"))
+        assertTrue("underscore tags are stored with spaces", names.contains("extra 0"))
+        assertTrue(names.none { it.contains('_') })
+
+        val rescanStarted = System.nanoTime()
+        val readsBefore = store.reads
+        indexer.index(media, FolderSync(emptySet(), emptyList()))
+        val rescanMs = (System.nanoTime() - rescanStarted) / 1_000_000
+        println("incremental rescan 10000 unchanged items: ${rescanMs}ms, new sidecar reads ${store.reads - readsBefore}")
+        assertEquals(readsBefore, store.reads)
+        assertTrue(rescanMs < scanMs)
+    }
+
+    private fun sidecarFor(index: Int): String {
+        val rating = RATINGS[index % RATINGS.size]
+        val character = if (index % 3 == 0) {
+            "character: char ${index % 40}, extra_${index % 5}\n"
+        } else {
+            ""
+        }
+        val general = (0 until 10).joinToString(", ") { offset ->
+            val number = (index + offset) % 300
+            if (offset == 0) "tag_$number" else "tag $number"
+        }
+        val extra = if (index % 50 == 0) ", blue eyes" else ""
+        val known = if (index == 0) ", hatsune_miku" else ""
+        return "rating: $rating\n$character$general$extra$known\n"
+    }
+
+    private fun media(id: Long, path: String, modified: Long, size: Long) = ScannedMedia(
+        id = id,
+        path = path,
+        displayName = path.substringAfterLast('/'),
+        mimeType = "image/jpeg",
+        sizeBytes = size,
+        width = 100,
+        height = 80,
+        dateTakenMillis = modified,
+        dateModifiedMillis = modified,
+        durationMillis = 0,
+        isFavorite = false,
+        isTrashed = false,
+    )
+
+    private class MemorySidecars : SidecarStore {
+        private val files = HashMap<String, Entry>()
+        private val readCount = AtomicInteger()
+        val reads: Int get() = readCount.get()
+
+        fun put(mediaPath: String, text: String, mtime: Long, size: Long) {
+            files[mediaPath] = Entry(text, mtime, size)
+        }
+
+        override fun stat(mediaPath: String): SidecarStat {
+            val entry = files[mediaPath] ?: return SidecarStat(null, 0, 0)
+            return SidecarStat(path = "$mediaPath.txt", mtimeMillis = entry.mtime, sizeBytes = entry.size)
+        }
+
+        override fun read(mediaPath: String): String {
+            readCount.incrementAndGet()
+            return files.getValue(mediaPath).text
+        }
+
+        private data class Entry(val text: String, val mtime: Long, val size: Long)
+    }
+
+    private companion object {
+        val RATINGS = arrayOf("general", "sensitive", "questionable", "explicit")
+    }
+}

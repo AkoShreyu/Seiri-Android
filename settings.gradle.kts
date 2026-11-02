@@ -5,4 +5,5 @@ include(
     ":app",
     ":core:model",
     ":core:tags",
+    ":core:data",
 )
