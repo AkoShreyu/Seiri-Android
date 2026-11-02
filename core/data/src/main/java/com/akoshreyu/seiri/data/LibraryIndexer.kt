@@ -20,12 +20,11 @@ import com.akoshreyu.seiri.data.db.TagEntity
 import com.akoshreyu.seiri.tags.ParsedSidecar
 import com.akoshreyu.seiri.tags.SidecarParser
 import com.akoshreyu.seiri.tags.TagCategory
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.sync.Semaphore
-import kotlinx.coroutines.sync.withPermit
 import java.io.IOException
 
 class LibraryIndexer(
@@ -81,12 +80,11 @@ class LibraryIndexer(
         }
         onProgress(indexed, total, true)
         val tagCache = dao.tagKeys().associate { (it.name to it.category) to it.id }.toMutableMap()
-        val gate = Semaphore(PARALLEL_READS)
         for (batch in full.chunked(BATCH)) {
             val prepared = coroutineScope {
                 batch.map { item ->
-                    async(Dispatchers.IO) {
-                        gate.withPermit { prepare(item, stats.getValue(item.id)) }
+                    async(sidecarReads) {
+                        prepare(item, stats.getValue(item.id))
                     }
                 }.awaitAll()
             }
@@ -331,6 +329,9 @@ class LibraryIndexer(
     private companion object {
         const val BATCH = 500
         const val UPSERT_ROWS = 40
-        const val PARALLEL_READS = 32
+        const val PARALLEL_READS = 8
+
+        // Keep sidecar reads off the shared IO pool so Coil can decode covers during the scan.
+        val sidecarReads: CoroutineDispatcher = Dispatchers.IO.limitedParallelism(PARALLEL_READS)
     }
 }

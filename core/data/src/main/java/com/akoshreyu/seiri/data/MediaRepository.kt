@@ -13,6 +13,7 @@ import android.content.ContentUris
 import android.content.Context
 import android.database.ContentObserver
 import android.net.Uri
+import android.os.Environment
 import android.os.Handler
 import android.os.Looper
 import android.os.storage.StorageManager
@@ -163,7 +164,12 @@ class MediaRepository(
     private suspend fun runScan() {
         val ticket = session.get()
         val prefs = preferences.currentLibraryPrefs()
-        val firstScan = !preferences.isInitialIndexComplete()
+        // A scan before All files access returns no media and must not consume the first scan.
+        // An empty database is still the first scan even if that flag was set early.
+        val firstScan = isFirstLibraryScan(
+            databaseEmpty = database.library().itemCount() == 0,
+            markedComplete = preferences.isInitialIndexComplete(),
+        )
         val volumes = withContext(Dispatchers.IO) { readVolumeRoots() }
         if (session.get() != ticket) return
         val media = try {
@@ -184,7 +190,9 @@ class MediaRepository(
             publish(prefs, volumes, status)
         }
         if (session.get() != ticket) return
-        if (firstScan) preferences.setInitialIndexComplete(true)
+        if (shouldStoreInitialIndex(Environment.isExternalStorageManager())) {
+            preferences.setInitialIndexComplete(true)
+        }
     }
 
     private suspend fun publish(prefs: LibraryPrefs, volumes: List<VolumeRoot>, status: IndexStatus) {

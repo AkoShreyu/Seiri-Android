@@ -19,6 +19,8 @@ import kotlinx.coroutines.runBlocking
 import org.junit.After
 import java.util.concurrent.atomic.AtomicInteger
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -81,6 +83,39 @@ class LibraryIndexerTest {
         indexer.index(listOf(first, changed), FolderSync(hidden, emptyList()))
         assertEquals(0, dao.itemCount())
         assertTrue(dao.allFolders().single { it.path == hidden.single() }.hidden)
+    }
+
+    @Test
+    fun progressAndCoversUpdateOnEveryBatch() = runBlocking {
+        val indexer = LibraryIndexer(database, store)
+        val total = 600
+        val media = ArrayList<ScannedMedia>(total)
+        for (index in 0 until total) {
+            val item = media(
+                id = index + 1L,
+                path = "/storage/emulated/0/Pictures/Twitter/img_$index.jpg",
+                modified = 1_000L + index,
+                size = 100,
+            )
+            media += item
+            store.put(item.path, "rating: general\n1girl\n", mtime = 3, size = 12)
+        }
+        val progress = ArrayList<Triple<Int, Int, Boolean>>()
+        var coverAtFirstBatch: Long? = null
+        indexer.index(media, FolderSync(emptySet(), emptyList())) { indexed, count, running ->
+            progress += Triple(indexed, count, running)
+            if (running && indexed == 500 && coverAtFirstBatch == null) {
+                val folder = database.library().allFolders().first { it.itemCount > 0 }
+                coverAtFirstBatch = folder.newestItemId
+                assertEquals(500, database.library().itemCount())
+            }
+        }
+        assertEquals(0, progress.first().first)
+        assertTrue(progress.first().third)
+        assertTrue(progress.any { it.first == 500 && it.third && it.second == total })
+        assertEquals(total, progress.last().first)
+        assertFalse(progress.last().third)
+        assertNotNull(coverAtFirstBatch)
     }
 
     @Test(timeout = 120_000)

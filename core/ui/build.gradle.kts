@@ -30,4 +30,5 @@ dependencies {
     api(libs.kotlinx.coroutines.android)
     implementation(libs.androidx.core.ktx)
     implementation(libs.coil.compose)
+    testImplementation(libs.junit)
 }
