@@ -18,6 +18,7 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import androidx.paging.PagingData
 import androidx.paging.cachedIn
+import com.akoshreyu.seiri.data.ItemActionController
 import com.akoshreyu.seiri.data.ItemSelection
 import com.akoshreyu.seiri.data.MediaItem
 import com.akoshreyu.seiri.data.MediaRepository
@@ -76,6 +77,8 @@ class SearchViewModel(
     private val formats = MutableStateFlow<List<String>>(emptyList())
     private val countState = MutableStateFlow<Int?>(null)
     private val selectionState = MutableStateFlow(ItemSelection())
+    private val actions = ItemActionController(repository, viewModelScope, onChanged = ::clearSelection)
+    val actionPrompts = actions.prompts
     private var sheetSuggestJob: Job? = null
 
     val scopeState: StateFlow<SearchScope> = scope.asStateFlow()
@@ -191,6 +194,23 @@ class SearchViewModel(
             }
         }
     }
+
+    fun requestRename() {
+        val id = selectionState.value.ids.singleOrNull() ?: return
+        actions.requestRename(id)
+    }
+
+    fun rename(id: Long, baseName: String) = actions.rename(id, baseName)
+
+    fun favouriteSelection() = actions.favourite(selectionState.value.ids)
+
+    fun trashSelection() = actions.trash(selectionState.value.ids, trashed = scope.value !is SearchScope.Trash)
+
+    fun deleteSelection() = actions.delete(selectionState.value.ids)
+
+    fun shareSelection() = actions.share(selectionState.value.ids)
+
+    fun onLaunchFinished(ok: Boolean) = actions.onLaunchFinished(ok)
 
     fun suggestForSheet(draft: String) {
         sheetSuggestJob?.cancel()

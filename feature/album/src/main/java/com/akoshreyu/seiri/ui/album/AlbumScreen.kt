@@ -34,10 +34,15 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -63,6 +68,7 @@ import com.akoshreyu.seiri.album.R
 import com.akoshreyu.seiri.data.AlbumSources
 import com.akoshreyu.seiri.data.AlbumTitle
 import com.akoshreyu.seiri.data.FileSize
+import com.akoshreyu.seiri.data.ItemActionController
 import com.akoshreyu.seiri.data.ItemSelection
 import com.akoshreyu.seiri.data.LibraryBrowse
 import com.akoshreyu.seiri.data.MediaItem
@@ -70,6 +76,8 @@ import com.akoshreyu.seiri.data.MediaRepository
 import com.akoshreyu.seiri.data.TagBadge
 import com.akoshreyu.seiri.tags.search.SearchScope
 import com.akoshreyu.seiri.ui.ClearSelectionOnBack
+import com.akoshreyu.seiri.ui.DeleteConfirmDialog
+import com.akoshreyu.seiri.ui.FileActionHost
 import com.akoshreyu.seiri.ui.LocalSeiriGraph
 import com.akoshreyu.seiri.ui.MediaGridCell
 import com.akoshreyu.seiri.ui.MediaThumbnail
@@ -146,6 +154,9 @@ class AlbumViewModel(
 
     private val selectionState = MutableStateFlow(ItemSelection())
     val selection: StateFlow<ItemSelection> = selectionState.asStateFlow()
+    private val actions = ItemActionController(repository, viewModelScope, onChanged = ::clearSelection)
+    val actionPrompts = actions.prompts
+    val inTrash: Boolean = albumKey == AlbumSources.TRASH
 
     fun longPressItem(id: Long) {
         selectionState.update { it.longPress(id) }
@@ -168,6 +179,23 @@ class AlbumViewModel(
             }
         }
     }
+
+    fun requestRename() {
+        val id = selectionState.value.ids.singleOrNull() ?: return
+        actions.requestRename(id)
+    }
+
+    fun rename(id: Long, baseName: String) = actions.rename(id, baseName)
+
+    fun favouriteSelection() = actions.favourite(selectionState.value.ids)
+
+    fun trashSelection() = actions.trash(selectionState.value.ids, trashed = !inTrash)
+
+    fun deleteSelection() = actions.delete(selectionState.value.ids)
+
+    fun shareSelection() = actions.share(selectionState.value.ids)
+
+    fun onLaunchFinished(ok: Boolean) = actions.onLaunchFinished(ok)
 
     companion object {
         fun factory(repository: MediaRepository, albumKey: String): ViewModelProvider.Factory = viewModelFactory {
@@ -193,6 +221,24 @@ fun AlbumScreen(
     val pages = viewModel.pages.collectAsLazyPagingItems()
     val badges by viewModel.badges.collectAsStateWithLifecycle()
     val selection by viewModel.selection.collectAsStateWithLifecycle()
+    val snackbarHostState = remember { SnackbarHostState() }
+    var confirmDelete by remember { mutableStateOf(false) }
+    FileActionHost(
+        prompts = viewModel.actionPrompts,
+        snackbarHostState = snackbarHostState,
+        onLaunchFinished = viewModel::onLaunchFinished,
+        onRename = viewModel::rename,
+    )
+    if (confirmDelete) {
+        DeleteConfirmDialog(
+            count = selection.ids.size.coerceAtLeast(1),
+            onDismiss = { confirmDelete = false },
+            onConfirm = {
+                confirmDelete = false
+                viewModel.deleteSelection()
+            },
+        )
+    }
     AlbumBrowseContent(
         albumKey = albumKey,
         header = header,
@@ -207,6 +253,13 @@ fun AlbumScreen(
         onToggleItem = viewModel::toggleItem,
         onClearSelection = viewModel::clearSelection,
         onSelectUntagged = viewModel::selectUntagged,
+        snackbarHostState = snackbarHostState,
+        inTrash = viewModel.inTrash,
+        onFavourite = viewModel::favouriteSelection,
+        onRename = if (selection.ids.size == 1) viewModel::requestRename else null,
+        onTrash = viewModel::trashSelection,
+        onDelete = { confirmDelete = true },
+        onShare = viewModel::shareSelection,
     )
 }
 
@@ -225,6 +278,13 @@ private fun AlbumBrowseContent(
     onToggleItem: (Long) -> Unit,
     onClearSelection: () -> Unit,
     onSelectUntagged: () -> Unit,
+    snackbarHostState: SnackbarHostState,
+    inTrash: Boolean,
+    onFavourite: () -> Unit,
+    onRename: (() -> Unit)?,
+    onTrash: () -> Unit,
+    onDelete: () -> Unit,
+    onShare: () -> Unit,
 ) {
     ClearSelectionOnBack(selection.active, onClearSelection)
     val cover = header.cover
@@ -264,7 +324,10 @@ private fun AlbumBrowseContent(
     }
     val countLabel = pluralStringResource(UiR.plurals.item_count, header.fileCount.coerceAtLeast(pages.itemCount), header.fileCount.coerceAtLeast(pages.itemCount))
     val summary = stringResource(R.string.album_summary, FileSize.format(header.totalSizeBytes), countLabel)
-    Scaffold(modifier = Modifier.fillMaxSize()) { innerPadding ->
+    Scaffold(
+        modifier = Modifier.fillMaxSize(),
+        snackbarHost = { SnackbarHost(snackbarHostState) },
+    ) { innerPadding ->
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -275,6 +338,12 @@ private fun AlbumBrowseContent(
                     count = selection.ids.size,
                     onClear = onClearSelection,
                     onSelectUntagged = onSelectUntagged,
+                    onFavourite = onFavourite,
+                    onRename = onRename,
+                    onTrash = onTrash,
+                    onDelete = onDelete,
+                    onShare = onShare,
+                    inTrash = inTrash,
                 )
             } else if (cover != null) {
                 AlbumHeader(

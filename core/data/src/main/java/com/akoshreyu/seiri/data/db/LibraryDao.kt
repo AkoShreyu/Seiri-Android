@@ -272,6 +272,49 @@ interface LibraryDao {
     @Query("SELECT id FROM folders WHERE path = :path LIMIT 1")
     suspend fun folderId(path: String): Long?
 
+    @Query("SELECT * FROM items WHERE id = :id")
+    suspend fun item(id: Long): ItemEntity?
+
+    @Query(
+        """
+        UPDATE items SET
+            path = :path,
+            name = :name,
+            sidecar_path = :sidecarPath,
+            sidecar_mtime = :sidecarMtime,
+            sidecar_size = :sidecarSize
+        WHERE id = :id
+        """,
+    )
+    suspend fun updatePlaced(
+        id: Long,
+        path: String,
+        name: String,
+        sidecarPath: String?,
+        sidecarMtime: Long,
+        sidecarSize: Long,
+    )
+
+    @Query("UPDATE items SET is_favorite = :favorite WHERE id = :id")
+    suspend fun setFavorite(id: Long, favorite: Boolean)
+
+    @Query("UPDATE items SET path = :path, name = :name, is_trashed = :trashed WHERE id = :id")
+    suspend fun setTrashed(id: Long, path: String, name: String, trashed: Boolean)
+
+    @Query("UPDATE item_tags SET item_id = :newId WHERE item_id = :oldId")
+    suspend fun moveItemTags(oldId: Long, newId: Long)
+
+    @Query(
+        """
+        SELECT id, tag_count, CASE WHEN sidecar_path IS NULL THEN 0 ELSE 1 END AS has_sidecar
+        FROM items WHERE id IN (:ids)
+        """,
+    )
+    suspend fun badgesFor(ids: List<Long>): List<StoredBadge>
+
+    @Query("SELECT mime FROM items WHERE id = :id")
+    suspend fun mimeOf(id: Long): String?
+
     @Query("SELECT name FROM items WHERE is_trashed = 0")
     suspend fun visibleItemNames(): List<String>
 

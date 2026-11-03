@@ -10,8 +10,18 @@
 package com.akoshreyu.seiri.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.DeleteForever
+import androidx.compose.material.icons.filled.DriveFileRenameOutline
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.RestoreFromTrash
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -29,7 +39,7 @@ fun ClearSelectionOnBack(active: Boolean, onClear: () -> Unit) {
     BackHandler(enabled = active, onBack = onClear)
 }
 
-/** Count, select-all-untagged, and clear. File actions are not on this bar. */
+/** Count, select-all-untagged, clear, and the file actions that exist in this phase. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SelectionBar(
@@ -37,19 +47,49 @@ fun SelectionBar(
     onClear: () -> Unit,
     onSelectUntagged: () -> Unit,
     modifier: Modifier = Modifier,
+    onFavourite: () -> Unit = {},
+    onRename: (() -> Unit)? = null,
+    onTrash: () -> Unit = {},
+    onDelete: () -> Unit = {},
+    onShare: () -> Unit = {},
+    inTrash: Boolean = false,
 ) {
-    TopAppBar(
-        modifier = modifier,
-        title = { Text(pluralStringResource(R.plurals.selection_count, count, count)) },
-        navigationIcon = {
-            IconButton(onClick = onClear) {
-                Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.selection_clear))
+    Column(modifier) {
+        TopAppBar(
+            title = { Text(pluralStringResource(R.plurals.selection_count, count, count)) },
+            navigationIcon = {
+                IconButton(onClick = onClear) {
+                    Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.selection_clear))
+                }
+            },
+            actions = {
+                TextButton(onClick = onSelectUntagged) {
+                    Text(stringResource(R.string.selection_untagged))
+                }
+            },
+        )
+        Row(Modifier.horizontalScroll(rememberScrollState())) {
+            IconButton(onClick = onFavourite) {
+                Icon(Icons.Filled.Favorite, contentDescription = stringResource(R.string.action_favourite))
             }
-        },
-        actions = {
-            TextButton(onClick = onSelectUntagged) {
-                Text(stringResource(R.string.selection_untagged))
+            if (onRename != null) {
+                IconButton(onClick = onRename) {
+                    Icon(Icons.Filled.DriveFileRenameOutline, contentDescription = stringResource(R.string.action_rename))
+                }
             }
-        },
-    )
+            IconButton(onClick = onTrash) {
+                if (inTrash) {
+                    Icon(Icons.Filled.RestoreFromTrash, contentDescription = stringResource(R.string.action_restore))
+                } else {
+                    Icon(Icons.Filled.Delete, contentDescription = stringResource(R.string.action_trash))
+                }
+            }
+            IconButton(onClick = onDelete) {
+                Icon(Icons.Filled.DeleteForever, contentDescription = stringResource(R.string.action_delete))
+            }
+            IconButton(onClick = onShare) {
+                Icon(Icons.Filled.Share, contentDescription = stringResource(R.string.action_share))
+            }
+        }
+    }
 }

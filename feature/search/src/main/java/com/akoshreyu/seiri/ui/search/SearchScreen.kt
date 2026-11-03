@@ -41,6 +41,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
@@ -95,6 +97,8 @@ import com.akoshreyu.seiri.tags.search.SearchState
 import com.akoshreyu.seiri.tags.search.withPolarity
 import com.akoshreyu.seiri.ui.LocalSeiriGraph
 import com.akoshreyu.seiri.ui.ClearSelectionOnBack
+import com.akoshreyu.seiri.ui.DeleteConfirmDialog
+import com.akoshreyu.seiri.ui.FileActionHost
 import com.akoshreyu.seiri.ui.MediaGridCell
 import com.akoshreyu.seiri.ui.SelectionBar
 import com.akoshreyu.seiri.ui.displayedBadge
@@ -130,6 +134,24 @@ fun SearchScreen(
     val contradictions by viewModel.contradictions.collectAsStateWithLifecycle()
     val count by viewModel.count.collectAsStateWithLifecycle()
     val selection by viewModel.selection.collectAsStateWithLifecycle()
+    val snackbarHostState = remember { SnackbarHostState() }
+    var confirmDelete by remember { mutableStateOf(false) }
+    FileActionHost(
+        prompts = viewModel.actionPrompts,
+        snackbarHostState = snackbarHostState,
+        onLaunchFinished = viewModel::onLaunchFinished,
+        onRename = viewModel::rename,
+    )
+    if (confirmDelete) {
+        DeleteConfirmDialog(
+            count = selection.ids.size.coerceAtLeast(1),
+            onDismiss = { confirmDelete = false },
+            onConfirm = {
+                confirmDelete = false
+                viewModel.deleteSelection()
+            },
+        )
+    }
     val index by viewModel.index.collectAsStateWithLifecycle()
     val pages = viewModel.pages.collectAsLazyPagingItems()
     val badges by repository.tagBadges.collectAsStateWithLifecycle()
@@ -174,6 +196,13 @@ fun SearchScreen(
         onToggleItem = viewModel::toggleItem,
         onClearSelection = viewModel::clearSelection,
         onSelectUntagged = viewModel::selectUntagged,
+        snackbarHostState = snackbarHostState,
+        inTrash = scope is SearchScope.Trash,
+        onFavourite = viewModel::favouriteSelection,
+        onRename = if (selection.ids.size == 1) viewModel::requestRename else null,
+        onTrash = viewModel::trashSelection,
+        onDelete = { confirmDelete = true },
+        onShare = viewModel::shareSelection,
         onOpenItem = { indexInGrid ->
             onOpenItem(indexInGrid, SearchScope.keyOf(scope), viewModel.canonicalQuery(), SearchSort.keyOf(sort))
         },
@@ -222,6 +251,13 @@ internal fun SearchContent(
     onToggleItem: (Long) -> Unit = {},
     onClearSelection: () -> Unit = {},
     onSelectUntagged: () -> Unit = {},
+    snackbarHostState: SnackbarHostState? = null,
+    inTrash: Boolean = false,
+    onFavourite: () -> Unit = {},
+    onRename: (() -> Unit)? = null,
+    onTrash: () -> Unit = {},
+    onDelete: () -> Unit = {},
+    onShare: () -> Unit = {},
 ) {
     var filtersOpen by remember { mutableStateOf(false) }
     val albumScope = albumScopeOf(albumKey)
@@ -237,13 +273,22 @@ internal fun SearchContent(
             onDismiss = { filtersOpen = false },
         )
     }
-    Scaffold(modifier = Modifier.fillMaxSize()) { padding ->
+    Scaffold(
+        modifier = Modifier.fillMaxSize(),
+        snackbarHost = { if (snackbarHostState != null) SnackbarHost(snackbarHostState) },
+    ) { padding ->
         Column(Modifier.fillMaxSize().padding(padding)) {
             if (selection.active) {
                 SelectionBar(
                     count = selection.ids.size,
                     onClear = onClearSelection,
                     onSelectUntagged = onSelectUntagged,
+                    onFavourite = onFavourite,
+                    onRename = onRename,
+                    onTrash = onTrash,
+                    onDelete = onDelete,
+                    onShare = onShare,
+                    inTrash = inTrash,
                 )
             } else {
                 TopAppBar(

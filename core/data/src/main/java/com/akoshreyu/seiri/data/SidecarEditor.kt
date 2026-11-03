@@ -104,6 +104,11 @@ class SidecarEditor(
             result
         }
 
+    /** Reads the sidecar now on disk into Room. Does not write the file. Caller holds the write lock. */
+    suspend fun reloadFromDisk(itemId: Long, mediaPath: String) {
+        reload(itemId, mediaPath, sidecars.stat(mediaPath))
+    }
+
     private suspend fun reload(itemId: Long, mediaPath: String, stat: SidecarStat): SidecarSaveResult {
         val text = if (stat.exists) {
             try {

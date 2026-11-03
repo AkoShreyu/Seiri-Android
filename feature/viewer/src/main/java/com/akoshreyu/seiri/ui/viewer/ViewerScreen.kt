@@ -32,7 +32,10 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -77,6 +80,7 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.akoshreyu.seiri.viewer.R
 import com.akoshreyu.seiri.ui.R as UiR
+import com.akoshreyu.seiri.data.ItemActionController
 import com.akoshreyu.seiri.data.MediaItem
 import com.akoshreyu.seiri.data.MediaRepository
 import com.akoshreyu.seiri.tags.search.SearchGrammar
@@ -84,6 +88,8 @@ import com.akoshreyu.seiri.tags.search.SearchScope
 import com.akoshreyu.seiri.tags.search.SearchSort
 import com.akoshreyu.seiri.tags.search.viewerListSource
 import java.time.ZoneId
+import com.akoshreyu.seiri.ui.DeleteConfirmDialog
+import com.akoshreyu.seiri.ui.FileActionHost
 import com.akoshreyu.seiri.ui.LocalSeiriGraph
 import com.akoshreyu.seiri.ui.SeiriShare
 import com.akoshreyu.seiri.ui.launchIntent
@@ -108,11 +114,11 @@ internal data class TagUndo(
 
 class ViewerViewModel(
     private val repository: MediaRepository,
-    albumKey: String,
+    private val albumKey: String,
     val initialIndex: Int,
-    fromSearch: Boolean,
-    query: String,
-    sortKey: String,
+    private val fromSearch: Boolean,
+    private val query: String,
+    private val sortKey: String,
 ) : ViewModel() {
     private val _uiState = MutableStateFlow(ViewerUiState(loading = true, items = emptyList()))
     val uiState: StateFlow<ViewerUiState> = _uiState.asStateFlow()
@@ -120,22 +126,44 @@ class ViewerViewModel(
     private val tagUndoChannel = Channel<TagUndo>(capacity = Channel.BUFFERED)
     /** Collected by the viewer, so the undo snackbar is not tied to the info sheet. */
     internal val tagUndos = tagUndoChannel.receiveAsFlow()
+    private val actions = ItemActionController(repository, viewModelScope, onChanged = ::reloadAsync)
+    val actionPrompts = actions.prompts
 
     init {
-        viewModelScope.launch {
-            val sort = SearchSort.fromKey(sortKey)
-            val scope = SearchScope.fromKey(albumKey)
-            val items = if (viewerListSource(fromSearch, query, sort, scope)) {
-                repository.loadAlbum(albumKey, if (fromSearch) sort else SearchSort.Newest)
-            } else {
-                val words = repository.searchLexicon()
-                val chips = SearchGrammar.chipsFrom(query, words, ZoneId.systemDefault())
-                val bound = repository.bindSearch(chips, scope, sort)
-                if (bound == null) emptyList() else repository.loadSearch(bound)
-            }
-            _uiState.value = ViewerUiState(loading = false, items = items)
-        }
+        viewModelScope.launch { reload() }
     }
+
+    private fun reloadAsync() {
+        viewModelScope.launch { reload() }
+    }
+
+    private suspend fun reload() {
+        val sort = SearchSort.fromKey(sortKey)
+        val scope = SearchScope.fromKey(albumKey)
+        val items = if (viewerListSource(fromSearch, query, sort, scope)) {
+            repository.loadAlbum(albumKey, if (fromSearch) sort else SearchSort.Newest)
+        } else {
+            val words = repository.searchLexicon()
+            val chips = SearchGrammar.chipsFrom(query, words, ZoneId.systemDefault())
+            val bound = repository.bindSearch(chips, scope, sort)
+            if (bound == null) emptyList() else repository.loadSearch(bound)
+        }
+        _uiState.value = ViewerUiState(loading = false, items = items)
+    }
+
+    fun requestRename(id: Long) = actions.requestRename(id)
+
+    fun rename(id: Long, baseName: String) = actions.rename(id, baseName)
+
+    fun favourite(id: Long) = actions.favourite(listOf(id))
+
+    fun trash(id: Long, trashed: Boolean) = actions.trash(listOf(id), trashed)
+
+    fun delete(id: Long) = actions.delete(listOf(id))
+
+    fun share(id: Long) = actions.share(listOf(id))
+
+    fun onLaunchFinished(ok: Boolean) = actions.onLaunchFinished(ok)
 
     fun requestTagUndo(message: String, actionLabel: String, itemId: Long, path: String, previousText: String) {
         tagUndoChannel.trySend(TagUndo(message, actionLabel, itemId, path, previousText))
@@ -185,7 +213,27 @@ fun ViewerScreen(
     val scope = rememberCoroutineScope()
     val unavailable = stringResource(R.string.video_no_player)
     var infoItem by remember { mutableStateOf<MediaItem?>(null) }
+    var current by remember { mutableStateOf<MediaItem?>(null) }
+    var menuOpen by remember { mutableStateOf(false) }
+    var confirmDelete by remember { mutableStateOf(false) }
     var restoreGeneration by remember { mutableIntStateOf(0) }
+    FileActionHost(
+        prompts = viewModel.actionPrompts,
+        snackbarHostState = snackbarHostState,
+        onLaunchFinished = viewModel::onLaunchFinished,
+        onRename = viewModel::rename,
+    )
+    if (confirmDelete) {
+        val deleting = current
+        DeleteConfirmDialog(
+            count = 1,
+            onDismiss = { confirmDelete = false },
+            onConfirm = {
+                confirmDelete = false
+                deleting?.let { viewModel.delete(it.id) }
+            },
+        )
+    }
     ViewerSystemBars()
     // The viewer's composition outlives the sheet. One showSnackbar call, on this host.
     LaunchedEffect(viewModel) {
@@ -210,10 +258,54 @@ fun ViewerScreen(
         onToggleChrome = { chromeVisible = !chromeVisible },
         onBack = onBack,
         onPageItem = { page ->
+            current = page
             onVisibleItem(page.id)
             if (infoItem != null && infoItem?.id != page.id) infoItem = null
         },
         onInfo = { infoItem = it },
+        onMore = { menuOpen = true },
+        moreMenu = {
+            val item = current
+            DropdownMenu(expanded = menuOpen && item != null, onDismissRequest = { menuOpen = false }) {
+                DropdownMenuItem(
+                    text = { Text(stringResource(UiR.string.action_rename)) },
+                    onClick = {
+                        menuOpen = false
+                        item?.let { viewModel.requestRename(it.id) }
+                    },
+                )
+                DropdownMenuItem(
+                    text = { Text(stringResource(UiR.string.action_favourite)) },
+                    onClick = {
+                        menuOpen = false
+                        item?.let { viewModel.favourite(it.id) }
+                    },
+                )
+                DropdownMenuItem(
+                    text = {
+                        Text(stringResource(if (item?.isTrashed == true) UiR.string.action_restore else UiR.string.action_trash))
+                    },
+                    onClick = {
+                        menuOpen = false
+                        item?.let { viewModel.trash(it.id, trashed = !it.isTrashed) }
+                    },
+                )
+                DropdownMenuItem(
+                    text = { Text(stringResource(UiR.string.action_delete)) },
+                    onClick = {
+                        menuOpen = false
+                        confirmDelete = true
+                    },
+                )
+                DropdownMenuItem(
+                    text = { Text(stringResource(UiR.string.action_share)) },
+                    onClick = {
+                        menuOpen = false
+                        item?.let { viewModel.share(it.id) }
+                    },
+                )
+            }
+        },
         onPlay = { item ->
             val intent = Intent(Intent.ACTION_VIEW).apply {
                 setDataAndType(item.contentUri.toUri(), item.mimeType.ifBlank { "video/*" })
@@ -322,6 +414,8 @@ fun ViewerContent(
     modifier: Modifier = Modifier,
     onPageItem: (MediaItem) -> Unit = {},
     onInfo: ((MediaItem) -> Unit)? = null,
+    onMore: (() -> Unit)? = null,
+    moreMenu: @Composable () -> Unit = {},
     thumbnail: @Composable (MediaItem, Modifier, String?) -> Unit = { item, page, shareKey ->
         FittedVideoThumb(item, page, shareKey)
     },
@@ -368,6 +462,8 @@ fun ViewerContent(
         snackbarHostState = snackbarHostState,
         onBack = onBack,
         onInfo = onInfo?.let { callback -> { callback(pageItem) } },
+        onMore = onMore,
+        moreMenu = moreMenu,
         modifier = modifier,
     ) { _ ->
         HorizontalPager(
@@ -417,6 +513,8 @@ private fun ViewerScaffold(
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
     onInfo: (() -> Unit)? = null,
+    onMore: (() -> Unit)? = null,
+    moreMenu: @Composable () -> Unit = {},
     content: @Composable (androidx.compose.foundation.layout.PaddingValues) -> Unit,
 ) {
     Scaffold(
@@ -453,6 +551,16 @@ private fun ViewerScaffold(
                                     tint = Color.White,
                                 )
                             }
+                        }
+                        if (onMore != null) {
+                            IconButton(onClick = onMore) {
+                                Icon(
+                                    Icons.Filled.MoreVert,
+                                    contentDescription = stringResource(UiR.string.action_more),
+                                    tint = Color.White,
+                                )
+                            }
+                            moreMenu()
                         }
                     },
                     colors = TopAppBarDefaults.topAppBarColors(

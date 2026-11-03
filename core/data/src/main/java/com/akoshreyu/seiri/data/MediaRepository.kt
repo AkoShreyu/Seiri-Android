@@ -11,7 +11,9 @@ package com.akoshreyu.seiri.data
 
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 
+import android.content.ClipData
 import android.content.Context
+import android.content.Intent
 import android.database.ContentObserver
 import android.net.Uri
 import android.os.Environment
@@ -73,6 +75,12 @@ class MediaRepository(
     private val editor = SidecarEditor(database, FileSidecarStore) { block ->
         writeGate.withLock { block() }
     }
+    private val fileActions = FileActions(
+        index = RoomActionIndex(database, editor),
+        files = JavaPairIo(),
+        media = AndroidMediaPort(appContext),
+    )
+    private var pendingAction: PendingAction? = null
     private val searchRunner = SearchRunner(database.library())
     private val searchGeneration = MutableStateFlow(0)
     @Volatile private var lexiconCache: Pair<Int, SearchLexicon>? = null
@@ -258,6 +266,103 @@ class MediaRepository(
             }
 
     suspend fun searchCount(query: BoundQuery): Long = searchRunner.count(query)
+
+    /** Display name without its extension, for the rename dialog. */
+    suspend fun itemBaseName(id: Long): String? = kotlinx.coroutines.withContext(Dispatchers.IO) {
+        database.library().item(id)?.name?.let(FileActions::baseName)
+    }
+
+    suspend fun beginRename(id: Long, baseName: String): ActionReport = withLibrary {
+        val report = fileActions.rename(id, baseName)
+        if (report.changed) publishActions(report.affected)
+        report
+    }
+
+    suspend fun beginFavorite(ids: List<Long>): ActionReport = beginBatch(PendingKind.Favorite, ids) {
+        val rows = ids.mapNotNull { database.library().item(it) }
+        val value = rows.isEmpty() || rows.any { !it.isFavorite }
+        fileActions.favorite(ids, value)
+    }
+
+    suspend fun beginTrash(ids: List<Long>, trashed: Boolean): ActionReport = beginBatch(
+        if (trashed) PendingKind.Trash else PendingKind.Restore,
+        ids,
+    ) {
+        fileActions.trash(ids, trashed)
+    }
+
+    suspend fun beginDelete(ids: List<Long>): ActionReport = beginBatch(PendingKind.Delete, ids) {
+        fileActions.delete(ids)
+    }
+
+    /** Share does not read or write sidecars. */
+    suspend fun shareIntent(ids: List<Long>): Intent = kotlinx.coroutines.withContext(Dispatchers.IO) {
+        val uris = ids.map { Uri.parse(MediaUris.file(it)) }
+        val singleMime = ids.singleOrNull()?.let { database.library().mimeOf(it) }
+        val send = if (uris.size <= 1) {
+            Intent(Intent.ACTION_SEND).apply {
+                type = singleMime ?: "*/*"
+                if (uris.isNotEmpty()) {
+                    putExtra(Intent.EXTRA_STREAM, uris.first())
+                    clipData = ClipData.newRawUri("", uris.first())
+                }
+            }
+        } else {
+            Intent(Intent.ACTION_SEND_MULTIPLE).apply {
+                type = "*/*"
+                putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList(uris))
+                val clip = ClipData.newRawUri("", uris.first())
+                uris.drop(1).forEach { clip.addItem(ClipData.Item(it)) }
+                clipData = clip
+            }
+        }
+        send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        Intent.createChooser(send, null)
+    }
+
+    suspend fun finishPending(ok: Boolean): ActionReport = withLibrary {
+        val pending = pendingAction
+        pendingAction = null
+        if (pending == null || !ok) return@withLibrary ActionReport()
+        val report = when (pending.kind) {
+            PendingKind.Favorite -> fileActions.finishFavorite(pending.ids)
+            PendingKind.Trash, PendingKind.Restore -> fileActions.finishTrash(pending.ids)
+            PendingKind.Delete -> fileActions.finishDelete(pending.ids)
+        }
+        if (report.changed) publishActions(report.affected)
+        report
+    }
+
+    private suspend fun beginBatch(
+        kind: PendingKind,
+        ids: List<Long>,
+        run: suspend () -> ActionReport,
+    ): ActionReport = withLibrary {
+        val report = run()
+        pendingAction = if (report.launch == null) null else PendingAction(kind, report.affected)
+        if (report.changed && report.launch == null) publishActions(report.affected)
+        report
+    }
+
+    private suspend fun <T> withLibrary(block: suspend () -> T): T = kotlinx.coroutines.withContext(Dispatchers.IO) {
+        writeGate.withLock { block() }
+    }
+
+    private suspend fun publishActions(ids: List<Long>) {
+        val dao = database.library()
+        dao.refreshFolderStats()
+        val present = dao.badgesFor(ids.distinct()).associate { row ->
+            row.id to TagBadge(row.tagCount, row.hasSidecar != 0)
+        }
+        synchronized(lock) {
+            for (id in ids) if (id !in present) badgeBuffer.remove(id)
+            badgeBuffer.putAll(present)
+        }
+        _tagBadges.value = synchronized(lock) { badgeBuffer.toMap() }
+        _untaggedCounts.value = dao.untaggedByFolder().associate { it.path to it.count }
+        searchGeneration.update { it + 1 }
+        generation.update { it + 1 }
+    }
 
     /** Untagged ids in [scope], from the search binder. Does not scan files. */
     suspend fun untaggedIds(scope: SearchScope): List<Long> = kotlinx.coroutines.withContext(Dispatchers.IO) {
@@ -540,6 +645,10 @@ class MediaRepository(
         val pinned: List<String> = emptyList(),
         val stashed: Map<String, Album> = emptyMap(),
     )
+
+    private data class PendingAction(val kind: PendingKind, val ids: List<Long>)
+
+    private enum class PendingKind { Favorite, Trash, Restore, Delete }
 
     private companion object {
         const val TAG = "SeiriMedia"
