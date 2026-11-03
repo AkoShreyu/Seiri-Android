@@ -14,6 +14,7 @@ import android.provider.MediaStore
 import androidx.compose.animation.AnimatedContentScope
 import androidx.compose.animation.AnimatedContentTransitionScope
 import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -78,13 +79,12 @@ fun SeiriNavHost(modifier: Modifier = Modifier) {
         }
     }
 
-    // Forward still crossfades. Album pops do not: navigation-compose 2.10.2 seeks the predictive
-    // transition with raw BackEvent.progress (no extra easing) and draws the outgoing screen above
-    // the incoming one. On a 1080px-wide 420dpi screen that progress equals drag distance over
-    // width, so [SeiriShare.ContentFadeSpec] hides the album by 30% of the gesture. Fading the
-    // home in as well leaves both grids translucent — a double exposure — until that point.
+    // Forward still crossfades. Album pops keep the home opaque and fade the album out on
+    // [SeiriShare.AlbumPopFadeSpec]: the progress NavHost seeks is the platform's sprung,
+    // rebased back progress, about 0.14–0.15 when the finger has crossed ~30% of the width.
     val navEnter = fadeIn(animationSpec = SeiriShare.ContentFadeSpec)
     val navExit = fadeOut(animationSpec = SeiriShare.ContentFadeSpec)
+    val albumExit = fadeOut(animationSpec = SeiriShare.AlbumPopFadeSpec)
     SharedTransitionLayout(modifier = modifier.fillMaxSize()) {
         CompositionLocalProvider(LocalSharedTransitionScope provides this) {
             NavHost(
@@ -94,9 +94,9 @@ fun SeiriNavHost(modifier: Modifier = Modifier) {
                 enterTransition = { navEnter },
                 exitTransition = { navExit },
                 popEnterTransition = { albumPopEnter(navEnter) },
-                popExitTransition = { navExit },
+                popExitTransition = { albumPopExit(albumExit, navExit) },
                 predictivePopEnterTransition = { albumPopEnter(navEnter) },
-                predictivePopExitTransition = { navExit },
+                predictivePopExitTransition = { albumPopExit(albumExit, navExit) },
                 sizeTransform = { null },
             ) {
                 composable<PermissionsRoute> {
@@ -177,3 +177,13 @@ private fun AnimatedContentTransitionScope<NavBackStackEntry>.albumPopEnter(
     fallback: EnterTransition,
 ): EnterTransition =
     if (initialState.destination.hasRoute<AlbumRoute>()) EnterTransition.None else fallback
+
+/**
+ * Leaving an album uses [albumExit], which is gone by the lagged progress a finger at ~30%
+ * of the width actually delivers. Every other pop keeps [fallback].
+ */
+private fun AnimatedContentTransitionScope<NavBackStackEntry>.albumPopExit(
+    albumExit: ExitTransition,
+    fallback: ExitTransition,
+): ExitTransition =
+    if (initialState.destination.hasRoute<AlbumRoute>()) albumExit else fallback

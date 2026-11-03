@@ -23,26 +23,46 @@ object SeiriShare {
     const val MOTION_MILLIS = 300
 
     /**
-     * Non-shared content finishes fading at this fraction of [MOTION_MILLIS].
-     * The rest of the motion is only the shared-element bounds change.
+     * Forward navigation and non-album pops finish their crossfade at this fraction of
+     * [MOTION_MILLIS]. A NavHost seek samples the tween at `progress * duration` and then
+     * applies this easing, so the fade is done once progress reaches the fraction.
      */
     const val CONTENT_FADE_FRACTION = 0.3f
 
     /**
-     * Maps transition progress so the fade reaches its end at [CONTENT_FADE_FRACTION] and holds.
-     * Navigation-compose seeks predictive back with raw back-gesture progress and does not ease it.
-     * On screens no wider than the platform 412dp linear threshold (a 1080px, 420dpi phone), that
-     * progress equals drag distance divided by width, so 0.3 is 30% of the gesture.
-     * Duration stays [MOTION_MILLIS], so a button pop samples the same curve.
+     * Album pops finish the outgoing fade at this fraction of back progress.
+     *
+     * Navigation-compose 2.10.2 seeks with raw `NavigationEvent.progress`
+     * (`SeekableTransitionState.seekTo` samples `duration * progress`, then easing).
+     * That progress is `BackProgressAnimator`'s spring (stiffness 1500, critical damping,
+     * scaled by 100), and `WindowOnBackInvokedDispatcher` rebases the tracker on the first
+     * move after `onBackStarted`. On a 1080px, 420dpi screen the linear threshold is 412dp,
+     * so touch progress would be drag/width — but the rebase makes DOWN x=2, MOVE x=200,
+     * MOVE x=350 settle at `(350 - 200) / 1080 ≈ 0.14`, and a fast swipe lags near 0.15.
+     * A fade that ended at 0.30 is still about half opaque there (the grid seen at x=350).
+     * Ending at 0.12 is under that delivered progress, so the album is clear. Button back
+     * plays this same tween.
      */
+    const val ALBUM_POP_FADE_FRACTION = 0.12f
+
     val ContentFadeEasing: Easing = Easing { fraction ->
         (fraction / CONTENT_FADE_FRACTION).coerceIn(0f, 1f)
     }
 
-    /** One fade spec for every NavHost enter and exit, including predictive back. */
+    val AlbumPopFadeEasing: Easing = Easing { fraction ->
+        (fraction / ALBUM_POP_FADE_FRACTION).coerceIn(0f, 1f)
+    }
+
+    /** Crossfade for forward navigation and pops other than leaving an album. */
     val ContentFadeSpec: FiniteAnimationSpec<Float> = tween(
         durationMillis = MOTION_MILLIS,
         easing = ContentFadeEasing,
+    )
+
+    /** Outgoing fade when leaving an album, for both the predictive gesture and button back. */
+    val AlbumPopFadeSpec: FiniteAnimationSpec<Float> = tween(
+        durationMillis = MOTION_MILLIS,
+        easing = AlbumPopFadeEasing,
     )
 
     fun media(id: Long): String = "media:$id"
@@ -56,8 +76,9 @@ val LocalNavAnimatedVisibilityScope = compositionLocalOf<AnimatedVisibilityScope
 
 /**
  * Shared element driven by the NavHost's transition. Bounds keep the full [SeiriShare.MOTION_MILLIS]
- * tween. The element is drawn in the overlay (not with the screen fade), so it stays opaque while
- * non-shared content uses [SeiriShare.ContentFadeSpec]. Predictive back scrubs this same tween.
+ * tween. A matched element (the album cover) is drawn in the overlay, so the screen fade does not
+ * multiply it. An unmatched key, including a grid thumbnail, stays in the fading parent.
+ * `renderInOverlayDuringTransition` only lifts an element once a match is configured.
  * No-op outside a [SharedTransitionLayout].
  */
 @Composable
