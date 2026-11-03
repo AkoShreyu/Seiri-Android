@@ -29,6 +29,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.AssistChipDefaults
@@ -121,6 +122,8 @@ fun SearchScreen(
     val sort by viewModel.sortState.collectAsStateWithLifecycle()
     val lexicon by viewModel.lexiconState.collectAsStateWithLifecycle()
     val suggestions by viewModel.suggestionState.collectAsStateWithLifecycle()
+    val sheetSuggestions by viewModel.sheetSuggestions.collectAsStateWithLifecycle()
+    val formats by viewModel.formatState.collectAsStateWithLifecycle()
     val contradictions by viewModel.contradictions.collectAsStateWithLifecycle()
     val count by viewModel.count.collectAsStateWithLifecycle()
     val index by viewModel.index.collectAsStateWithLifecycle()
@@ -157,6 +160,11 @@ fun SearchScreen(
         onRemove = viewModel::removeChip,
         onScope = viewModel::setScope,
         onSort = viewModel::setSort,
+        formats = formats,
+        sheetSuggestions = sheetSuggestions.map { SuggestionRow(it.name, it.category, it.usageCount) },
+        onReplaceChips = viewModel::replaceChips,
+        onSheetDraft = viewModel::suggestForSheet,
+        onOpenFilters = viewModel::openFilters,
         onOpenItem = { indexInGrid ->
             onOpenItem(indexInGrid, SearchScope.keyOf(scope), viewModel.canonicalQuery(), SearchSort.keyOf(sort))
         },
@@ -195,8 +203,25 @@ internal fun SearchContent(
     onScope: (SearchScope) -> Unit,
     onSort: (SearchSort) -> Unit,
     onOpenItem: (Int) -> Unit,
+    formats: List<String> = emptyList(),
+    sheetSuggestions: List<SuggestionRow> = emptyList(),
+    onReplaceChips: (List<SearchChip>) -> Unit = {},
+    onSheetDraft: (String) -> Unit = {},
+    onOpenFilters: () -> Unit = {},
 ) {
+    var filtersOpen by remember { mutableStateOf(false) }
     val albumScope = albumScopeOf(albumKey)
+    if (filtersOpen) {
+        SearchFilterSheet(
+            chips = editor.chips,
+            lexicon = lexicon,
+            formats = formats,
+            suggestions = sheetSuggestions,
+            onChips = onReplaceChips,
+            onDraft = onSheetDraft,
+            onDismiss = { filtersOpen = false },
+        )
+    }
     Scaffold(modifier = Modifier.fillMaxSize()) { padding ->
         Column(Modifier.fillMaxSize().padding(padding)) {
             TopAppBar(
@@ -213,6 +238,15 @@ internal fun SearchContent(
                     }
                 },
                 actions = {
+                    IconButton(
+                        onClick = {
+                            onOpenFilters()
+                            filtersOpen = true
+                        },
+                        modifier = Modifier.testTag("search-filters"),
+                    ) {
+                        Icon(Icons.Filled.FilterList, contentDescription = stringResource(R.string.search_filters))
+                    }
                     SortMenu(sort, onSort)
                 },
             )

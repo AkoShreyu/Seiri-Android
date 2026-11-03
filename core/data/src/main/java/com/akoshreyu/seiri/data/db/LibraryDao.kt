@@ -272,6 +272,9 @@ interface LibraryDao {
     @Query("SELECT id FROM folders WHERE path = :path LIMIT 1")
     suspend fun folderId(path: String): Long?
 
+    @Query("SELECT name FROM items WHERE is_trashed = 0")
+    suspend fun visibleItemNames(): List<String>
+
     @RawQuery
     suspend fun searchHits(query: SupportSQLiteQuery): List<SearchHit>
 

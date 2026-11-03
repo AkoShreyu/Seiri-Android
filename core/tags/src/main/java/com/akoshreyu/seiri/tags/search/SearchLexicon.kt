@@ -67,6 +67,9 @@ class SearchLexicon(
         return folderNames.any { it.lowercase() == wanted }
     }
 
+    /** Visible folder names the filter sheet can toggle. */
+    fun folders(): List<String> = folderNames
+
     companion object {
         val EMPTY = SearchLexicon(emptyList())
 

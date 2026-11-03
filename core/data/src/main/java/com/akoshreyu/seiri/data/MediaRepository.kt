@@ -28,6 +28,7 @@ import com.akoshreyu.seiri.data.db.SeiriDatabase
 import com.akoshreyu.seiri.data.db.TagSuggestion
 import com.akoshreyu.seiri.tags.ParsedSidecar
 import com.akoshreyu.seiri.tags.search.BoundQuery
+import com.akoshreyu.seiri.tags.search.FilterSheet
 import com.akoshreyu.seiri.tags.search.SearchChip
 import com.akoshreyu.seiri.tags.search.SearchLexicon
 import com.akoshreyu.seiri.tags.search.SearchScope
@@ -273,6 +274,11 @@ class MediaRepository(
         return searchRunner.prepare(chips, lexicon, scope, folderId, sort) { name, category ->
             tags.filter { it.name == name && (category == null || it.category == category) }.map { it.id }
         }
+    }
+
+    /** Distinct extensions on visible items. Queried off the main thread when the filter sheet opens. */
+    suspend fun visibleExtensions(): List<String> = kotlinx.coroutines.withContext(Dispatchers.IO) {
+        FilterSheet.extensionsIn(database.library().visibleItemNames())
     }
 
     suspend fun searchLexicon(): SearchLexicon {

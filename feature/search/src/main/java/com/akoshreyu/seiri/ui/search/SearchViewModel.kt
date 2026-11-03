@@ -22,6 +22,7 @@ import com.akoshreyu.seiri.data.MediaItem
 import com.akoshreyu.seiri.data.MediaRepository
 import com.akoshreyu.seiri.data.db.TagSuggestion
 import com.akoshreyu.seiri.tags.search.ChipPolarity
+import com.akoshreyu.seiri.tags.search.SearchChip
 import com.akoshreyu.seiri.tags.search.SearchGrammar
 import com.akoshreyu.seiri.tags.search.SearchInput
 import com.akoshreyu.seiri.tags.search.SearchLexicon
@@ -30,6 +31,8 @@ import com.akoshreyu.seiri.tags.search.SearchSort
 import com.akoshreyu.seiri.tags.search.SearchState
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -67,13 +70,18 @@ class SearchViewModel(
         SearchState(draft = savedState["draft"] ?: ""),
     )
     private val suggestions = MutableStateFlow<List<TagSuggestion>>(emptyList())
+    private val sheetSuggestionState = MutableStateFlow<List<TagSuggestion>>(emptyList())
+    private val formats = MutableStateFlow<List<String>>(emptyList())
     private val countState = MutableStateFlow<Int?>(null)
+    private var sheetSuggestJob: Job? = null
 
     val scopeState: StateFlow<SearchScope> = scope.asStateFlow()
     val sortState: StateFlow<SearchSort> = sort.asStateFlow()
     val lexiconState: StateFlow<SearchLexicon> = lexicon.asStateFlow()
     val editor: StateFlow<SearchState> = state.asStateFlow()
     val suggestionState: StateFlow<List<TagSuggestion>> = suggestions.asStateFlow()
+    val sheetSuggestions: StateFlow<List<TagSuggestion>> = sheetSuggestionState.asStateFlow()
+    val formatState: StateFlow<List<String>> = formats.asStateFlow()
     val index = repository.indexStatus
 
     val contradictions: StateFlow<List<String>> = combine(state, lexicon) { editor, words ->
@@ -144,6 +152,36 @@ class SearchViewModel(
         publish(SearchInput.setPolarity(state.value, index, polarity))
 
     fun removeChip(index: Int) = publish(SearchInput.remove(state.value, index))
+
+    fun replaceChips(next: List<SearchChip>) {
+        if (next == state.value.chips) return
+        publish(state.value.copy(chips = next, selected = null))
+    }
+
+    fun openFilters() {
+        sheetSuggestJob?.cancel()
+        sheetSuggestionState.value = emptyList()
+        viewModelScope.launch {
+            formats.value = repository.visibleExtensions()
+        }
+    }
+
+    fun suggestForSheet(draft: String) {
+        sheetSuggestJob?.cancel()
+        if (draft.isBlank()) {
+            sheetSuggestionState.value = emptyList()
+            return
+        }
+        sheetSuggestJob = viewModelScope.launch {
+            delay(75)
+            val query = SearchGrammar.suggestion(draft)
+            sheetSuggestionState.value = if (query == null) {
+                emptyList()
+            } else {
+                repository.searchSuggestions(query.category, query.prefix)
+            }
+        }
+    }
 
     fun setScope(next: SearchScope) {
         scope.value = next
