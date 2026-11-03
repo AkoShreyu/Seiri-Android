@@ -52,6 +52,14 @@ object SearchGrammar {
     fun parse(raw: String, lexicon: SearchLexicon, zone: ZoneId): List<SearchChip> =
         parseFlexible(raw, lexicon, zone, leaveIncompleteTail = false).chips
 
+    /** Restored query text, folded through [add] so duplicate tags merge the same way as typing. */
+    fun chipsFrom(query: String, words: SearchLexicon, zone: ZoneId): List<SearchChip> {
+        if (query.isBlank()) return emptyList()
+        var chips = emptyList<SearchChip>()
+        for (chip in parse(query, words, zone)) chips = add(chips, chip)
+        return chips
+    }
+
     /** Paste. A trailing proper tag prefix stays in [Parsed.draft]. Other leftovers are invalid chips. */
     fun parsePaste(raw: String, lexicon: SearchLexicon, zone: ZoneId): Parsed =
         parseFlexible(raw, lexicon, zone, leaveIncompleteTail = true)
@@ -186,9 +194,21 @@ object SearchGrammar {
         }
     }
 
-    fun label(chip: SearchChip, zone: ZoneId = ZoneId.systemDefault()): String = when (chip) {
+    /**
+     * Chip text. Tags use the display name (spaces, not underscores). A category prefix is
+     * shown only when that name exists in more than one category.
+     */
+    fun label(chip: SearchChip, lexicon: SearchLexicon, zone: ZoneId = ZoneId.systemDefault()): String = when (chip) {
         is SearchChip.Invalid -> chip.text
+        is SearchChip.Tag -> tagLabel(chip, lexicon)
         else -> token(chip, zone).removePrefix("-").removePrefix("~")
+    }
+
+    private fun tagLabel(chip: SearchChip.Tag, lexicon: SearchLexicon): String {
+        val display = TagNormalizer.normalize(chip.name)
+        val category = chip.category
+        val ambiguous = category != null && lexicon.categoriesOf(display).size > 1
+        return if (ambiguous) "$category:$display" else display
     }
 
     private fun parseFlexible(

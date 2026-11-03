@@ -125,7 +125,7 @@ fun SeiriNavHost(modifier: Modifier = Modifier) {
                             onOpenSettings = { navController.navigate(SettingsRoute) },
                             overflowExpanded = overflowExpanded.value,
                             onOverflowExpandedChange = { overflowExpanded.value = it },
-                            onSearch = { navController.navigate(SearchRoute()) },
+                            onSearch = { navController.navigate(searchRoute()) },
                         )
                     }
                 }
@@ -147,7 +147,7 @@ fun SeiriNavHost(modifier: Modifier = Modifier) {
                             onBack = { navController.popBackStack() },
                             revealItemId = revealed?.takeIf { it.first == route.albumKey }?.second,
                             onSearch = {
-                                navController.navigate(SearchRoute(scope = route.albumKey, albumKey = route.albumKey))
+                                navController.navigate(searchRoute(scope = route.albumKey, albumKey = route.albumKey))
                             },
                             onOpenItem = { index ->
                                 navController.navigate(ViewerRoute(route.albumKey, index))
@@ -156,7 +156,7 @@ fun SeiriNavHost(modifier: Modifier = Modifier) {
                     }
                 }
                 composable<SearchRoute> { entry ->
-                    val route = entry.toRoute<SearchRoute>()
+                    val route = entry.toRoute<SearchRoute>().unpacked()
                     ProvideTransition {
                         SearchScreen(
                             initialScope = route.scope,
@@ -198,7 +198,7 @@ fun SeiriNavHost(modifier: Modifier = Modifier) {
                             },
                             onSearchTag = { category, name, everywhere ->
                                 navController.navigate(
-                                    SearchRoute(
+                                    searchRoute(
                                         scope = if (everywhere) SearchScope.GLOBAL_KEY else route.albumKey,
                                         albumKey = route.albumKey,
                                         query = SearchGrammar.tagToken(category, name),

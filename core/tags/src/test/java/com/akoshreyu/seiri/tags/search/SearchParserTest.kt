@@ -11,6 +11,7 @@ package com.akoshreyu.seiri.tags.search
 
 import com.akoshreyu.seiri.tags.TagCategory
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -163,6 +164,45 @@ class SearchParserTest {
         prefix = SearchInput.replaceText(prefix, prefix.draft + " ", lexicon, zone)
         assertTrue(prefix.chips.isEmpty())
         assertEquals("long ", prefix.draft)
+    }
+
+    @Test
+    fun chipsFromFoldsAddsAndSkipsABlankQuery() {
+        assertTrue(SearchGrammar.chipsFrom("  ", lexicon, zone).isEmpty())
+        assertEquals(
+            listOf(tag("solo", polarity = ChipPolarity.AnyOf)),
+            SearchGrammar.chipsFrom("solo ~solo", lexicon, zone),
+        )
+    }
+
+    @Test
+    fun chipLabelUsesTheDisplayNameUnlessTheNameIsAmbiguous() {
+        val general = tag("long hair", category = TagCategory.GENERAL)
+        assertEquals("long hair", SearchGrammar.label(general, lexicon, zone))
+        assertEquals("long hair", SearchGrammar.label(tag("long_hair"), lexicon, zone))
+        val character = tag("hatsune miku", category = TagCategory.CHARACTER)
+        val alsoGeneral = tag("hatsune miku", category = TagCategory.GENERAL)
+        assertEquals("character:hatsune miku", SearchGrammar.label(character, lexicon, zone))
+        assertEquals("general:hatsune miku", SearchGrammar.label(alsoGeneral, lexicon, zone))
+        assertEquals("hatsune miku", SearchGrammar.label(tag("hatsune miku"), lexicon, zone))
+    }
+
+    @Test
+    fun enterCommitsAnExactTagAndInvalidatesAnythingElse() {
+        val exact = SearchInput.enter(SearchState(draft = "long hair"), lexicon, zone)
+        assertEquals(listOf(tag("long hair")), exact.chips)
+        assertEquals("", exact.draft)
+
+        val longer = SearchLexicon.of("long hair", "long hair ribbons")
+        val committed = SearchInput.enter(SearchState(draft = "long hair"), longer, zone)
+        assertEquals(listOf(tag("long hair")), committed.chips)
+
+        val missing = SearchInput.enter(SearchState(draft = "ganyu"), lexicon, zone)
+        val chip = missing.chips.single() as SearchChip.Invalid
+        assertEquals("ganyu", chip.text)
+        assertEquals(SearchReasons.UNKNOWN_TAG, chip.reason)
+        assertEquals("", missing.draft)
+        assertFalse(SearchGrammar.canRun(missing.chips, emptyList(), SearchScope.Global))
     }
 
     @Test

@@ -41,6 +41,16 @@ object SearchInput {
         return state.copy(chips = chips, draft = pasted.draft, selected = null)
     }
 
+    /** Exact tag becomes a chip. Anything else becomes an invalid chip and must not run a search. */
+    fun enter(state: SearchState, lexicon: SearchLexicon, zone: ZoneId): SearchState {
+        if (state.draft.isBlank()) return state
+        var chips = state.chips
+        for (chip in SearchGrammar.parse(state.draft, lexicon, zone)) {
+            chips = SearchGrammar.add(chips, chip)
+        }
+        return state.copy(chips = chips, draft = "", selected = null)
+    }
+
     fun backspace(state: SearchState): SearchState {
         if (state.draft.isNotEmpty()) {
             return state.copy(draft = state.draft.dropLast(1), selected = null)

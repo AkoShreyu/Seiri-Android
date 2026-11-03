@@ -21,5 +21,7 @@ dependencies {
     testImplementation(libs.junit)
     testImplementation(libs.robolectric)
     testImplementation(libs.androidx.compose.ui.test.junit4)
+    testImplementation(libs.androidx.test.core)
+    testImplementation(libs.androidx.room.runtime)
     debugImplementation(libs.androidx.compose.ui.test.manifest)
 }

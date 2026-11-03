@@ -135,12 +135,7 @@ class ViewerViewModel(
                 repository.loadAlbum(albumKey, if (fromSearch) sort else SearchSort.Newest)
             } else {
                 val words = repository.searchLexicon()
-                var chips = emptyList<com.akoshreyu.seiri.tags.search.SearchChip>()
-                if (query.isNotBlank()) {
-                    for (chip in SearchGrammar.parse(query, words, ZoneId.systemDefault())) {
-                        chips = SearchGrammar.add(chips, chip)
-                    }
-                }
+                val chips = SearchGrammar.chipsFrom(query, words, ZoneId.systemDefault())
                 val bound = repository.bindSearch(chips, scope, sort)
                 if (bound == null) emptyList() else repository.loadSearch(bound)
             }

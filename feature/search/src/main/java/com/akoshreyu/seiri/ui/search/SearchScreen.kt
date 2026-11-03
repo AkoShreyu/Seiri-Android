@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -46,22 +47,29 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -77,6 +85,7 @@ import com.akoshreyu.seiri.search.R
 import com.akoshreyu.seiri.tags.search.ChipPolarity
 import com.akoshreyu.seiri.tags.search.SearchChip
 import com.akoshreyu.seiri.tags.search.SearchGrammar
+import com.akoshreyu.seiri.tags.search.SearchLexicon
 import com.akoshreyu.seiri.tags.search.SearchScope
 import com.akoshreyu.seiri.tags.search.SearchSort
 import com.akoshreyu.seiri.tags.search.SearchState
@@ -108,6 +117,7 @@ fun SearchScreen(
     val editor by viewModel.editor.collectAsStateWithLifecycle()
     val scope by viewModel.scopeState.collectAsStateWithLifecycle()
     val sort by viewModel.sortState.collectAsStateWithLifecycle()
+    val lexicon by viewModel.lexiconState.collectAsStateWithLifecycle()
     val suggestions by viewModel.suggestionState.collectAsStateWithLifecycle()
     val contradictions by viewModel.contradictions.collectAsStateWithLifecycle()
     val count by viewModel.count.collectAsStateWithLifecycle()
@@ -132,8 +142,11 @@ fun SearchScreen(
         indexTotal = index.total,
         pages = pages,
         revealItemId = revealed?.takeIf { it.first == liveKey }?.second,
+        lexicon = lexicon,
+        focusOnStart = initialQuery.isBlank(),
         onBack = onBack,
         onDraft = viewModel::replaceDraft,
+        onEnter = viewModel::commitDraft,
         onBackspace = viewModel::backspace,
         onPick = viewModel::pickSuggestion,
         onPolarity = viewModel::setPolarity,
@@ -165,8 +178,11 @@ internal fun SearchContent(
     indexTotal: Int,
     pages: androidx.paging.compose.LazyPagingItems<MediaItem>?,
     revealItemId: Long?,
+    lexicon: SearchLexicon = SearchLexicon.EMPTY,
+    focusOnStart: Boolean = false,
     onBack: () -> Unit,
     onDraft: (String) -> Unit,
+    onEnter: () -> Unit = {},
     onBackspace: () -> Unit,
     onPick: (String, String) -> Unit,
     onPolarity: (Int, ChipPolarity) -> Unit,
@@ -210,16 +226,28 @@ internal fun SearchContent(
                         ) { Text(albumScope.title(), maxLines = 1, overflow = TextOverflow.Ellipsis) }
                     }
                 }
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
                     editor.chips.forEachIndexed { index, chip ->
                         QueryChip(
                             chip = chip,
+                            lexicon = lexicon,
                             selected = editor.selected == index,
                             onPolarity = { onPolarity(index, it) },
                             onRemove = { onRemove(index) },
                         )
                     }
-                    SearchDraftField(draft = editor.draft, onDraft = onDraft, onBackspace = onBackspace)
+                    SearchDraftField(
+                        draft = editor.draft,
+                        onDraft = onDraft,
+                        onBackspace = onBackspace,
+                        onEnter = onEnter,
+                        focusOnStart = focusOnStart,
+                        modifier = Modifier.weight(1f).fillMaxWidth(),
+                    )
                 }
                 suggestions.forEach { row ->
                     TextButton(onClick = { onPick(row.name, row.category) }, modifier = Modifier.fillMaxWidth()) {
@@ -293,30 +321,68 @@ internal fun SearchContent(
     }
 }
 
+/** Soft-keyboard backspace deletes this when the draft is empty, which a key callback never sees. */
+private const val DRAFT_SENTINEL = "\u200B"
+
 @Composable
 internal fun SearchDraftField(
     draft: String,
     onDraft: (String) -> Unit,
     onBackspace: () -> Unit,
+    onEnter: () -> Unit = {},
+    focusOnStart: Boolean = false,
+    modifier: Modifier = Modifier,
 ) {
+    val focusRequester = remember { FocusRequester() }
+    val keyboard = LocalSoftwareKeyboardController.current
+    LaunchedEffect(focusOnStart) {
+        if (!focusOnStart) return@LaunchedEffect
+        focusRequester.requestFocus()
+        keyboard?.show()
+    }
+    val shown = DRAFT_SENTINEL + draft
+    var cursor by remember { mutableIntStateOf(shown.length) }
+    val safeCursor = cursor.coerceIn(DRAFT_SENTINEL.length, shown.length)
     BasicTextField(
-        value = draft,
-        onValueChange = onDraft,
-        modifier = Modifier
+        value = TextFieldValue(shown, TextRange(safeCursor)),
+        onValueChange = { next ->
+            val raw = next.text
+            val stripped = raw.replace(DRAFT_SENTINEL, "")
+            cursor = (if (raw.contains(DRAFT_SENTINEL)) next.selection.end else next.selection.end + DRAFT_SENTINEL.length)
+                .coerceIn(DRAFT_SENTINEL.length, stripped.length + DRAFT_SENTINEL.length)
+            if (!raw.contains(DRAFT_SENTINEL) && stripped == draft) {
+                if (draft.isEmpty()) onBackspace()
+                return@BasicTextField
+            }
+            if (stripped != draft) onDraft(stripped)
+        },
+        modifier = modifier
+            .fillMaxWidth()
+            .focusRequester(focusRequester)
             .testTag("search-draft")
             .onPreviewKeyEvent { event ->
-                if (event.type == KeyEventType.KeyDown && event.key == Key.Backspace && draft.isEmpty()) {
-                    onBackspace()
-                    true
-                } else {
-                    false
+                if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                when (event.key) {
+                    Key.Enter, Key.NumPadEnter -> {
+                        onEnter()
+                        true
+                    }
+                    Key.Backspace, Key.Delete -> if (draft.isEmpty()) {
+                        onBackspace()
+                        true
+                    } else {
+                        false
+                    }
+                    else -> false
                 }
             },
         textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
         cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+        singleLine = true,
         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+        keyboardActions = KeyboardActions(onSearch = { onEnter() }, onDone = { onEnter() }),
         decorationBox = { inner ->
-            Box(Modifier.padding(vertical = 8.dp)) {
+            Box(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
                 if (draft.isEmpty()) {
                     Icon(Icons.Filled.Search, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
@@ -329,6 +395,7 @@ internal fun SearchDraftField(
 @Composable
 private fun QueryChip(
     chip: SearchChip,
+    lexicon: SearchLexicon,
     selected: Boolean,
     onPolarity: (ChipPolarity) -> Unit,
     onRemove: () -> Unit,
@@ -347,7 +414,7 @@ private fun QueryChip(
     Box {
         AssistChip(
             onClick = { open = true },
-            label = { Text(if (invalid != null) invalid.text else SearchGrammar.label(chip, ZoneId.systemDefault())) },
+            label = { Text(SearchGrammar.label(chip, lexicon, ZoneId.systemDefault())) },
             colors = if (invalid != null) {
                 AssistChipDefaults.assistChipColors(containerColor = MaterialTheme.colorScheme.errorContainer)
             } else {

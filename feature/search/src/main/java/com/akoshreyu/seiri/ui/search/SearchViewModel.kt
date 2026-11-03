@@ -23,7 +23,6 @@ import com.akoshreyu.seiri.data.MediaItem
 import com.akoshreyu.seiri.data.MediaRepository
 import com.akoshreyu.seiri.data.db.TagSuggestion
 import com.akoshreyu.seiri.tags.search.ChipPolarity
-import com.akoshreyu.seiri.tags.search.SearchChip
 import com.akoshreyu.seiri.tags.search.SearchGrammar
 import com.akoshreyu.seiri.tags.search.SearchInput
 import com.akoshreyu.seiri.tags.search.SearchLexicon
@@ -59,8 +58,12 @@ class SearchViewModel(
     val albumKey: String = albumKey
     private val zone = ZoneId.systemDefault()
     private val lexicon = MutableStateFlow(SearchLexicon.EMPTY)
-    private val scope = MutableStateFlow(SearchScope.fromKey(savedState["scope"] ?: initialScope))
-    private val sort = MutableStateFlow(SearchSort.fromKey(savedState["sort"] ?: initialSort))
+
+    // Navigation copies route args into this handle under "scope", "query", and "sort".
+    // Those values are the raw route strings (and the defaults when a folder key does not
+    // survive). The screen passes the decoded route, so a user choice is stored separately.
+    private val scope = MutableStateFlow(SearchScope.fromKey(savedState.get<String>(CHOSEN_SCOPE) ?: initialScope))
+    private val sort = MutableStateFlow(SearchSort.fromKey(savedState.get<String>(CHOSEN_SORT) ?: initialSort))
     private val state = MutableStateFlow(
         SearchState(draft = savedState["draft"] ?: ""),
     )
@@ -69,6 +72,7 @@ class SearchViewModel(
 
     val scopeState: StateFlow<SearchScope> = scope.asStateFlow()
     val sortState: StateFlow<SearchSort> = sort.asStateFlow()
+    val lexiconState: StateFlow<SearchLexicon> = lexicon.asStateFlow()
     val editor: StateFlow<SearchState> = state.asStateFlow()
     val suggestionState: StateFlow<List<TagSuggestion>> = suggestions.asStateFlow()
     val index = repository.indexStatus
@@ -95,12 +99,12 @@ class SearchViewModel(
     }.cachedIn(viewModelScope)
 
     init {
-        val storedQuery = savedState.get<String>("query") ?: initialQuery
+        val storedQuery = savedState.get<String>(CHOSEN_QUERY) ?: initialQuery
         viewModelScope.launch {
             val words = repository.searchLexicon()
             lexicon.value = words
             if (storedQuery.isNotBlank() && state.value.chips.isEmpty()) {
-                publish(state.value.copy(chips = parsed(storedQuery, words)))
+                publish(state.value.copy(chips = SearchGrammar.chipsFrom(storedQuery, words, zone)))
             }
         }
         viewModelScope.launch {
@@ -133,6 +137,8 @@ class SearchViewModel(
 
     fun replaceDraft(next: String) = publish(SearchInput.replaceText(state.value, next, lexicon.value, zone))
 
+    fun commitDraft() = publish(SearchInput.enter(state.value, lexicon.value, zone))
+
     fun backspace() = publish(SearchInput.backspace(state.value))
 
     fun pickSuggestion(name: String, category: String) =
@@ -145,26 +151,20 @@ class SearchViewModel(
 
     fun setScope(next: SearchScope) {
         scope.value = next
-        savedState["scope"] = SearchScope.keyOf(next)
+        savedState[CHOSEN_SCOPE] = SearchScope.keyOf(next)
     }
 
     fun setSort(next: SearchSort) {
         sort.value = next
-        savedState["sort"] = SearchSort.keyOf(next)
+        savedState[CHOSEN_SORT] = SearchSort.keyOf(next)
     }
 
     fun canonicalQuery(): String = SearchGrammar.canonical(state.value.chips, zone)
 
     private fun publish(next: SearchState) {
         state.value = next
-        savedState["query"] = SearchGrammar.canonical(next.chips, zone)
+        savedState[CHOSEN_QUERY] = SearchGrammar.canonical(next.chips, zone)
         savedState["draft"] = next.draft
-    }
-
-    private fun parsed(raw: String, words: SearchLexicon): List<SearchChip> {
-        var chips = emptyList<SearchChip>()
-        for (chip in SearchGrammar.parse(raw, words, zone)) chips = SearchGrammar.add(chips, chip)
-        return chips
     }
 
     private suspend fun countFor(
@@ -197,6 +197,10 @@ class SearchViewModel(
     )
 
     companion object {
+        private const val CHOSEN_SCOPE = "chosenScope"
+        private const val CHOSEN_SORT = "chosenSort"
+        private const val CHOSEN_QUERY = "chosenQuery"
+
         fun factory(
             repository: MediaRepository,
             albumKey: String,
