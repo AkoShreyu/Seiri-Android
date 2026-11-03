@@ -199,11 +199,162 @@ class FileActionsTest {
         assertTrue(database.library().item(item.id)!!.isTrashed)
     }
 
+    @Test
+    fun copyBytesMatchAndCopyIsNotFavourite() = runBlocking {
+        val item = seed(7, "photo.jpg", "smile\n", favorite = true)
+        val tagId = database.library().insertTag(
+            TagEntity(name = "smile", displayName = "smile", category = TagCategory.GENERAL, usageCount = 1),
+        )
+        database.library().insertItemTags(listOf(ItemTagEntity(item.id, tagId)))
+        val dest = File(root, "out").apply { mkdirs() }
+        media.scanId = 70
+        val report = actions.copy(item.id, dest.path)
+        assertTrue(report.errors.toString(), report.errors.isEmpty())
+        val copiedFile = File(dest, "photo.jpg")
+        assertTrue(File(item.path).readBytes().contentEquals(copiedFile.readBytes()))
+        assertEquals("smile\n", SidecarFiles.fileFor(copiedFile.path).readText())
+        assertEquals("smile\n", SidecarFiles.fileFor(item.path).readText())
+        assertTrue(File(item.path).exists())
+        val copied = database.library().item(70)!!
+        assertFalse(copied.isFavorite)
+        assertTrue(database.library().item(item.id)!!.isFavorite)
+        assertEquals(listOf(tagId), database.library().itemTagIds(70))
+        assertEquals(listOf(tagId), database.library().itemTagIds(item.id))
+        assertEquals(2, usage(tagId))
+        assertEquals(database.library().folderId(dest.path), copied.folderId)
+        assertTrue(dest.listFiles()!!.none { it.name.endsWith(JavaPairIo.TEMP_SUFFIX) })
+    }
+
+    @Test
+    fun moveSidecarFailureRollsThePairBack() = runBlocking {
+        val item = seed(3, "photo.jpg", "keep\n")
+        val dest = File(root, "dest").apply { mkdirs() }
+        actions = FileActions(RoomActionIndex(database, SidecarEditor(database, FileSidecarStore)), FailTxtOnce(files), media)
+        media.scanId = item.id
+        val report = actions.move(item.id, dest.path)
+        assertEquals(FileActions.SIDECAR_ROLLBACK, report.errors.single().reason)
+        assertEquals("keep\n", SidecarFiles.fileFor(item.path).readText())
+        assertEquals("bytes-3", File(item.path).readText())
+        assertFalse(File(dest, "photo.jpg").exists())
+        assertFalse(SidecarFiles.fileFor(File(dest, "photo.jpg").path).exists())
+        assertEquals(item.path, database.library().item(item.id)!!.path)
+    }
+
+    @Test
+    fun moveCollisionLeavesTheDestinationUntouched() = runBlocking {
+        val item = seed(9, "photo.jpg", "source\n")
+        val destDir = File(root, "dest").apply { mkdirs() }
+        val dest = File(destDir, "photo.jpg")
+        dest.writeText("KEEP")
+        val report = actions.move(item.id, destDir.path)
+        assertEquals(FileActions.COLLISION, report.errors.single().reason)
+        assertEquals("KEEP", dest.readText())
+        assertEquals("source\n", SidecarFiles.fileFor(item.path).readText())
+        assertTrue(File(item.path).exists())
+        assertFalse(SidecarFiles.fileFor(dest.path).exists())
+    }
+
+    @Test
+    fun cancelStopsBeforeTheNextFile() = runBlocking {
+        val first = seed(1, "done.jpg", "done\n")
+        val second = seed(2, "later.jpg", "later\n")
+        val dest = File(root, "dest").apply { mkdirs() }
+        media.scanIds = { path -> if (path.endsWith("done.jpg")) first.id else second.id }
+        var checks = 0
+        val report = actions.moveAll(listOf(first.id, second.id), dest.path) {
+            checks += 1
+            checks > 1
+        }
+        assertTrue(report.errors.toString(), report.errors.isEmpty())
+        val moved = File(dest, "done.jpg")
+        assertEquals("bytes-1", moved.readText())
+        assertEquals("done\n", SidecarFiles.fileFor(moved.path).readText())
+        assertFalse(File(first.path).exists())
+        assertEquals(moved.path, database.library().item(first.id)!!.path)
+        assertFalse(File(dest, "later.jpg").exists())
+        assertTrue(File(second.path).exists())
+        assertEquals("later\n", SidecarFiles.fileFor(second.path).readText())
+        assertEquals(second.path, database.library().item(second.id)!!.path)
+    }
+
+    @Test
+    fun moveRekeysTagsWhenTheScanIdChanges() = runBlocking {
+        val item = seed(7, "photo.jpg", "smile\n", favorite = true)
+        val tagId = database.library().insertTag(
+            TagEntity(name = "smile", displayName = "smile", category = TagCategory.GENERAL, usageCount = 1),
+        )
+        database.library().insertItemTags(listOf(ItemTagEntity(item.id, tagId)))
+        val dest = File(root, "dest").apply { mkdirs() }
+        media.scanId = 99
+        val report = actions.move(item.id, dest.path)
+        assertTrue(report.errors.toString(), report.errors.isEmpty())
+        assertNull(database.library().item(7))
+        val moved = database.library().item(99)!!
+        assertTrue(moved.isFavorite)
+        assertEquals(listOf(tagId), database.library().itemTagIds(99))
+        assertTrue(database.library().itemTagIds(7).isEmpty())
+        assertEquals(File(dest, "photo.jpg").path, moved.path)
+        assertEquals("smile\n", SidecarFiles.fileFor(moved.path).readText())
+        assertFalse(File(item.path).exists())
+        assertEquals(1, usage(tagId))
+    }
+
+    @Test
+    fun failedMidPairRollsBackAndCancelSkipsTheRest() = runBlocking {
+        val first = seed(1, "done.jpg", null)
+        val mid = seed(2, "mid.jpg", "mid\n")
+        val later = seed(3, "later.jpg", "later\n")
+        val dest = File(root, "dest").apply { mkdirs() }
+        actions = FileActions(RoomActionIndex(database, SidecarEditor(database, FileSidecarStore)), FailTxtOnce(files), media)
+        media.scanIds = { path ->
+            when {
+                path.endsWith("done.jpg") -> first.id
+                path.endsWith("mid.jpg") -> mid.id
+                else -> later.id
+            }
+        }
+        var checks = 0
+        val report = actions.moveAll(listOf(first.id, mid.id, later.id), dest.path) {
+            checks += 1
+            checks > 2
+        }
+        assertEquals(FileActions.SIDECAR_ROLLBACK, report.errors.single().reason)
+        assertEquals("bytes-1", File(dest, "done.jpg").readText())
+        assertEquals(File(dest, "done.jpg").path, database.library().item(first.id)!!.path)
+        assertEquals("bytes-2", File(mid.path).readText())
+        assertEquals("mid\n", SidecarFiles.fileFor(mid.path).readText())
+        assertFalse(File(dest, "mid.jpg").exists())
+        assertEquals(mid.path, database.library().item(mid.id)!!.path)
+        assertFalse(File(dest, "later.jpg").exists())
+        assertEquals("later\n", SidecarFiles.fileFor(later.path).readText())
+        assertEquals(later.path, database.library().item(later.id)!!.path)
+    }
+
+    @Test
+    fun destinationTempsAreDeleted() {
+        val dest = File(root, "dest").apply { mkdirs() }
+        File(dest, "photo.jpg${JavaPairIo.TEMP_SUFFIX}").writeText("partial")
+        File(dest, "keep.jpg").writeText("y")
+        files.deleteTemps(dest.path)
+        assertFalse(File(dest, "photo.jpg${JavaPairIo.TEMP_SUFFIX}").exists())
+        assertEquals("y", File(dest, "keep.jpg").readText())
+    }
+
+    private fun usage(tagId: Long): Int {
+        val cursor = database.openHelper.readableDatabase.query("SELECT usage_count FROM tags WHERE id = $tagId")
+        cursor.use {
+            check(it.moveToFirst())
+            return it.getInt(0)
+        }
+    }
+
     private suspend fun seed(
         id: Long,
         name: String,
         sidecar: String?,
         indexedMtime: Long? = null,
+        favorite: Boolean = false,
+        trashed: Boolean = false,
     ): ItemEntity {
         val mediaFile = File(root, name)
         mediaFile.writeText("bytes-$id")
@@ -245,8 +396,8 @@ class FileActionsTest {
             sidecarSize = side?.length() ?: 0L,
             rating = null,
             tagCount = 0,
-            isFavorite = false,
-            isTrashed = false,
+            isFavorite = favorite,
+            isTrashed = trashed,
         )
         dao.upsertItems(listOf(entity))
         return entity
@@ -254,13 +405,14 @@ class FileActionsTest {
 
     private class FakeMedia : MediaPort {
         var scanId: Long = 1
+        var scanIds: (String) -> Long = { scanId }
         var renameResult: ((Long, String) -> StoredFile?)? = null
         var trashRows: List<StoredFile> = emptyList()
 
         override fun tryRename(id: Long, displayName: String): StoredFile? = renameResult?.invoke(id, displayName)
 
         override fun scan(path: String): StoredFile = StoredFile(
-            id = scanId,
+            id = scanIds(path),
             path = path,
             name = path.substringAfterLast('/'),
             favorite = false,
@@ -292,6 +444,16 @@ class FileActionsTest {
             }
             real.rename(from, to)
         }
+
+        override fun copy(from: String, to: String) {
+            if (armed && to.endsWith(".txt")) {
+                armed = false
+                throw IOException("txt")
+            }
+            real.copy(from, to)
+        }
+
+        override fun deleteTemps(directory: String) = real.deleteTemps(directory)
 
         override fun delete(path: String) = real.delete(path)
     }

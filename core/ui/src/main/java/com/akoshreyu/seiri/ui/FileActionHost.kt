@@ -9,11 +9,17 @@
 
 package com.akoshreyu.seiri.ui
 
+import android.Manifest
 import android.app.Activity
+import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SnackbarHostState
@@ -28,7 +34,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import com.akoshreyu.seiri.data.ActionPrompt
+import com.akoshreyu.seiri.data.LibraryFolder
 import kotlinx.coroutines.flow.Flow
 
 @Composable
@@ -37,12 +46,15 @@ fun FileActionHost(
     snackbarHostState: SnackbarHostState,
     onLaunchFinished: (Boolean) -> Unit,
     onRename: (id: Long, baseName: String) -> Unit,
+    onRelocate: (copy: Boolean, ids: List<Long>, dest: String) -> Unit = { _, _, _ -> },
 ) {
     val context = LocalContext.current
     var rename by remember { mutableStateOf<ActionPrompt.AskRename?>(null) }
+    var folder by remember { mutableStateOf<ActionPrompt.AskFolder?>(null) }
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { result ->
         onLaunchFinished(result.resultCode == Activity.RESULT_OK)
     }
+    val notifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
     LaunchedEffect(prompts) {
         prompts.collect { prompt ->
             when (prompt) {
@@ -50,6 +62,14 @@ fun FileActionHost(
                 is ActionPrompt.Share -> launchIntent(context, prompt.intent)
                 is ActionPrompt.Message -> snackbarHostState.showSnackbar(prompt.text)
                 is ActionPrompt.AskRename -> rename = prompt
+                is ActionPrompt.AskFolder -> folder = prompt
+                ActionPrompt.RequestNotifications -> {
+                    val granted = ContextCompat.checkSelfPermission(
+                        context,
+                        Manifest.permission.POST_NOTIFICATIONS,
+                    ) == PackageManager.PERMISSION_GRANTED
+                    if (!granted) notifications.launch(Manifest.permission.POST_NOTIFICATIONS)
+                }
             }
         }
     }
@@ -64,6 +84,55 @@ fun FileActionHost(
             },
         )
     }
+    val picking = folder
+    if (picking != null) {
+        FolderPickerDialog(
+            copy = picking.copy,
+            folders = picking.folders,
+            onDismiss = { folder = null },
+            onPick = { path ->
+                val request = picking
+                folder = null
+                onRelocate(request.copy, request.ids, path)
+            },
+        )
+    }
+}
+
+@Composable
+fun FolderPickerDialog(
+    copy: Boolean,
+    folders: List<LibraryFolder>,
+    onDismiss: () -> Unit,
+    onPick: (String) -> Unit,
+) {
+    val duplicated = folders.groupingBy { it.name }.eachCount()
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(if (copy) R.string.folder_picker_copy else R.string.folder_picker_move)) },
+        text = {
+            if (folders.isEmpty()) {
+                Text(stringResource(R.string.folder_picker_empty))
+            } else {
+                Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState())) {
+                    for (folder in folders) {
+                        val label = if ((duplicated[folder.name] ?: 0) > 1) {
+                            "${folder.name}\n${folder.path}"
+                        } else {
+                            folder.name
+                        }
+                        TextButton(onClick = { onPick(folder.path) }, modifier = Modifier.fillMaxWidth()) {
+                            Text(label, modifier = Modifier.fillMaxWidth())
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_cancel)) }
+        },
+    )
 }
 
 @Composable

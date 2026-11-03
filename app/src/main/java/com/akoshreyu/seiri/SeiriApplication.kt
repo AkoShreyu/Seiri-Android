@@ -20,7 +20,10 @@ import coil3.disk.directory
 import coil3.memory.MemoryCache
 import coil3.request.crossfade
 import coil3.video.VideoFrameDecoder
+import androidx.work.Configuration
+import androidx.work.WorkManager
 import com.akoshreyu.seiri.di.AppContainer
+import com.akoshreyu.seiri.di.SeiriWorkerFactory
 import com.akoshreyu.seiri.ui.MediaStoreThumbFetcher
 
 class SeiriApplication : Application(), SingletonImageLoader.Factory {
@@ -38,6 +41,16 @@ class SeiriApplication : Application(), SingletonImageLoader.Factory {
             )
         }
         container = AppContainer(this)
+        // The manifest removes WorkManagerInitializer so this is the first init on device.
+        // Robolectric still runs that initializer from the library manifest; do not init twice.
+        if (!WorkManager.isInitialized()) {
+            WorkManager.initialize(
+                this,
+                Configuration.Builder()
+                    .setWorkerFactory(SeiriWorkerFactory(container.repository))
+                    .build(),
+            )
+        }
     }
 
     override fun newImageLoader(context: PlatformContext): ImageLoader {

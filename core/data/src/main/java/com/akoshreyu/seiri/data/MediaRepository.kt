@@ -42,9 +42,16 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import androidx.work.ExistingWorkPolicy
+import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.WorkManager
+import androidx.work.workDataOf
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
@@ -108,6 +115,8 @@ class MediaRepository(
     val untaggedCounts: StateFlow<Map<String, Int>> = _untaggedCounts.asStateFlow()
     private val _refreshing = MutableStateFlow(false)
     val refreshing: StateFlow<Boolean> = _refreshing.asStateFlow()
+    private val _jobMessages = MutableSharedFlow<String>(extraBufferCapacity = 8)
+    val jobMessages: SharedFlow<String> = _jobMessages.asSharedFlow()
     private val generation = MutableStateFlow(0)
 
     private val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
@@ -266,6 +275,53 @@ class MediaRepository(
             }
 
     suspend fun searchCount(query: BoundQuery): Long = searchRunner.count(query)
+
+    /** Folders the destination picker can offer. Hidden folders are left out. */
+    suspend fun destinationFolders(): List<LibraryFolder> = kotlinx.coroutines.withContext(Dispatchers.IO) {
+        database.library().allFolders()
+            .asSequence()
+            .filter { !it.hidden }
+            .sortedWith(compareBy({ it.name.lowercase() }, { it.path }))
+            .map { LibraryFolder(it.name, it.path) }
+            .toList()
+    }
+
+    /** One pair on [Dispatchers.IO], under the library write lock. The same function the worker calls per file. */
+    suspend fun relocateOne(id: Long, destination: String, copy: Boolean): ActionReport = withLibrary {
+        val report = if (copy) fileActions.copy(id, destination) else fileActions.move(id, destination)
+        if (report.changed) publishActions(report.affected)
+        report
+    }
+
+    fun cleanTemps(directory: String) {
+        fileActions.cleanTemps(directory)
+    }
+
+    fun publishJobMessage(text: String) {
+        if (text.isNotBlank()) _jobMessages.tryEmit(text)
+    }
+
+    /** More than one file. The worker input is the ids and the destination path. */
+    fun enqueueRelocate(ids: List<Long>, destination: String, copy: Boolean) {
+        if (ids.isEmpty()) return
+        val requests = ids.chunked(FileJobWorker.CHUNK).map { chunk ->
+            OneTimeWorkRequestBuilder<FileJobWorker>()
+                .setInputData(
+                    workDataOf(
+                        FileJobWorker.KEY_IDS to chunk.toLongArray(),
+                        FileJobWorker.KEY_DEST to destination,
+                        FileJobWorker.KEY_COPY to copy,
+                    ),
+                )
+                .build()
+        }
+        var continuation = WorkManager.getInstance(appContext)
+            .beginUniqueWork(FileJobWorker.NAME, ExistingWorkPolicy.APPEND_OR_REPLACE, requests.first())
+        for (request in requests.drop(1)) {
+            continuation = continuation.then(request)
+        }
+        continuation.enqueue()
+    }
 
     /** Display name without its extension, for the rename dialog. */
     suspend fun itemBaseName(id: Long): String? = kotlinx.coroutines.withContext(Dispatchers.IO) {

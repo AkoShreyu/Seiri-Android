@@ -202,6 +202,12 @@ class SearchViewModel(
 
     fun rename(id: Long, baseName: String) = actions.rename(id, baseName)
 
+    fun requestMove() = actions.requestMove(selectionState.value.ids)
+
+    fun requestCopy() = actions.requestCopy(selectionState.value.ids)
+
+    fun relocate(copy: Boolean, ids: List<Long>, dest: String) = actions.relocate(ids, dest, copy)
+
     fun favouriteSelection() = actions.favourite(selectionState.value.ids)
 
     fun trashSelection() = actions.trash(selectionState.value.ids, trashed = scope.value !is SearchScope.Trash)

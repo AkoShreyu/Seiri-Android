@@ -20,12 +20,17 @@
     <string name="selection_untagged">Select untagged</string>
     <string name="action_favourite">Favourite</string>
     <string name="action_rename">Rename</string>
+    <string name="action_move">Move</string>
+    <string name="action_copy">Copy</string>
     <string name="action_trash">Move to trash</string>
     <string name="action_restore">Restore</string>
     <string name="action_delete">Delete</string>
     <string name="action_share">Share</string>
     <string name="action_more">More</string>
     <string name="rename_title">Rename</string>
+    <string name="folder_picker_move">Move to</string>
+    <string name="folder_picker_copy">Copy to</string>
+    <string name="folder_picker_empty">No folders yet.</string>
     <string name="rename_confirm">Rename</string>
     <string name="delete_title">Delete permanently?</string>
     <string name="delete_body">Delete %1$d items and their tag files? This cannot be undone.</string>

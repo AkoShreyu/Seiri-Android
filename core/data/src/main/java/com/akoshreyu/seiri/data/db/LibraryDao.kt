@@ -295,6 +295,28 @@ interface LibraryDao {
         sidecarSize: Long,
     )
 
+    @Query(
+        """
+        UPDATE items SET
+            path = :path,
+            name = :name,
+            folder_id = :folderId,
+            sidecar_path = :sidecarPath,
+            sidecar_mtime = :sidecarMtime,
+            sidecar_size = :sidecarSize
+        WHERE id = :id
+        """,
+    )
+    suspend fun updateMoved(
+        id: Long,
+        path: String,
+        name: String,
+        folderId: Long,
+        sidecarPath: String?,
+        sidecarMtime: Long,
+        sidecarSize: Long,
+    )
+
     @Query("UPDATE items SET is_favorite = :favorite WHERE id = :id")
     suspend fun setFavorite(id: Long, favorite: Boolean)
 

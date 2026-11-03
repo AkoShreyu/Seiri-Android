@@ -141,6 +141,7 @@ fun SearchScreen(
         snackbarHostState = snackbarHostState,
         onLaunchFinished = viewModel::onLaunchFinished,
         onRename = viewModel::rename,
+        onRelocate = viewModel::relocate,
     )
     if (confirmDelete) {
         DeleteConfirmDialog(
@@ -200,6 +201,8 @@ fun SearchScreen(
         inTrash = scope is SearchScope.Trash,
         onFavourite = viewModel::favouriteSelection,
         onRename = if (selection.ids.size == 1) viewModel::requestRename else null,
+        onMove = viewModel::requestMove,
+        onCopy = viewModel::requestCopy,
         onTrash = viewModel::trashSelection,
         onDelete = { confirmDelete = true },
         onShare = viewModel::shareSelection,
@@ -255,6 +258,8 @@ internal fun SearchContent(
     inTrash: Boolean = false,
     onFavourite: () -> Unit = {},
     onRename: (() -> Unit)? = null,
+    onMove: () -> Unit = {},
+    onCopy: () -> Unit = {},
     onTrash: () -> Unit = {},
     onDelete: () -> Unit = {},
     onShare: () -> Unit = {},
@@ -285,6 +290,8 @@ internal fun SearchContent(
                     onSelectUntagged = onSelectUntagged,
                     onFavourite = onFavourite,
                     onRename = onRename,
+                    onMove = onMove,
+                    onCopy = onCopy,
                     onTrash = onTrash,
                     onDelete = onDelete,
                     onShare = onShare,

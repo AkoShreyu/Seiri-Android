@@ -37,6 +37,20 @@ class AndroidMediaPort(context: Context) : MediaPort {
         return snapshot(id)
     }
 
+    override fun tryMove(id: Long, displayName: String, relativePath: String): StoredFile? {
+        val values = ContentValues().apply {
+            put(MediaStore.MediaColumns.RELATIVE_PATH, relativePath)
+            put(MediaStore.MediaColumns.DISPLAY_NAME, displayName)
+        }
+        val updated = try {
+            resolver.update(uri(id), values, null, null)
+        } catch (_: Exception) {
+            return null
+        }
+        if (updated <= 0) return null
+        return snapshot(id)
+    }
+
     override fun scan(path: String): StoredFile? {
         val latch = CountDownLatch(1)
         var scannedId: Long? = null

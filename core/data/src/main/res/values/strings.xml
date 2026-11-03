@@ -1,4 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="internal_storage">Internal storage</string>
+    <string name="job_channel">File actions</string>
+    <string name="job_moving">Moving files</string>
+    <string name="job_copying">Copying files</string>
+    <string name="job_progress">%1$d of %2$d</string>
+    <string name="job_cancel">Cancel</string>
+    <string name="job_errors">Some files were skipped</string>
 </resources>

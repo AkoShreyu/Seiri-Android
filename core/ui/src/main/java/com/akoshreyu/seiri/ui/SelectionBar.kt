@@ -16,10 +16,12 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.automirrored.filled.DriveFileMove
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.DriveFileRenameOutline
 import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.FileCopy
 import androidx.compose.material.icons.filled.RestoreFromTrash
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -49,6 +51,8 @@ fun SelectionBar(
     modifier: Modifier = Modifier,
     onFavourite: () -> Unit = {},
     onRename: (() -> Unit)? = null,
+    onMove: () -> Unit = {},
+    onCopy: () -> Unit = {},
     onTrash: () -> Unit = {},
     onDelete: () -> Unit = {},
     onShare: () -> Unit = {},
@@ -76,6 +80,12 @@ fun SelectionBar(
                 IconButton(onClick = onRename) {
                     Icon(Icons.Filled.DriveFileRenameOutline, contentDescription = stringResource(R.string.action_rename))
                 }
+            }
+            IconButton(onClick = onMove) {
+                Icon(Icons.AutoMirrored.Filled.DriveFileMove, contentDescription = stringResource(R.string.action_move))
+            }
+            IconButton(onClick = onCopy) {
+                Icon(Icons.Filled.FileCopy, contentDescription = stringResource(R.string.action_copy))
             }
             IconButton(onClick = onTrash) {
                 if (inTrash) {

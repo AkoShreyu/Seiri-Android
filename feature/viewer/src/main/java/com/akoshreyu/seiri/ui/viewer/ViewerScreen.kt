@@ -155,6 +155,12 @@ class ViewerViewModel(
 
     fun rename(id: Long, baseName: String) = actions.rename(id, baseName)
 
+    fun requestMove(id: Long) = actions.requestMove(listOf(id))
+
+    fun requestCopy(id: Long) = actions.requestCopy(listOf(id))
+
+    fun relocate(copy: Boolean, ids: List<Long>, dest: String) = actions.relocate(ids, dest, copy)
+
     fun favourite(id: Long) = actions.favourite(listOf(id))
 
     fun trash(id: Long, trashed: Boolean) = actions.trash(listOf(id), trashed)
@@ -222,6 +228,7 @@ fun ViewerScreen(
         snackbarHostState = snackbarHostState,
         onLaunchFinished = viewModel::onLaunchFinished,
         onRename = viewModel::rename,
+        onRelocate = viewModel::relocate,
     )
     if (confirmDelete) {
         val deleting = current
@@ -272,6 +279,20 @@ fun ViewerScreen(
                     onClick = {
                         menuOpen = false
                         item?.let { viewModel.requestRename(it.id) }
+                    },
+                )
+                DropdownMenuItem(
+                    text = { Text(stringResource(UiR.string.action_move)) },
+                    onClick = {
+                        menuOpen = false
+                        item?.let { viewModel.requestMove(it.id) }
+                    },
+                )
+                DropdownMenuItem(
+                    text = { Text(stringResource(UiR.string.action_copy)) },
+                    onClick = {
+                        menuOpen = false
+                        item?.let { viewModel.requestCopy(it.id) }
                     },
                 )
                 DropdownMenuItem(

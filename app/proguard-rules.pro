@@ -10,3 +10,6 @@
 -keep class com.akoshreyu.seiri.ui.**$$serializer { *; }
 -keepclassmembers class com.akoshreyu.seiri.ui.*Route { *; }
 -keepclassmembers class com.akoshreyu.seiri.ui.*Route$* { *; }
+
+# WorkManager stores this class name. The factory constructs it.
+-keep class com.akoshreyu.seiri.data.FileJobWorker { *; }

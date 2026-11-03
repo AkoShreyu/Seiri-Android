@@ -10,11 +10,15 @@
 package com.akoshreyu.seiri.data
 
 import android.content.IntentSender
+import android.os.Environment
 import androidx.room.withTransaction
+import com.akoshreyu.seiri.data.db.FolderEntity
 import com.akoshreyu.seiri.data.db.ItemEntity
+import com.akoshreyu.seiri.data.db.ItemTagEntity
 import com.akoshreyu.seiri.data.db.LibraryDao
 import com.akoshreyu.seiri.data.db.SeiriDatabase
 import com.akoshreyu.seiri.tags.SidecarFiles
+import java.io.File
 import java.io.IOException
 
 data class FileActionError(val name: String, val reason: String)
@@ -33,6 +37,17 @@ interface ActionIndex {
     suspend fun reloadSidecar(id: Long, mediaPath: String)
 
     suspend fun applyRename(previous: ItemEntity, stored: StoredFile, sidecar: SidecarStat)
+
+    suspend fun ensureFolder(path: String): Long
+
+    /** [copying] inserts a new row and copies tags. A move updates the row, or re-keys when the id changes. */
+    suspend fun applyRelocate(
+        previous: ItemEntity,
+        stored: StoredFile,
+        sidecar: SidecarStat,
+        folderId: Long,
+        copying: Boolean,
+    )
 
     suspend fun applyFavorite(row: StoredFile)
 
@@ -85,6 +100,77 @@ class RoomActionIndex(
         }
     }
 
+    override suspend fun ensureFolder(path: String): Long {
+        val normalized = FolderRules.normalizeFolderPath(path)
+        dao.folderId(normalized)?.let { return it }
+        val name = normalized.substringAfterLast('/').ifEmpty { normalized }
+        return dao.insertFolder(
+            FolderEntity(
+                path = normalized,
+                name = name,
+                hidden = false,
+                pinned = false,
+                pinOrder = 0,
+                backdropItemId = null,
+                columns = null,
+                itemCount = 0,
+                totalSize = 0L,
+                newestItemId = null,
+            ),
+        )
+    }
+
+    override suspend fun applyRelocate(
+        previous: ItemEntity,
+        stored: StoredFile,
+        sidecar: SidecarStat,
+        folderId: Long,
+        copying: Boolean,
+    ) {
+        val tags = if (copying) dao.itemTagIds(previous.id) else emptyList()
+        val updated = previous.copy(
+            id = stored.id,
+            path = stored.path,
+            folderId = folderId,
+            name = stored.name,
+            sidecarPath = sidecar.path,
+            sidecarMtime = if (sidecar.exists) sidecar.mtimeMillis else 0L,
+            sidecarSize = if (sidecar.exists) sidecar.sizeBytes else 0L,
+            tagCount = if (copying) tags.size else previous.tagCount,
+            isFavorite = if (copying) false else previous.isFavorite,
+            isTrashed = if (copying) false else previous.isTrashed,
+        )
+        database.withTransaction {
+            if (copying) {
+                if (dao.item(stored.id) != null) {
+                    throw IOException("Media id ${stored.id} is already in the library")
+                }
+                dao.upsertItems(listOf(updated))
+                if (tags.isNotEmpty()) {
+                    dao.insertItemTags(tags.map { ItemTagEntity(stored.id, it) })
+                    dao.adjustUsage(tags, 1)
+                }
+            } else if (stored.id == previous.id) {
+                dao.updateMoved(
+                    id = updated.id,
+                    path = updated.path,
+                    name = updated.name,
+                    folderId = folderId,
+                    sidecarPath = updated.sidecarPath,
+                    sidecarMtime = updated.sidecarMtime,
+                    sidecarSize = updated.sidecarSize,
+                )
+            } else {
+                if (dao.item(stored.id) != null) {
+                    throw IOException("Media id ${stored.id} is already in the library")
+                }
+                dao.upsertItems(listOf(updated))
+                dao.moveItemTags(previous.id, stored.id)
+                dao.deleteItems(listOf(previous.id))
+            }
+        }
+    }
+
     override suspend fun applyFavorite(row: StoredFile) {
         dao.setFavorite(row.id, row.favorite)
     }
@@ -107,8 +193,8 @@ class RoomActionIndex(
 }
 
 /**
- * Rename, favourite, trash, restore, and permanent delete for one pair at a time.
- * A failure is recorded and the next id still runs. Move and copy are not here.
+ * Rename, move, copy, favourite, trash, restore, and permanent delete for one pair at a time.
+ * A failure is recorded and the next id still runs. [moveAll] stops before the next id when [stop] is set.
  */
 class FileActions(
     private val index: ActionIndex,
@@ -184,6 +270,204 @@ class FileActions(
             return ActionReport(listOf(FileActionError(item.name, ROOM_ROLLBACK)))
         }
         return ActionReport(changed = true, affected = listOf(item.id, mediaId).distinct())
+    }
+
+    /** Moves each id. [stop] is checked before a file starts. A half-finished pair is rolled back inside [move]. */
+    suspend fun moveAll(ids: List<Long>, destination: String, stop: () -> Boolean = { false }): ActionReport =
+        runEach(ids, destination, stop, ::move)
+
+    suspend fun move(id: Long, destination: String): ActionReport = relocate(id, destination, copying = false)
+
+    suspend fun copy(id: Long, destination: String): ActionReport = relocate(id, destination, copying = true)
+
+    fun cleanTemps(directory: String) {
+        files.deleteTemps(directory)
+    }
+
+    private suspend fun runEach(
+        ids: List<Long>,
+        destination: String,
+        stop: () -> Boolean,
+        one: suspend (Long, String) -> ActionReport,
+    ): ActionReport {
+        val errors = ArrayList<FileActionError>()
+        val affected = ArrayList<Long>()
+        var changed = false
+        for (id in ids) {
+            if (stop()) break
+            val report = one(id, destination)
+            errors += report.errors
+            affected += report.affected
+            changed = changed || report.changed
+        }
+        return ActionReport(errors, changed = changed, affected = affected.distinct())
+    }
+
+    private suspend fun relocate(id: Long, destination: String, copying: Boolean): ActionReport {
+        val ready = prepare(id, destination)
+        if (ready is Prepared.Stop) return ready.report
+        val place = (ready as Prepared.Go).place
+        val item = place.item
+        var mediaId = item.id
+        var mediaPath = place.destPath
+        var usedStore = false
+        if (copying) {
+            try {
+                files.copy(item.path, place.destPath)
+            } catch (_: IOException) {
+                val reason = if (files.exists(place.destPath)) COLLISION else MEDIA_COPY
+                return ActionReport(listOf(FileActionError(item.name, reason)))
+            }
+            val scanned = media.scan(place.destPath)
+            if (scanned == null || scanned.id == item.id) {
+                discard(place.destPath)
+                return ActionReport(listOf(FileActionError(item.name, MEDIA_COPY)))
+            }
+            mediaId = scanned.id
+            mediaPath = place.destPath
+        } else {
+            val relative = relativePathOf(place.destination)
+            val viaStore = if (relative == null) null else media.tryMove(item.id, item.name, relative)
+            if (viaStore != null && folderOf(viaStore.path) == place.destination && files.exists(viaStore.path)) {
+                usedStore = true
+                mediaId = viaStore.id
+                mediaPath = viaStore.path
+            } else {
+                if (viaStore != null && viaStore.path != item.path) rollbackStore(viaStore, item)
+                try {
+                    files.rename(item.path, place.destPath)
+                } catch (_: IOException) {
+                    val reason = if (files.exists(place.destPath)) COLLISION else MEDIA_MOVE
+                    return ActionReport(listOf(FileActionError(item.name, reason)))
+                }
+                val scanned = media.scan(place.destPath)
+                if (scanned == null) {
+                    restoreFile(place.destPath, item.path)
+                    return ActionReport(listOf(FileActionError(item.name, MEDIA_MOVE)))
+                }
+                mediaId = scanned.id
+                mediaPath = place.destPath
+            }
+        }
+        val sideTarget = SidecarFiles.fileFor(mediaPath).path
+        val sideMoved = place.hadSidecar && place.oldSide != sideTarget
+        if (sideMoved) {
+            try {
+                if (copying) files.copy(place.oldSide, sideTarget) else files.rename(place.oldSide, sideTarget)
+            } catch (_: IOException) {
+                if (copying) discard(mediaPath) else rollbackMoved(usedStore, mediaId, item, mediaPath)
+                val reason = if (copying) SIDECAR_COPY else SIDECAR_ROLLBACK
+                return ActionReport(listOf(FileActionError(item.name, reason)))
+            }
+        }
+        val stored = StoredFile(
+            id = mediaId,
+            path = mediaPath,
+            name = mediaPath.substringAfterLast('/'),
+            favorite = if (copying) false else item.isFavorite,
+            trashed = item.isTrashed,
+        )
+        val after = files.sidecarStat(mediaPath)
+        val folderId = try {
+            index.ensureFolder(place.destination)
+        } catch (error: Exception) {
+            undoPair(copying, usedStore, mediaId, item, mediaPath, sideMoved, sideTarget, place.oldSide)
+            if (error is kotlinx.coroutines.CancellationException) throw error
+            return ActionReport(listOf(FileActionError(item.name, if (copying) ROOM_COPY else ROOM_ROLLBACK)))
+        }
+        try {
+            index.applyRelocate(item, stored, after, folderId, copying)
+        } catch (error: Exception) {
+            undoPair(copying, usedStore, mediaId, item, mediaPath, sideMoved, sideTarget, place.oldSide)
+            if (error is kotlinx.coroutines.CancellationException) throw error
+            return ActionReport(listOf(FileActionError(item.name, if (copying) ROOM_COPY else ROOM_ROLLBACK)))
+        }
+        return ActionReport(changed = true, affected = listOf(item.id, mediaId).distinct())
+    }
+
+    private suspend fun prepare(id: Long, destination: String): Prepared {
+        val item = index.item(id) ?: return Prepared.Stop(missing(id))
+        if (item.isTrashed) return Prepared.Stop(ActionReport(listOf(FileActionError(item.name, TRASHED))))
+        val destNorm = FolderRules.normalizeFolderPath(destination)
+        if (destNorm.isEmpty()) return Prepared.Stop(ActionReport(listOf(FileActionError(item.name, NO_FOLDER))))
+        val parent = folderOf(item.path)
+            ?: return Prepared.Stop(ActionReport(listOf(FileActionError(item.name, NO_FOLDER))))
+        if (parent == destNorm) return Prepared.Stop(ActionReport(listOf(FileActionError(item.name, SAME_FOLDER))))
+        val destPath = "$destNorm/${item.name}"
+        val oldSide = SidecarFiles.fileFor(item.path).path
+        val newSide = SidecarFiles.fileFor(destPath).path
+        if (files.exists(destPath) || files.exists(newSide)) {
+            return Prepared.Stop(ActionReport(listOf(FileActionError(item.name, COLLISION))))
+        }
+        val before = files.sidecarStat(item.path)
+        if (!stampMatches(item, before)) {
+            index.reloadSidecar(item.id, item.path)
+            return Prepared.Stop(
+                ActionReport(listOf(FileActionError(item.name, OUTSIDE)), changed = true, affected = listOf(item.id)),
+            )
+        }
+        return Prepared.Go(Place(item, destNorm, destPath, before.exists, oldSide))
+    }
+
+    private fun undoPair(
+        copying: Boolean,
+        usedStore: Boolean,
+        mediaId: Long,
+        item: ItemEntity,
+        mediaPath: String,
+        sideMoved: Boolean,
+        sideTarget: String,
+        oldSide: String,
+    ) {
+        if (copying) {
+            if (sideMoved) discard(sideTarget)
+            discard(mediaPath)
+        } else {
+            if (sideMoved) restoreFile(sideTarget, oldSide)
+            rollbackMoved(usedStore, mediaId, item, mediaPath)
+        }
+    }
+
+    private fun rollbackMoved(usedStore: Boolean, mediaId: Long, item: ItemEntity, mediaPath: String) {
+        if (!usedStore) {
+            restoreFile(mediaPath, item.path)
+            return
+        }
+        val current = StoredFile(mediaId, mediaPath, mediaPath.substringAfterLast('/'), item.isFavorite, item.isTrashed)
+        rollbackStore(current, item)
+    }
+
+    private fun rollbackStore(current: StoredFile, item: ItemEntity) {
+        val parent = parentOf(item.path) ?: return
+        val relative = relativePathOf(parent)
+        val back = if (relative == null) null else media.tryMove(current.id, item.name, relative)
+        if (back == null || folderOf(back.path) != FolderRules.normalizeFolderPath(parent)) {
+            restoreFile(current.path, item.path)
+        }
+    }
+
+    private fun discard(path: String) {
+        if (!files.exists(path)) return
+        try {
+            files.delete(path)
+        } catch (_: IOException) {
+            // The reported error is the one the user sees.
+        }
+    }
+
+    private fun folderOf(path: String): String? = parentOf(path)?.let(FolderRules::normalizeFolderPath)
+
+    private data class Place(
+        val item: ItemEntity,
+        val destination: String,
+        val destPath: String,
+        val hadSidecar: Boolean,
+        val oldSide: String,
+    )
+
+    private sealed interface Prepared {
+        data class Go(val place: Place) : Prepared
+        data class Stop(val report: ActionReport) : Prepared
     }
 
     suspend fun favorite(ids: List<Long>, value: Boolean): ActionReport {
@@ -349,6 +633,30 @@ class FileActions(
         const val NO_FOLDER = "The folder for this photo is missing."
         const val MISSING = "This item is no longer in the library."
         const val SIDECAR_LEFT = "The photo was removed, but the tag file is still there."
+        const val SAME_FOLDER = "That photo is already in this folder."
+        const val TRASHED = "Trashed photos stay in Trash."
+        const val MEDIA_MOVE = "The photo could not be moved."
+        const val MEDIA_COPY = "The photo could not be copied."
+        const val SIDECAR_COPY = "The tag file could not be copied, so the copy was removed."
+        const val ROOM_COPY = "The library could not be updated, so the copy was removed."
+
+        /** `Pictures/Album/` under the primary volume, or null when the folder is not on shared storage. */
+        fun relativePathOf(folder: String): String? {
+            val absolute = File(folder).absolutePath.replace('\\', '/').trimEnd('/')
+            val storage = Environment.getExternalStorageDirectory()?.absolutePath?.replace('\\', '/')?.trimEnd('/')
+            val relative = when {
+                !storage.isNullOrEmpty() && absolute.startsWith("$storage/") -> absolute.removePrefix("$storage/")
+                absolute.startsWith("/storage/") -> {
+                    val rest = absolute.removePrefix("/storage/")
+                    val slash = rest.indexOf('/')
+                    if (slash <= 0) return null
+                    rest.substring(slash + 1)
+                }
+                else -> return null
+            }
+            if (relative.isEmpty()) return null
+            return relative.trimEnd('/') + "/"
+        }
 
         fun baseName(name: String): String {
             val dot = name.lastIndexOf('.')

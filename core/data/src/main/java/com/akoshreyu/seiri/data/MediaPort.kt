@@ -35,6 +35,12 @@ interface MediaPort {
     /** Display-name update that keeps or replaces the id. Null when the store did not change the row. */
     fun tryRename(id: Long, displayName: String): StoredFile?
 
+    /**
+     * Moves the row by [relativePath] (with a trailing slash). Null when the store did not move it,
+     * so the caller falls back to a filesystem move plus [scan].
+     */
+    fun tryMove(id: Long, displayName: String, relativePath: String): StoredFile? = null
+
     /** Id and path after a filesystem rename. Null when the store does not see [path]. */
     fun scan(path: String): StoredFile?
 

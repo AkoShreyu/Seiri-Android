@@ -187,6 +187,12 @@ class AlbumViewModel(
 
     fun rename(id: Long, baseName: String) = actions.rename(id, baseName)
 
+    fun requestMove() = actions.requestMove(selectionState.value.ids)
+
+    fun requestCopy() = actions.requestCopy(selectionState.value.ids)
+
+    fun relocate(copy: Boolean, ids: List<Long>, dest: String) = actions.relocate(ids, dest, copy)
+
     fun favouriteSelection() = actions.favourite(selectionState.value.ids)
 
     fun trashSelection() = actions.trash(selectionState.value.ids, trashed = !inTrash)
@@ -228,6 +234,7 @@ fun AlbumScreen(
         snackbarHostState = snackbarHostState,
         onLaunchFinished = viewModel::onLaunchFinished,
         onRename = viewModel::rename,
+        onRelocate = viewModel::relocate,
     )
     if (confirmDelete) {
         DeleteConfirmDialog(
@@ -257,6 +264,8 @@ fun AlbumScreen(
         inTrash = viewModel.inTrash,
         onFavourite = viewModel::favouriteSelection,
         onRename = if (selection.ids.size == 1) viewModel::requestRename else null,
+        onMove = viewModel::requestMove,
+        onCopy = viewModel::requestCopy,
         onTrash = viewModel::trashSelection,
         onDelete = { confirmDelete = true },
         onShare = viewModel::shareSelection,
@@ -282,6 +291,8 @@ private fun AlbumBrowseContent(
     inTrash: Boolean,
     onFavourite: () -> Unit,
     onRename: (() -> Unit)?,
+    onMove: () -> Unit,
+    onCopy: () -> Unit,
     onTrash: () -> Unit,
     onDelete: () -> Unit,
     onShare: () -> Unit,
@@ -340,6 +351,8 @@ private fun AlbumBrowseContent(
                     onSelectUntagged = onSelectUntagged,
                     onFavourite = onFavourite,
                     onRename = onRename,
+                    onMove = onMove,
+                    onCopy = onCopy,
                     onTrash = onTrash,
                     onDelete = onDelete,
                     onShare = onShare,

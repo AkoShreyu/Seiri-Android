@@ -16,11 +16,15 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 
+data class LibraryFolder(val name: String, val path: String)
+
 sealed interface ActionPrompt {
     data class Launch(val sender: IntentSender) : ActionPrompt
     data class Share(val intent: Intent) : ActionPrompt
     data class Message(val text: String) : ActionPrompt
     data class AskRename(val id: Long, val base: String) : ActionPrompt
+    data class AskFolder(val copy: Boolean, val ids: List<Long>, val folders: List<LibraryFolder>) : ActionPrompt
+    data object RequestNotifications : ActionPrompt
 }
 
 /** Runs file actions off the caller's thread and reports a launch, a share, or an error list. */
@@ -32,6 +36,14 @@ class ItemActionController(
     private val channel = Channel<ActionPrompt>(capacity = Channel.BUFFERED)
     val prompts = channel.receiveAsFlow()
 
+    init {
+        scope.launch {
+            repository.jobMessages.collect { text ->
+                channel.send(ActionPrompt.Message(text))
+            }
+        }
+    }
+
     fun requestRename(id: Long) {
         scope.launch {
             val base = repository.itemBaseName(id) ?: return@launch
@@ -40,6 +52,32 @@ class ItemActionController(
     }
 
     fun rename(id: Long, baseName: String) = run { repository.beginRename(id, baseName) }
+
+    fun requestMove(ids: Collection<Long>) = askFolder(ids, copy = false)
+
+    fun requestCopy(ids: Collection<Long>) = askFolder(ids, copy = true)
+
+    /** One id runs on [kotlinx.coroutines.Dispatchers.IO]. More than one is a foreground worker. */
+    fun relocate(ids: List<Long>, destination: String, copy: Boolean) {
+        if (ids.size <= 1) {
+            val id = ids.firstOrNull() ?: return
+            run { repository.relocateOne(id, destination, copy) }
+        } else {
+            scope.launch {
+                channel.send(ActionPrompt.RequestNotifications)
+                repository.enqueueRelocate(ids, destination, copy)
+                onChanged()
+            }
+        }
+    }
+
+    private fun askFolder(ids: Collection<Long>, copy: Boolean) {
+        val wanted = ids.toList()
+        if (wanted.isEmpty()) return
+        scope.launch {
+            channel.send(ActionPrompt.AskFolder(copy, wanted, repository.destinationFolders()))
+        }
+    }
 
     fun favourite(ids: Collection<Long>) = run { repository.beginFavorite(ids.toList()) }
 
