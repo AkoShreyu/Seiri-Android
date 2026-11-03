@@ -94,23 +94,68 @@ class SidecarEditsTest {
         assertEquals(ParsedTagInput.Empty, TagInput.parse("   "))
         assertEquals(ParsedTagInput.Empty, TagInput.parse("character:"))
         assertEquals(
-            ParsedTagInput.Apply(TagCategory.GENERAL, listOf("long hair", "blue eyes")),
+            applied(
+                TagEntry(TagCategory.GENERAL, "long hair"),
+                TagEntry(TagCategory.GENERAL, "blue eyes"),
+            ),
             TagInput.parse("long_hair, blue   eyes"),
         )
         assertEquals(
-            ParsedTagInput.Apply(TagCategory.CHARACTER, listOf("hatsune miku", "megurine luka")),
+            applied(
+                TagEntry(TagCategory.CHARACTER, "hatsune miku"),
+                TagEntry(TagCategory.GENERAL, "megurine luka"),
+            ),
             TagInput.parse("character: hatsune_miku, megurine luka"),
         )
         assertEquals(
-            ParsedTagInput.Apply(TagCategory.RATING, listOf("sensitive")),
-            TagInput.parse("rating: S"),
+            applied(
+                TagEntry(TagCategory.CHARACTER, "hatsune miku"),
+                TagEntry(TagCategory.CHARACTER, "megurine luka"),
+            ),
+            TagInput.parse("character:hatsune miku, character:megurine luka"),
         )
-        assertEquals(
-            ParsedTagInput.Apply(TagCategory.RATING, listOf("questionable")),
-            TagInput.parse("rating:questionable"),
-        )
+        assertEquals(applied(TagEntry(TagCategory.RATING, "sensitive")), TagInput.parse("rating: S"))
+        assertEquals(applied(TagEntry(TagCategory.RATING, "questionable")), TagInput.parse("rating:questionable"))
+        assertEquals(applied(TagEntry(TagCategory.GENERAL, "blue eyes")), TagInput.parse("general:blue_eyes"))
         assertEquals(ParsedTagInput.UnknownRating, TagInput.parse("rating:safe"))
         assertEquals(ParsedTagInput.Empty, TagInput.parse("rating:"))
+    }
+
+    @Test
+    fun parseSplitsEachCommaEntryOnItsOwnPrefix() {
+        val mixed = applied(
+            TagEntry(TagCategory.CHARACTER, "test char"),
+            TagEntry(TagCategory.RATING, "explicit"),
+        )
+        assertEquals(mixed, TagInput.parse("character:test char, rating:e"))
+        assertEquals(mixed, TagInput.parse("  character:test char , rating: e "))
+        assertEquals(mixed, TagInput.parse("character:test_char,rating:E"))
+        val several = applied(
+            TagEntry(TagCategory.GENERAL, "a"),
+            TagEntry(TagCategory.CHARACTER, "b"),
+            TagEntry(TagCategory.GENERAL, "c"),
+        )
+        assertEquals(several, TagInput.parse("a, character:b, c"))
+        assertEquals(several, TagInput.parse(" a , character: b , c "))
+        assertEquals(several, TagInput.parse("a, , character:b,,c"))
+        assertEquals(ParsedTagInput.UnknownRating, TagInput.parse("rating:x, a"))
+        assertEquals(ParsedTagInput.UnknownRating, TagInput.parse(" rating: x , a "))
+        assertEquals(ParsedTagInput.UnknownRating, TagInput.parse("a, rating:nope, character:b"))
+        assertEquals(applied(TagEntry(TagCategory.RATING, "sensitive")), TagInput.parse("rating:e, rating:s"))
+        assertEquals(
+            applied(
+                TagEntry(TagCategory.GENERAL, "a"),
+                TagEntry(TagCategory.RATING, "sensitive"),
+            ),
+            TagInput.parse("rating:e, a, rating: s"),
+        )
+        assertEquals(
+            applied(
+                TagEntry(TagCategory.CHARACTER, "a b"),
+                TagEntry(TagCategory.GENERAL, "a b"),
+            ),
+            TagInput.parse("character:a_b, character:a   b, a b"),
+        )
     }
 
     @Test
@@ -127,5 +172,23 @@ class SidecarEditsTest {
         assertEquals(TagPrefix(TagCategory.RATING, "s"), TagInput.suggestionQuery("rating:s"))
         assertEquals(TagPrefix(TagCategory.RATING, "sens"), TagInput.suggestionQuery("rating: Sens"))
         assertEquals(TagPrefix(TagCategory.GENERAL, "blue"), TagInput.suggestionQuery("general:blue"))
+        assertEquals(
+            TagPrefix(TagCategory.RATING, "e"),
+            TagInput.suggestionQuery("character:test char, rating:e"),
+        )
+        assertEquals(
+            TagPrefix(TagCategory.RATING, "e"),
+            TagInput.suggestionQuery(" character:test char , rating: e "),
+        )
+        assertEquals(TagPrefix(TagCategory.GENERAL, "c"), TagInput.suggestionQuery("a, character:b, c"))
+        assertEquals(TagPrefix(TagCategory.CHARACTER, "b"), TagInput.suggestionQuery("a, character:b"))
+        assertEquals(TagPrefix(TagCategory.GENERAL, "a"), TagInput.suggestionQuery("rating:x, a"))
+        assertEquals(TagPrefix(TagCategory.GENERAL, "a"), TagInput.suggestionQuery(" rating: x , a "))
+        assertEquals(TagPrefix(TagCategory.RATING, ""), TagInput.suggestionQuery("a, rating:"))
+        assertNull(TagInput.suggestionQuery("rating:e, "))
+        assertNull(TagInput.suggestionQuery("character:hat,   "))
     }
 }
+
+private fun applied(vararg entries: TagEntry) = ParsedTagInput.Apply(entries.toList())
+

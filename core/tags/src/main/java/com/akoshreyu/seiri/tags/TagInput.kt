@@ -15,52 +15,66 @@ data class TagPrefix(
     val prefix: String,
 )
 
+/** One tag to add. [name] is already normalized, and a rating name is canonical. */
+data class TagEntry(
+    val category: String,
+    val name: String,
+)
+
 sealed interface ParsedTagInput {
-    data class Apply(val category: String, val names: List<String>) : ParsedTagInput
+    data class Apply(val entries: List<TagEntry>) : ParsedTagInput
     data object Empty : ParsedTagInput
     data object UnknownRating : ParsedTagInput
 }
 
 object TagInput {
     /**
-     * Plain text adds general tags. `character:x` adds characters. `rating:x` replaces the rating.
-     * Short ratings (g/s/q/e) and full names are accepted. Commas separate tags in one entry.
+     * Each comma-separated entry is parsed on its own. `character:`, `rating:`, and `general:`
+     * apply only to that entry; an entry without a prefix is a general tag. One field can
+     * therefore add several categories. An unknown rating rejects the whole input. When several
+     * ratings are present, the last one is kept.
      */
     fun parse(raw: String): ParsedTagInput {
         if (raw.isBlank()) return ParsedTagInput.Empty
-        val split = split(raw)
-        if (split.category == TagCategory.RATING) {
-            if (split.value.isBlank()) return ParsedTagInput.Empty
-            val canonical = TagNormalizer.canonicalRating(split.value) ?: return ParsedTagInput.UnknownRating
-            return ParsedTagInput.Apply(TagCategory.RATING, listOf(canonical))
+        val entries = ArrayList<TagEntry>()
+        var ratingIndex = -1
+        for (part in raw.split(',')) {
+            val split = splitEntry(part)
+            if (split.category == TagCategory.RATING) {
+                if (split.value.isBlank()) continue
+                val canonical = TagNormalizer.canonicalRating(split.value) ?: return ParsedTagInput.UnknownRating
+                if (ratingIndex >= 0) entries.removeAt(ratingIndex)
+                ratingIndex = entries.size
+                entries += TagEntry(TagCategory.RATING, canonical)
+                continue
+            }
+            val name = TagNormalizer.normalize(split.value)
+            if (name.isEmpty()) continue
+            val entry = TagEntry(split.category, name)
+            if (entry in entries) continue
+            entries += entry
         }
-        val names = split.value.split(',').map(TagNormalizer::normalize).filter { it.isNotEmpty() }.distinct()
-        if (names.isEmpty()) return ParsedTagInput.Empty
-        return ParsedTagInput.Apply(split.category, names)
+        if (entries.isEmpty()) return ParsedTagInput.Empty
+        return ParsedTagInput.Apply(entries)
     }
 
     /**
-     * Prefix the suggestion list should match. An explicit `character:` or `rating:` with nothing
-     * after the colon still selects that category. The token after the last comma is the prefix
-     * while the user is adding several tags.
+     * Prefix the suggestion list should match. Only the entry after the last comma is used, and
+     * only that entry's own prefix selects the category. An explicit prefix with nothing after
+     * the colon still selects that category.
      */
     fun suggestionQuery(raw: String): TagPrefix? {
         if (raw.isBlank()) return null
-        val split = split(raw)
-        val token = if (split.category == TagCategory.RATING) {
-            split.value
-        } else {
-            split.value.substringAfterLast(',')
-        }
-        val prefix = TagNormalizer.normalize(token)
+        val split = splitEntry(raw.substringAfterLast(','))
+        val prefix = TagNormalizer.normalize(split.value)
         if (!split.explicit && prefix.isEmpty()) return null
         return TagPrefix(split.category, prefix)
     }
 
     private data class Split(val category: String, val value: String, val explicit: Boolean)
 
-    private fun split(raw: String): Split {
-        val trimmed = raw.trimStart()
+    private fun splitEntry(raw: String): Split {
+        val trimmed = raw.trim()
         val colon = trimmed.indexOf(':')
         if (colon > 0) {
             val head = trimmed.substring(0, colon).trim().lowercase()

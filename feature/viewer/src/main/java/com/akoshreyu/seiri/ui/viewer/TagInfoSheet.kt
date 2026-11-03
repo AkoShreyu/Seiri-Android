@@ -44,13 +44,19 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
@@ -71,6 +77,7 @@ import com.akoshreyu.seiri.tags.ParsedTagInput
 import com.akoshreyu.seiri.tags.SidecarDocument
 import com.akoshreyu.seiri.tags.SidecarSerializer
 import com.akoshreyu.seiri.tags.TagCategory
+import com.akoshreyu.seiri.tags.TagEntry
 import com.akoshreyu.seiri.tags.TagInput
 import com.akoshreyu.seiri.ui.LocalSeiriGraph
 import com.akoshreyu.seiri.viewer.R
@@ -78,7 +85,10 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
@@ -120,10 +130,14 @@ class TagInfoViewModel(
 
     private val _state = MutableStateFlow(TagSheetUiState())
     val state: StateFlow<TagSheetUiState> = _state.asStateFlow()
+    private val documentKeys = _state
+        .map { Triple(it.rating, it.characters, it.general) }
+        .distinctUntilChanged()
 
     init {
         viewModelScope.launch {
-            draft.debounce(SUGGEST_DEBOUNCE_MS).mapLatest { raw ->
+            // Re-query when the sidecar loads or changes, so owned tags drop out of the list.
+            draft.debounce(SUGGEST_DEBOUNCE_MS).combine(documentKeys) { raw, _ -> raw }.mapLatest { raw ->
                 raw to suggestionsFor(raw)
             }.collect { (raw, suggestions) ->
                 _state.update { current ->
@@ -148,15 +162,16 @@ class TagInfoViewModel(
     }
 
     fun commit() {
+        if (_state.value.saving) return
         when (val parsed = TagInput.parse(_state.value.query)) {
             ParsedTagInput.Empty -> Unit
             ParsedTagInput.UnknownRating -> eventsChannel.trySend(TagSheetEvent.UnknownRating)
-            is ParsedTagInput.Apply -> add(parsed.category, parsed.names)
+            is ParsedTagInput.Apply -> add(parsed.entries)
         }
     }
 
     fun addSuggestion(category: String, name: String) {
-        add(category, listOf(name))
+        add(listOf(TagEntry(category, name)))
     }
 
     fun delete(category: String, name: String) {
@@ -188,26 +203,32 @@ class TagInfoViewModel(
 
     fun create(rating: String) {
         val created = SidecarDocument.create(rating) ?: return
-        write(SidecarSerializer.serialize(created), clearQuery = true)
+        write(SidecarSerializer.serialize(created), submittedQuery = _state.value.query)
     }
 
-    private fun add(category: String, names: List<String>) {
-        val updated = document().add(category, names)
+    private fun add(entries: List<TagEntry>) {
+        if (_state.value.saving) return
+        val submitted = _state.value.query
+        var updated = document()
+        for (entry in entries) {
+            updated = updated.add(entry.category, listOf(entry.name))
+        }
         if (updated == document()) {
-            clearQuery()
+            clearSubmittedQuery(submitted)
             return
         }
-        write(SidecarSerializer.serialize(updated), clearQuery = true)
+        _state.update { it.copy(saving = true) }
+        write(SidecarSerializer.serialize(updated), submittedQuery = submitted)
     }
 
-    private fun write(text: String, clearQuery: Boolean) {
+    private fun write(text: String, submittedQuery: String) {
         viewModelScope.launch {
             writes.withLock {
                 _state.update { it.copy(saving = true) }
                 when (val result = repository.saveSidecar(item.id, item.path, text)) {
                     is SidecarSaveResult.Saved -> {
                         apply(result.parsed, result.stat.exists)
-                        if (clearQuery) clearQuery()
+                        clearSubmittedQuery(submittedQuery)
                         _state.update { it.copy(saving = false) }
                     }
                     is SidecarSaveResult.Conflict -> {
@@ -226,7 +247,18 @@ class TagInfoViewModel(
 
     private suspend fun suggestionsFor(raw: String): List<TagSuggestion> {
         val query = TagInput.suggestionQuery(raw) ?: return emptyList()
-        return repository.suggestTags(query.category, query.prefix)
+        val owned = ownedNames(query.category)
+        // Room fills from the top of the index. Ask for the owned names as well so filtering
+        // them out still leaves a full page.
+        val fetched = repository.suggestTags(query.category, query.prefix, SUGGEST_LIMIT + owned.size)
+        return fetched.filterNot { it.name in owned }.take(SUGGEST_LIMIT)
+    }
+
+    private fun ownedNames(category: String): Set<String> = when (category) {
+        TagCategory.CHARACTER -> _state.value.characters.toSet()
+        TagCategory.GENERAL -> _state.value.general.toSet()
+        TagCategory.RATING -> setOfNotNull(_state.value.rating)
+        else -> emptySet()
     }
 
     private fun document(): SidecarDocument {
@@ -247,6 +279,10 @@ class TagInfoViewModel(
         }
     }
 
+    private fun clearSubmittedQuery(submitted: String) {
+        if (_state.value.query == submitted) clearQuery()
+    }
+
     private fun clearQuery() {
         draft.value = ""
         _state.update { it.copy(query = "", suggestions = emptyList()) }
@@ -254,6 +290,7 @@ class TagInfoViewModel(
 
     companion object {
         private const val SUGGEST_DEBOUNCE_MS = 200L
+        private const val SUGGEST_LIMIT = 8
 
         fun factory(repository: MediaRepository, item: MediaItem): ViewModelProvider.Factory = viewModelFactory {
             initializer { TagInfoViewModel(repository, item) }
@@ -384,6 +421,14 @@ private fun TagInfoContent(
                 }
             }
         } else {
+            val focusRequester = remember { FocusRequester() }
+            val keyboardController = LocalSoftwareKeyboardController.current
+            var holdFocus by remember { mutableIntStateOf(0) }
+            LaunchedEffect(holdFocus) {
+                if (holdFocus == 0) return@LaunchedEffect
+                focusRequester.requestFocus()
+                keyboardController?.show()
+            }
             val rating = state.rating
             Text(stringResource(R.string.tag_rating), style = MaterialTheme.typography.titleSmall)
             if (rating != null) {
@@ -418,20 +463,28 @@ private fun TagInfoContent(
             OutlinedTextField(
                 value = state.query,
                 onValueChange = onQueryChange,
-                modifier = Modifier.fillMaxWidth(),
-                enabled = !state.saving,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .focusRequester(focusRequester),
                 singleLine = true,
                 label = { Text(stringResource(R.string.tag_add_label)) },
                 placeholder = { Text(stringResource(R.string.tag_add_hint)) },
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                keyboardActions = KeyboardActions(onDone = { onCommit() }),
+                keyboardActions = KeyboardActions(onDone = {
+                    onCommit()
+                    holdFocus++
+                }),
             )
             if (state.suggestions.isNotEmpty()) {
                 Text(stringResource(R.string.tag_suggestions), style = MaterialTheme.typography.titleSmall)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     for (suggestion in state.suggestions) {
                         AssistChip(
-                            onClick = { onSuggestion(suggestion.category, suggestion.name) },
+                            onClick = {
+                                onSuggestion(suggestion.category, suggestion.name)
+                                holdFocus++
+                            },
+                            modifier = Modifier.focusProperties { canFocus = false },
                             enabled = !state.saving,
                             label = { Text(suggestion.name) },
                         )
@@ -509,8 +562,10 @@ private fun TagGroup(
         return
     }
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        for (name in names) {
-            TagChip(name = name, enabled = enabled, onCopy = { onCopy(name) }, onDelete = { onAskDelete(name) })
+        for (name in names.sortedWith(String.CASE_INSENSITIVE_ORDER)) {
+            key(name) {
+                TagChip(name = name, enabled = enabled, onCopy = { onCopy(name) }, onDelete = { onAskDelete(name) })
+            }
         }
     }
 }
