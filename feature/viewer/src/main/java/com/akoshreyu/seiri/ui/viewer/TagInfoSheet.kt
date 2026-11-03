@@ -303,7 +303,6 @@ fun TagInfoSheet(
     item: MediaItem,
     onDismiss: () -> Unit,
     restoreGeneration: Int,
-    undoSnackbarHostState: SnackbarHostState,
     onDeleted: (message: String, actionLabel: String, previousText: String) -> Unit,
 ) {
     val repository = LocalSeiriGraph.current.repository
@@ -355,12 +354,6 @@ fun TagInfoSheet(
                 onDelete = viewModel::delete,
                 onCreate = viewModel::create,
                 onCopy = { copyTag(context, it) },
-            )
-            SnackbarHost(
-                hostState = undoSnackbarHostState,
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .navigationBarsPadding(),
             )
             SnackbarHost(
                 hostState = snackbarHostState,

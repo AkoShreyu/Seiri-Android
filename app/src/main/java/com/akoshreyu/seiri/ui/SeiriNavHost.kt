@@ -13,7 +13,6 @@ import android.os.Environment
 import android.provider.MediaStore
 import androidx.compose.animation.AnimatedContentScope
 import androidx.compose.animation.SharedTransitionLayout
-import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.layout.fillMaxSize
@@ -76,8 +75,10 @@ fun SeiriNavHost(modifier: Modifier = Modifier) {
         }
     }
 
-    val navEnter = fadeIn(animationSpec = tween(SeiriShare.MOTION_MILLIS))
-    val navExit = fadeOut(animationSpec = tween(SeiriShare.MOTION_MILLIS))
+    // Enter is the mirror of exit: both sample [SeiriShare.ContentFadeSpec], so open and close
+    // (button or predictive back) fade non-shared content out by ~30% and leave the shared element.
+    val navEnter = fadeIn(animationSpec = SeiriShare.ContentFadeSpec)
+    val navExit = fadeOut(animationSpec = SeiriShare.ContentFadeSpec)
     SharedTransitionLayout(modifier = modifier.fillMaxSize()) {
         CompositionLocalProvider(LocalSharedTransitionScope provides this) {
             NavHost(

@@ -12,14 +12,18 @@
 package com.akoshreyu.seiri.ui.viewer
 
 import android.app.Activity
-import androidx.compose.material3.ExperimentalMaterial3Api
 import android.content.Intent
+import android.view.Gravity
+import android.view.View
+import android.view.WindowManager
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.core.net.toUri
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -49,7 +53,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -62,6 +65,9 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
@@ -80,15 +86,25 @@ import com.akoshreyu.seiri.ui.SeiriShare
 import com.akoshreyu.seiri.ui.launchIntent
 import com.akoshreyu.seiri.ui.sharedTransitionKey
 import com.akoshreyu.seiri.ui.viewerImageRequest
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 import me.saket.telephoto.zoomable.coil3.ZoomableAsyncImage
 
 data class ViewerUiState(
     val loading: Boolean,
     val items: List<MediaItem>,
+)
+
+internal data class TagUndo(
+    val message: String,
+    val actionLabel: String,
+    val itemId: Long,
+    val path: String,
+    val previousText: String,
 )
 
 class ViewerViewModel(
@@ -99,6 +115,10 @@ class ViewerViewModel(
     private val _uiState = MutableStateFlow(ViewerUiState(loading = true, items = emptyList()))
     val uiState: StateFlow<ViewerUiState> = _uiState.asStateFlow()
 
+    private val tagUndoChannel = Channel<TagUndo>(capacity = Channel.BUFFERED)
+    /** Collected by the viewer, so the undo snackbar is not tied to the info sheet. */
+    internal val tagUndos = tagUndoChannel.receiveAsFlow()
+
     init {
         viewModelScope.launch {
             val items = repository.loadAlbum(albumKey)
@@ -106,7 +126,11 @@ class ViewerViewModel(
         }
     }
 
-    /** Runs after the info sheet is gone. [viewModelScope] outlives that sheet. */
+    fun requestTagUndo(message: String, actionLabel: String, itemId: Long, path: String, previousText: String) {
+        tagUndoChannel.trySend(TagUndo(message, actionLabel, itemId, path, previousText))
+    }
+
+    /** [viewModelScope] outlives the info sheet, so Undo still writes after the sheet is gone. */
     fun restoreSidecar(itemId: Long, path: String, previousText: String) {
         viewModelScope.launch {
             repository.saveSidecar(itemId, path, previousText)
@@ -140,13 +164,25 @@ fun ViewerScreen(
     var chromeVisible by rememberSaveable { mutableStateOf(true) }
     val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
-    val undoSnackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val unavailable = stringResource(R.string.video_no_player)
     var infoItem by remember { mutableStateOf<MediaItem?>(null) }
     var restoreGeneration by remember { mutableIntStateOf(0) }
-    val sheetOpen = rememberUpdatedState(infoItem != null)
     ViewerSystemBars()
+    // The viewer's composition outlives the sheet. One showSnackbar call, on this host.
+    LaunchedEffect(viewModel) {
+        viewModel.tagUndos.collect { undo ->
+            val result = snackbarHostState.showSnackbar(
+                message = undo.message,
+                actionLabel = undo.actionLabel,
+                duration = SnackbarDuration.Long,
+            )
+            if (result == SnackbarResult.ActionPerformed) {
+                viewModel.restoreSidecar(undo.itemId, undo.path, undo.previousText)
+                restoreGeneration++
+            }
+        }
+    }
     ViewerContent(
         items = state.items,
         loading = state.loading,
@@ -170,55 +206,64 @@ fun ViewerScreen(
             }
         },
     )
-    suspend fun showUndoOnViewer(
-        message: String,
-        actionLabel: String,
-        itemId: Long,
-        path: String,
-        previousText: String,
-    ) {
-        val shownAfter = snackbarHostState.showSnackbar(
-            message = message,
-            actionLabel = actionLabel,
-            duration = SnackbarDuration.Long,
-        )
-        if (shownAfter == SnackbarResult.ActionPerformed) {
-            viewModel.restoreSidecar(itemId, path, previousText)
-            restoreGeneration++
-        }
-    }
     infoItem?.let { item ->
         TagInfoSheet(
             item = item,
             onDismiss = { infoItem = null },
             restoreGeneration = restoreGeneration,
-            undoSnackbarHostState = undoSnackbarHostState,
             onDeleted = { message, actionLabel, previousText ->
-                val itemId = item.id
-                val path = item.path
-                scope.launch {
-                    if (!sheetOpen.value) {
-                        showUndoOnViewer(message, actionLabel, itemId, path, previousText)
-                        return@launch
-                    }
-                    val shownInSheet = undoSnackbarHostState.showSnackbar(
-                        message = message,
-                        actionLabel = actionLabel,
-                        duration = SnackbarDuration.Long,
-                    )
-                    if (shownInSheet == SnackbarResult.ActionPerformed) {
-                        viewModel.restoreSidecar(itemId, path, previousText)
-                        restoreGeneration++
-                        return@launch
-                    }
-                    // Dismissing the sheet disposes its snackbar host. Show the same undo on the viewer.
-                    if (!sheetOpen.value && shownInSheet == SnackbarResult.Dismissed) {
-                        showUndoOnViewer(message, actionLabel, itemId, path, previousText)
-                    }
-                }
+                viewModel.requestTagUndo(message, actionLabel, item.id, item.path, previousText)
             },
         )
     }
+    if (infoItem != null && snackbarHostState.currentSnackbarData != null) {
+        ViewerSnackbarAboveSheet(snackbarHostState)
+    }
+}
+
+/**
+ * ModalBottomSheet is its own window, so the scaffold snackbar sits underneath it.
+ * This host only mirrors [hostState] while the sheet is open. The scaffold host owns the
+ * timeout; closing the sheet drops this window without dismissing the snackbar.
+ */
+@Composable
+private fun ViewerSnackbarAboveSheet(hostState: SnackbarHostState) {
+    Dialog(
+        onDismissRequest = {},
+        properties = DialogProperties(
+            dismissOnBackPress = false,
+            dismissOnClickOutside = false,
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false,
+        ),
+    ) {
+        val view = LocalView.current
+        SideEffect {
+            val window = view.findDialogWindow() ?: return@SideEffect
+            window.setGravity(Gravity.BOTTOM)
+            window.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+            window.addFlags(
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                    WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
+            )
+            window.setDimAmount(0f)
+        }
+        SnackbarHost(
+            hostState = hostState,
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding(),
+        )
+    }
+}
+
+private fun View.findDialogWindow(): android.view.Window? {
+    var current: View? = this
+    while (current != null) {
+        if (current is DialogWindowProvider) return current.window
+        current = current.parent as? View
+    }
+    return null
 }
 
 @Composable

@@ -11,6 +11,8 @@ package com.akoshreyu.seiri.ui
 
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.SharedTransitionScope
+import androidx.compose.animation.core.Easing
+import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.animation.core.tween
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.compositionLocalOf
@@ -19,6 +21,26 @@ import androidx.compose.ui.Modifier
 /** Keys shared by the home album cover, the album header, the grid thumbnail, and the viewer. */
 object SeiriShare {
     const val MOTION_MILLIS = 300
+
+    /**
+     * Non-shared content finishes fading at this fraction of [MOTION_MILLIS].
+     * The rest of the motion is only the shared-element bounds change.
+     */
+    const val CONTENT_FADE_FRACTION = 0.3f
+
+    /**
+     * Maps transition progress so the fade reaches its end at [CONTENT_FADE_FRACTION] and holds.
+     * Duration stays [MOTION_MILLIS], so a predictive-back seek and a button pop sample the same curve.
+     */
+    val ContentFadeEasing: Easing = Easing { fraction ->
+        (fraction / CONTENT_FADE_FRACTION).coerceIn(0f, 1f)
+    }
+
+    /** One fade spec for every NavHost enter and exit, including predictive back. */
+    val ContentFadeSpec: FiniteAnimationSpec<Float> = tween(
+        durationMillis = MOTION_MILLIS,
+        easing = ContentFadeEasing,
+    )
 
     fun media(id: Long): String = "media:$id"
 
@@ -30,9 +52,10 @@ val LocalSharedTransitionScope = compositionLocalOf<SharedTransitionScope?> { nu
 val LocalNavAnimatedVisibilityScope = compositionLocalOf<AnimatedVisibilityScope?> { null }
 
 /**
- * Shared element driven by the NavHost's transition. The same tween is seekable, so a predictive
- * back gesture scrubs this motion instead of playing a separate animation. No-op outside a
- * [SharedTransitionLayout].
+ * Shared element driven by the NavHost's transition. Bounds keep the full [SeiriShare.MOTION_MILLIS]
+ * tween. The element is drawn in the overlay (not with the screen fade), so it stays opaque while
+ * non-shared content uses [SeiriShare.ContentFadeSpec]. Predictive back scrubs this same tween.
+ * No-op outside a [SharedTransitionLayout].
  */
 @Composable
 fun Modifier.sharedTransitionKey(key: String?): Modifier {
@@ -44,6 +67,8 @@ fun Modifier.sharedTransitionKey(key: String?): Modifier {
             sharedContentState = rememberSharedContentState(key),
             animatedVisibilityScope = animated,
             boundsTransform = { _, _ -> tween(durationMillis = SeiriShare.MOTION_MILLIS) },
+            // Default is true. Set it so the screen fade cannot multiply this element's alpha.
+            renderInOverlayDuringTransition = true,
         )
     }
 }
