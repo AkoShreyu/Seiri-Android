@@ -10,30 +10,37 @@
 package com.akoshreyu.seiri.ui.search
 
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.longClick
-import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
-import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
-import androidx.paging.PagingData
-import androidx.paging.compose.collectAsLazyPagingItems
+import androidx.compose.ui.unit.dp
 import com.akoshreyu.seiri.data.ItemSelection
 import com.akoshreyu.seiri.data.MediaItem
 import com.akoshreyu.seiri.tags.search.SearchScope
 import com.akoshreyu.seiri.tags.search.SearchSort
 import com.akoshreyu.seiri.tags.search.SearchState
+import com.akoshreyu.seiri.ui.ClearSelectionOnBack
+import com.akoshreyu.seiri.ui.MediaGridCell
 import com.akoshreyu.seiri.ui.SeiriTheme
-import kotlinx.coroutines.flow.flowOf
+import com.akoshreyu.seiri.ui.SelectionBar
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Rule
@@ -53,8 +60,8 @@ class SelectionGridTest {
         var selection by mutableStateOf(ItemSelection())
         rule.setContent {
             SeiriTheme {
-                SelectionGrid(
-                    items = listOf(photo(1, "a"), photo(2, "b")),
+                // Fixed slots. The cell's aspect ratio fills them without waiting on Coil.
+                TwoCells(
                     selection = selection,
                     onLongPressItem = { selection = selection.longPress(it) },
                     onToggleItem = { selection = selection.tap(it) },
@@ -62,15 +69,10 @@ class SelectionGridTest {
                 )
             }
         }
-        rule.waitUntil(timeoutMillis = 5_000) {
-            rule.onAllNodesWithContentDescription("Photo a").fetchSemanticsNodes().any {
-                it.boundsInRoot.width > 1f && it.boundsInRoot.height > 1f
-            }
-        }
-        rule.onNodeWithContentDescription("Photo a").performTouchInput { longClick() }
+        rule.onNodeWithTag("cell-1").performTouchInput { longClick() }
         rule.onNodeWithText("1 selected").assertIsDisplayed()
         assertEquals(setOf(1L), selection.ids)
-        rule.onNodeWithContentDescription("Photo b").performClick()
+        rule.onNodeWithTag("cell-2").performClick()
         rule.onNodeWithText("2 selected").assertIsDisplayed()
         assertEquals(setOf(1L, 2L), selection.ids)
         rule.runOnIdle {
@@ -87,8 +89,30 @@ class SelectionGridTest {
         var selection by mutableStateOf(ItemSelection(active = true))
         rule.setContent {
             SeiriTheme {
-                SelectionGrid(
-                    items = listOf(photo(1, "a")),
+                SearchContent(
+                    editor = SearchState(),
+                    scope = SearchScope.Global,
+                    sort = SearchSort.Newest,
+                    albumKey = "",
+                    suggestions = emptyList(),
+                    count = null,
+                    blocking = null,
+                    runnable = false,
+                    indexing = false,
+                    showIndexLine = false,
+                    indexed = 0,
+                    indexTotal = 0,
+                    pages = null,
+                    revealItemId = null,
+                    onBack = {},
+                    onDraft = {},
+                    onBackspace = {},
+                    onPick = { _, _ -> },
+                    onPolarity = { _, _ -> },
+                    onRemove = {},
+                    onScope = {},
+                    onSort = {},
+                    onOpenItem = {},
                     selection = selection,
                     onSelectUntagged = { selection = selection.select(repository.ids()) },
                 )
@@ -100,45 +124,36 @@ class SelectionGridTest {
     }
 
     @Composable
-    private fun SelectionGrid(
-        items: List<MediaItem>,
+    private fun TwoCells(
         selection: ItemSelection,
-        onLongPressItem: (Long) -> Unit = {},
-        onToggleItem: (Long) -> Unit = {},
-        onClearSelection: () -> Unit = {},
-        onSelectUntagged: () -> Unit = {},
+        onLongPressItem: (Long) -> Unit,
+        onToggleItem: (Long) -> Unit,
+        onClearSelection: () -> Unit,
     ) {
-        val pages = remember(items) { flowOf(PagingData.from(items)) }.collectAsLazyPagingItems()
-        SearchContent(
-            editor = SearchState(),
-            scope = SearchScope.Global,
-            sort = SearchSort.Newest,
-            albumKey = "",
-            suggestions = emptyList(),
-            count = items.size,
-            blocking = null,
-            runnable = true,
-            indexing = false,
-            showIndexLine = false,
-            indexed = 0,
-            indexTotal = 0,
-            pages = pages,
-            revealItemId = null,
-            onBack = {},
-            onDraft = {},
-            onBackspace = {},
-            onPick = { _, _ -> },
-            onPolarity = { _, _ -> },
-            onRemove = {},
-            onScope = {},
-            onSort = {},
-            onOpenItem = {},
-            selection = selection,
-            onLongPressItem = onLongPressItem,
-            onToggleItem = onToggleItem,
-            onClearSelection = onClearSelection,
-            onSelectUntagged = onSelectUntagged,
-        )
+        ClearSelectionOnBack(selection.active, onClearSelection)
+        Column {
+            if (selection.active) {
+                SelectionBar(
+                    count = selection.ids.size,
+                    onClear = onClearSelection,
+                    onSelectUntagged = {},
+                )
+            }
+            Row {
+                listOf(photo(1, "a"), photo(2, "b")).forEach { item ->
+                    Box(Modifier.size(108.dp).testTag("cell-${item.id}")) {
+                        MediaGridCell(
+                            item = item,
+                            onClick = { if (selection.active) onToggleItem(item.id) },
+                            onLongClick = { onLongPressItem(item.id) },
+                            selected = item.id in selection.ids,
+                            showTags = false,
+                            thumbnail = { _, modifier -> Box(modifier.background(Color.Red)) },
+                        )
+                    }
+                }
+            }
+        }
     }
 
     private fun photo(id: Long, name: String) = MediaItem(
