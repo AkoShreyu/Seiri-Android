@@ -12,6 +12,8 @@ package com.akoshreyu.seiri.ui
 import android.os.Environment
 import android.provider.MediaStore
 import androidx.compose.animation.AnimatedContentScope
+import androidx.compose.animation.AnimatedContentTransitionScope
+import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -27,6 +29,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -75,8 +78,11 @@ fun SeiriNavHost(modifier: Modifier = Modifier) {
         }
     }
 
-    // Enter is the mirror of exit: both sample [SeiriShare.ContentFadeSpec], so open and close
-    // (button or predictive back) fade non-shared content out by ~30% and leave the shared element.
+    // Forward still crossfades. Album pops do not: navigation-compose 2.10.2 seeks the predictive
+    // transition with raw BackEvent.progress (no extra easing) and draws the outgoing screen above
+    // the incoming one. On a 1080px-wide 420dpi screen that progress equals drag distance over
+    // width, so [SeiriShare.ContentFadeSpec] hides the album by 30% of the gesture. Fading the
+    // home in as well leaves both grids translucent — a double exposure — until that point.
     val navEnter = fadeIn(animationSpec = SeiriShare.ContentFadeSpec)
     val navExit = fadeOut(animationSpec = SeiriShare.ContentFadeSpec)
     SharedTransitionLayout(modifier = modifier.fillMaxSize()) {
@@ -87,9 +93,9 @@ fun SeiriNavHost(modifier: Modifier = Modifier) {
                 modifier = Modifier.fillMaxSize(),
                 enterTransition = { navEnter },
                 exitTransition = { navExit },
-                popEnterTransition = { navEnter },
+                popEnterTransition = { albumPopEnter(navEnter) },
                 popExitTransition = { navExit },
-                predictivePopEnterTransition = { navEnter },
+                predictivePopEnterTransition = { albumPopEnter(navEnter) },
                 predictivePopExitTransition = { navExit },
                 sizeTransform = { null },
             ) {
@@ -162,3 +168,12 @@ fun SeiriNavHost(modifier: Modifier = Modifier) {
 private fun AnimatedContentScope.ProvideTransition(content: @Composable () -> Unit) {
     CompositionLocalProvider(LocalNavAnimatedVisibilityScope provides this, content = content)
 }
+
+/**
+ * Home stays opaque under a popping album. Other pops, including the viewer, keep [fallback]
+ * so their enter fade is unchanged. Button back and the predictive gesture share this branch.
+ */
+private fun AnimatedContentTransitionScope<NavBackStackEntry>.albumPopEnter(
+    fallback: EnterTransition,
+): EnterTransition =
+    if (initialState.destination.hasRoute<AlbumRoute>()) EnterTransition.None else fallback

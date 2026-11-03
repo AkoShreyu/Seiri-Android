@@ -30,7 +30,10 @@ object SeiriShare {
 
     /**
      * Maps transition progress so the fade reaches its end at [CONTENT_FADE_FRACTION] and holds.
-     * Duration stays [MOTION_MILLIS], so a predictive-back seek and a button pop sample the same curve.
+     * Navigation-compose seeks predictive back with raw back-gesture progress and does not ease it.
+     * On screens no wider than the platform 412dp linear threshold (a 1080px, 420dpi phone), that
+     * progress equals drag distance divided by width, so 0.3 is 30% of the gesture.
+     * Duration stays [MOTION_MILLIS], so a button pop samples the same curve.
      */
     val ContentFadeEasing: Easing = Easing { fraction ->
         (fraction / CONTENT_FADE_FRACTION).coerceIn(0f, 1f)
