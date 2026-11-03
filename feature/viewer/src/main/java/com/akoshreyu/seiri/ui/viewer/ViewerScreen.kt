@@ -59,7 +59,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
@@ -86,19 +85,14 @@ import com.akoshreyu.seiri.tags.search.SearchSort
 import com.akoshreyu.seiri.tags.search.viewerListSource
 import java.time.ZoneId
 import com.akoshreyu.seiri.ui.LocalSeiriGraph
-import com.akoshreyu.seiri.ui.MediaThumbnail
 import com.akoshreyu.seiri.ui.SeiriShare
 import com.akoshreyu.seiri.ui.launchIntent
-import com.akoshreyu.seiri.ui.sharedTransitionKey
-import com.akoshreyu.seiri.ui.viewerImageRequest
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
-import me.saket.telephoto.zoomable.coil3.ZoomableAsyncImage
-
 data class ViewerUiState(
     val loading: Boolean,
     val items: List<MediaItem>,
@@ -328,21 +322,11 @@ fun ViewerContent(
     modifier: Modifier = Modifier,
     onPageItem: (MediaItem) -> Unit = {},
     onInfo: ((MediaItem) -> Unit)? = null,
-    thumbnail: @Composable (MediaItem, Modifier) -> Unit = { item, itemModifier ->
-        MediaThumbnail(item, itemModifier, ContentScale.Fit)
+    thumbnail: @Composable (MediaItem, Modifier, String?) -> Unit = { item, page, shareKey ->
+        FittedVideoThumb(item, page, shareKey)
     },
-    image: @Composable (MediaItem, Modifier, () -> Unit) -> Unit = { item, itemModifier, onClick ->
-        val context = LocalContext.current
-        val request = remember(item.id, item.dateModifiedMillis, item.contentUri) {
-            viewerImageRequest(context, item)
-        }
-        ZoomableAsyncImage(
-            model = request,
-            contentDescription = item.displayName,
-            modifier = itemModifier,
-            contentScale = ContentScale.Fit,
-            onClick = { onClick() },
-        )
+    image: @Composable (MediaItem, Modifier, String?, () -> Unit) -> Unit = { item, page, shareKey, onClick ->
+        ZoomablePhoto(item, page, shareKey, onClick)
     },
 ) {
     if (items.isEmpty()) {
@@ -400,7 +384,7 @@ fun ViewerContent(
                         .fillMaxSize()
                         .clickable(onClick = onToggleChrome),
                 ) {
-                    thumbnail(item, Modifier.fillMaxSize().sharedTransitionKey(shareKey))
+                    thumbnail(item, Modifier.fillMaxSize(), shareKey)
                     FilledIconButton(
                         onClick = { onPlay(item) },
                         modifier = Modifier
@@ -419,7 +403,7 @@ fun ViewerContent(
                     }
                 }
             } else {
-                image(item, Modifier.fillMaxSize().sharedTransitionKey(shareKey), onToggleChrome)
+                image(item, Modifier.fillMaxSize(), shareKey, onToggleChrome)
             }
         }
     }

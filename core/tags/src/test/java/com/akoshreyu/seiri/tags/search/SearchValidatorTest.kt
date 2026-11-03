@@ -83,24 +83,39 @@ class SearchValidatorTest {
     }
 
     @Test
-    fun everyTypeExcludedIsAContradictionAndEmptyGlobalDoesNotRun() {
+    fun everyTypeExcludedIsAContradictionAndEmptyQueryDoesNotRun() {
         val types = SearchGrammar.parse("-type:image -type:video", lexicon, SearchGrammar.UTC)
         assertEquals(listOf(SearchReasons.EXPECTED_TYPE), SearchGrammar.contradictions(types, lexicon))
-        assertFalse(SearchGrammar.canRun(emptyList(), emptyList(), SearchScope.Global))
-        assertTrue(SearchGrammar.canRun(emptyList(), emptyList(), SearchScope.All))
+        val scopes = listOf(
+            SearchScope.Global,
+            SearchScope.All,
+            SearchScope.Favorites,
+            SearchScope.Trash,
+            SearchScope.Folder("/Pictures"),
+        )
+        for (scope in scopes) {
+            assertFalse(SearchGrammar.canRun(emptyList(), emptyList(), scope))
+        }
         val rating = SearchGrammar.parse("rating:g -rating:g", lexicon, SearchGrammar.UTC)
         assertEquals(listOf(SearchReasons.FILTER_BOTH), SearchGrammar.contradictions(rating, lexicon))
     }
 
     @Test
-    fun viewerListFollowsTheAlbumSortRule() {
+    fun viewerListUsesTheAlbumOnlyWhenNotSearching() {
         assertTrue(viewerListSource(false, "", SearchSort.Newest, SearchScope.All))
-        assertTrue(viewerListSource(true, "", SearchSort.Name, SearchScope.Favorites))
-        assertTrue(viewerListSource(true, "", SearchSort.Size, SearchScope.Folder("/Pictures")))
-        assertFalse(viewerListSource(true, "", SearchSort.TagCount, SearchScope.All))
-        assertFalse(viewerListSource(true, "", SearchSort.Rating, SearchScope.All))
+        val scopes = listOf(
+            SearchScope.Global,
+            SearchScope.All,
+            SearchScope.Favorites,
+            SearchScope.Trash,
+            SearchScope.Folder("/Pictures"),
+        )
+        for (scope in scopes) {
+            for (sort in SearchSort.entries) {
+                assertFalse(viewerListSource(true, "", sort, scope))
+            }
+        }
         assertFalse(viewerListSource(true, "solo", SearchSort.Newest, SearchScope.All))
-        assertFalse(viewerListSource(true, "", SearchSort.Newest, SearchScope.Global))
     }
 
     @Test

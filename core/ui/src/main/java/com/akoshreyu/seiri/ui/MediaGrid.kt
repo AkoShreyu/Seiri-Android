@@ -27,13 +27,10 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.SideEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -117,26 +114,21 @@ fun MediaGridCell(
     }
 }
 
-/** Scrolls a paged grid until [revealItemId] is loaded, then jumps to it once. */
+/**
+ * Keeps the grid where it was when [revealItemId] is already on screen.
+ * An off-screen id moves the smallest distance that shows that row.
+ * A missing page is loaded by walking forward, then the same rule runs once.
+ */
 @Composable
 fun rememberPagingRevealState(
     revealItemId: Long?,
     pages: LazyPagingItems<MediaItem>,
 ): LazyGridState {
     val gridState = rememberLazyGridState()
-    var consumed by remember { mutableStateOf<Long?>(null) }
-    val reveal = revealItemId
-    val index = if (reveal != null && consumed != reveal) {
-        pages.itemSnapshotList.indexOfFirst { it?.id == reveal }.takeIf { it >= 0 }
-    } else {
-        null
-    }
-    if (index != null) gridState.requestScrollToItem(index)
-    SideEffect {
-        if (index != null && reveal != null) consumed = reveal
-    }
-    LaunchedEffect(reveal) {
-        val id = reveal ?: return@LaunchedEffect
+    val gate = remember { RevealGate() }
+    LaunchedEffect(revealItemId) {
+        val id = revealItemId ?: return@LaunchedEffect
+        if (!gate.allow(id)) return@LaunchedEffect
         var steps = 0
         while (steps++ < 200 && pages.itemSnapshotList.none { it?.id == id }) {
             val append = pages.loadState.append
@@ -157,8 +149,41 @@ fun rememberPagingRevealState(
                     (state is LoadState.NotLoading && state.endOfPaginationReached)
             }
         }
+        val index = pages.itemSnapshotList.indexOfFirst { it?.id == id }
+        if (index < 0) return@LaunchedEffect
+        gridState.revealLoaded(index)
     }
     return gridState
+}
+
+private suspend fun LazyGridState.revealLoaded(index: Int) {
+    snapshotFlow { layoutInfo.viewportEndOffset to layoutInfo.visibleItemsInfo.size }
+        .first { (end, count) -> end > 0 && count > 0 }
+    val info = layoutInfo
+    val visible = info.visibleItemsInfo
+    if (visible.isEmpty() || visible.any { it.index == index }) return
+    val first = visible.minOf { it.index }
+    val last = visible.maxOf { it.index }
+    val rowTop = visible.minOf { it.offset.y }
+    val columns = visible.count { it.offset.y == rowTop }.coerceAtLeast(1)
+    val stride = visible.first().size.height + info.mainAxisItemSpacing
+    when (
+        val motion = revealMotion(
+            targetIndex = index,
+            firstVisibleIndex = first,
+            lastVisibleIndex = last,
+            columns = columns,
+            rowStridePx = stride,
+            targetTopPx = null,
+            targetBottomPx = null,
+            viewportStartPx = info.viewportStartOffset,
+            viewportEndPx = info.viewportEndOffset,
+        )
+    ) {
+        RevealMotion.Stay -> Unit
+        is RevealMotion.AlignToStart -> scrollToItem(motion.index)
+        is RevealMotion.ScrollBy -> if (motion.deltaPx > 0) scroll { scrollBy(motion.deltaPx.toFloat()) }
+    }
 }
 
 private fun formatDuration(durationMillis: Long): String {

@@ -196,6 +196,7 @@ enum class SearchSort {
 /**
  * Global search, or an album the gallery already opens.
  * Keys match [com.akoshreyu.seiri.data.AlbumSources] without depending on that module.
+ * An empty chip list matches nothing in every scope. Filter chips on their own are still a query.
  */
 sealed interface SearchScope {
     data object Global : SearchScope
@@ -203,9 +204,6 @@ sealed interface SearchScope {
     data object Favorites : SearchScope
     data object Trash : SearchScope
     data class Folder(val path: String) : SearchScope
-
-    /** An empty chip list still lists this album. Global does not. */
-    val showsWholeAlbumWhenEmpty: Boolean get() = this !is Global
 
     companion object {
         const val GLOBAL_KEY = "global"
@@ -239,10 +237,14 @@ data class SearchState(
     val selected: Int? = null,
 )
 
-/** Album paging when the search is the whole album. Room otherwise. */
+/**
+ * Album paging when the viewer was opened from an album grid.
+ * Search always uses the query, so an empty search query does not list the album.
+ * [query], [sort], and [scope] stay on the signature because the route still carries them.
+ */
+@Suppress("UNUSED_PARAMETER")
 fun viewerListSource(fromSearch: Boolean, query: String, sort: SearchSort, scope: SearchScope): Boolean {
-    if (!fromSearch) return true
-    return query.isBlank() && !sort.usesRoomIndex && scope.showsWholeAlbumWhenEmpty
+    return !fromSearch
 }
 
 data class DraftSuggestion(

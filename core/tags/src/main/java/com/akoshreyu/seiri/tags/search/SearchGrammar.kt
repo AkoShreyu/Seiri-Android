@@ -173,10 +173,12 @@ object SearchGrammar {
         }
     }
 
+    @Suppress("UNUSED_PARAMETER")
     fun canRun(chips: List<SearchChip>, contradictions: List<String>, scope: SearchScope): Boolean {
         if (chips.any { it is SearchChip.Invalid }) return false
         if (contradictions.isNotEmpty()) return false
-        if (chips.isEmpty()) return scope.showsWholeAlbumWhenEmpty
+        // An empty query matches nothing in every scope. Filter chips alone are still a query.
+        if (chips.isEmpty()) return false
         return true
     }
 

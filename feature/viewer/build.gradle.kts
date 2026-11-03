@@ -18,4 +18,5 @@ dependencies {
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.compose.material.icons.extended)
     implementation(libs.telephoto.zoomable.coil3)
+    implementation(libs.coil.compose)
 }

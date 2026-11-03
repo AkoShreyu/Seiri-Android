@@ -29,6 +29,11 @@ data class MediaItem(
     val rating: String? = null,
     val tagCount: Int = 0,
     val hasSidecar: Boolean = false,
+    /**
+     * True when [tagCount] and [hasSidecar] came from the index.
+     * A MediaStore row leaves this false, so a zero count is not a real "untagged" result.
+     */
+    val tagsKnown: Boolean = false,
 ) {
     val isVideo: Boolean get() = mimeType.startsWith("video/")
 

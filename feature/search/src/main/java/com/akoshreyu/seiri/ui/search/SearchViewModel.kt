@@ -18,7 +18,6 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import androidx.paging.PagingData
 import androidx.paging.cachedIn
-import com.akoshreyu.seiri.data.LibraryBrowse
 import com.akoshreyu.seiri.data.MediaItem
 import com.akoshreyu.seiri.data.MediaRepository
 import com.akoshreyu.seiri.data.db.TagSuggestion
@@ -90,9 +89,6 @@ class SearchViewModel(
         if (!SearchGrammar.canRun(snap.editor.chips, problems, snap.scope)) {
             return@flatMapLatest flowOf(PagingData.empty())
         }
-        if (snap.editor.chips.isEmpty() && !snap.sort.usesRoomIndex) {
-            return@flatMapLatest repository.albumPages(SearchScope.keyOf(snap.scope), snap.sort)
-        }
         val bound = repository.bindSearch(snap.editor.chips, snap.scope, snap.sort)
             ?: return@flatMapLatest flowOf(PagingData.empty())
         repository.searchPages(bound)
@@ -117,10 +113,10 @@ class SearchViewModel(
             }
         }
         viewModelScope.launch {
-            combine(state, scope, sort, lexicon, repository.browse) { editor, scope, sort, words, browse ->
-                CountSnap(editor, scope, sort, words, browse)
+            combine(state, scope, sort, lexicon) { editor, scope, sort, words ->
+                CountSnap(editor, scope, sort, words)
             }.collect { snap ->
-                countState.value = countFor(snap.editor, snap.scope, snap.sort, snap.words, snap.browse)
+                countState.value = countFor(snap.editor, snap.scope, snap.sort, snap.words)
             }
         }
         viewModelScope.launch {
@@ -172,11 +168,9 @@ class SearchViewModel(
         scope: SearchScope,
         sort: SearchSort,
         words: SearchLexicon,
-        browse: LibraryBrowse,
     ): Int? {
         val problems = SearchGrammar.contradictions(editor.chips, words)
         if (!SearchGrammar.canRun(editor.chips, problems, scope)) return null
-        if (editor.chips.isEmpty() && !sort.usesRoomIndex) return albumCount(scope, browse)
         val bound = repository.bindSearch(editor.chips, scope, sort) ?: return 0
         return repository.searchCount(bound).toInt()
     }
@@ -186,7 +180,6 @@ class SearchViewModel(
         val scope: SearchScope,
         val sort: SearchSort,
         val words: SearchLexicon,
-        val browse: LibraryBrowse,
     )
 
     private data class QuerySnap(
@@ -222,10 +215,3 @@ class SearchViewModel(
     }
 }
 
-fun albumCount(scope: SearchScope, browse: LibraryBrowse): Int = when (scope) {
-    SearchScope.Global -> browse.allCount
-    SearchScope.All -> browse.allCount
-    SearchScope.Favorites -> browse.favoritesCount
-    SearchScope.Trash -> browse.trashCount
-    is SearchScope.Folder -> browse.albums.find { it.path == scope.path }?.count ?: 0
-}

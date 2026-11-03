@@ -193,8 +193,8 @@ class GalleryScreenshotTest {
                     onToggleChrome = {},
                     onBack = {},
                     onPlay = { playedId = it.id },
-                    thumbnail = { item, modifier -> Swatch(item, modifier) },
-                    image = { item, modifier, _ -> Swatch(item, modifier) },
+                    thumbnail = { item, modifier, _ -> Swatch(item, modifier) },
+                    image = { item, modifier, _, _ -> Swatch(item, modifier) },
                 )
             }
         }
@@ -219,8 +219,8 @@ class GalleryScreenshotTest {
                     onToggleChrome = {},
                     onBack = {},
                     onPlay = {},
-                    thumbnail = { item, modifier -> Swatch(item, modifier) },
-                    image = { item, modifier, _ -> Swatch(item, modifier) },
+                    thumbnail = { item, modifier, _ -> Swatch(item, modifier) },
+                    image = { item, modifier, _, _ -> Swatch(item, modifier) },
                 )
             }
         }

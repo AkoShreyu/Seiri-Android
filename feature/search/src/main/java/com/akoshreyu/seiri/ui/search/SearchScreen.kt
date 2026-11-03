@@ -81,6 +81,7 @@ import java.time.ZoneId
 import com.akoshreyu.seiri.data.AlbumTitle
 import com.akoshreyu.seiri.data.FileSize
 import com.akoshreyu.seiri.data.MediaItem
+import com.akoshreyu.seiri.data.TagBadge
 import com.akoshreyu.seiri.search.R
 import com.akoshreyu.seiri.tags.search.ChipPolarity
 import com.akoshreyu.seiri.tags.search.SearchChip
@@ -92,6 +93,7 @@ import com.akoshreyu.seiri.tags.search.SearchState
 import com.akoshreyu.seiri.tags.search.withPolarity
 import com.akoshreyu.seiri.ui.LocalSeiriGraph
 import com.akoshreyu.seiri.ui.MediaGridCell
+import com.akoshreyu.seiri.ui.displayedBadge
 import com.akoshreyu.seiri.ui.MediaThumbnail
 import com.akoshreyu.seiri.ui.R as UiR
 import com.akoshreyu.seiri.ui.SeiriShare
@@ -123,9 +125,10 @@ fun SearchScreen(
     val count by viewModel.count.collectAsStateWithLifecycle()
     val index by viewModel.index.collectAsStateWithLifecycle()
     val pages = viewModel.pages.collectAsLazyPagingItems()
+    val badges by repository.tagBadges.collectAsStateWithLifecycle()
     val blocking = contradictions.firstOrNull()
         ?: editor.chips.filterIsInstance<SearchChip.Invalid>().firstOrNull()?.reason
-    val runnable = blocking == null && (editor.chips.isNotEmpty() || scope.showsWholeAlbumWhenEmpty)
+    val runnable = blocking == null && editor.chips.isNotEmpty()
     val liveKey = SearchScope.revealKey(SearchScope.keyOf(scope), viewModel.canonicalQuery(), SearchSort.keyOf(sort))
     SearchContent(
         editor = editor,
@@ -141,6 +144,7 @@ fun SearchScreen(
         indexed = index.indexed,
         indexTotal = index.total,
         pages = pages,
+        badges = badges,
         revealItemId = revealed?.takeIf { it.first == liveKey }?.second,
         lexicon = lexicon,
         focusOnStart = initialQuery.isBlank(),
@@ -177,6 +181,7 @@ internal fun SearchContent(
     indexed: Int,
     indexTotal: Int,
     pages: androidx.paging.compose.LazyPagingItems<MediaItem>?,
+    badges: Map<Long, TagBadge> = emptyMap(),
     revealItemId: Long?,
     lexicon: SearchLexicon = SearchLexicon.EMPTY,
     focusOnStart: Boolean = false,
@@ -284,7 +289,7 @@ internal fun SearchContent(
                 }
                 pages.itemCount == 0 -> Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
                     Text(
-                        if (editor.chips.isEmpty()) stringResource(UiR.string.album_empty) else stringResource(R.string.search_none),
+                        stringResource(R.string.search_none),
                         style = MaterialTheme.typography.bodyLarge,
                     )
                 }
@@ -293,7 +298,7 @@ internal fun SearchContent(
                     LazyVerticalGrid(
                         columns = GridCells.Adaptive(100.dp),
                         state = gridState,
-                        modifier = Modifier.fillMaxWidth().weight(1f),
+                        modifier = Modifier.fillMaxWidth().weight(1f).testTag("search-grid"),
                         contentPadding = PaddingValues(4.dp),
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -305,12 +310,15 @@ internal fun SearchContent(
                                     Modifier.aspectRatio(1f).background(MaterialTheme.colorScheme.surfaceVariant),
                                 )
                             } else {
+                                val shown = displayedBadge(item, badges[item.id])
                                 MediaGridCell(
                                     item = item,
                                     onClick = { onOpenItem(index) },
                                     thumbnail = { thumb, itemModifier ->
                                         MediaThumbnail(thumb, itemModifier.sharedTransitionKey(SeiriShare.media(thumb.id)))
                                     },
+                                    badge = shown,
+                                    showTags = shown != null,
                                 )
                             }
                         }

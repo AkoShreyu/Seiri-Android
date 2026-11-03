@@ -109,7 +109,8 @@ class SearchQueryTest {
         assertEquals(listOf(3L), runner.list(bound("tag_status:untagged", lexicon, ids)).map { it.id })
         assertTrue(1L in runner.list(bound("tag_status:tagged tag_count:>=4", lexicon, ids)).map { it.id })
 
-        val favorites = bound("", lexicon, ids, SearchScope.Favorites)
+        assertNull(runner.prepare(emptyList(), lexicon, SearchScope.Favorites, null, SearchSort.Newest) { _, _ -> emptyList() })
+        val favorites = bound("tag_count:>=0", lexicon, ids, SearchScope.Favorites)
         assertEquals(listOf(1L), runner.list(favorites).map { it.id })
         val trash = bound("smile", lexicon, ids, SearchScope.Trash)
         assertEquals(listOf(6L), runner.list(trash).map { it.id })
@@ -118,17 +119,17 @@ class SearchQueryTest {
         assertEquals(listOf(1L), runner.list(folder).map { it.id })
         assertTrue(7L !in runner.list(bound("smile", lexicon, ids)).map { it.id })
 
-        val bySize = runner.list(bound("", lexicon, ids, SearchScope.All, SearchSort.Size)).map { it.id }
+        val bySize = runner.list(bound("tag_count:>=0", lexicon, ids, SearchScope.All, SearchSort.Size)).map { it.id }
         assertEquals(4L, bySize.first())
-        val byName = runner.list(bound("", lexicon, ids, SearchScope.All, SearchSort.Name)).map { it.displayName }
+        val byName = runner.list(bound("tag_count:>=0", lexicon, ids, SearchScope.All, SearchSort.Name)).map { it.displayName }
         assertEquals(byName.sortedBy { it.lowercase() }, byName)
-        val byRating = runner.list(bound("", lexicon, ids, SearchScope.All, SearchSort.Rating))
+        val byRating = runner.list(bound("tag_count:>=0", lexicon, ids, SearchScope.All, SearchSort.Rating))
         assertEquals("explicit", byRating.first().rating)
 
-        val newest = runner.list(bound("", lexicon, ids, SearchScope.All, SearchSort.Newest)).map { it.id }
-        val page = runner.page(bound("", lexicon, ids, SearchScope.All, SearchSort.Newest), limit = 2, offset = 2)
+        val newest = runner.list(bound("tag_count:>=0", lexicon, ids, SearchScope.All, SearchSort.Newest)).map { it.id }
+        val page = runner.page(bound("tag_count:>=0", lexicon, ids, SearchScope.All, SearchSort.Newest), limit = 2, offset = 2)
         assertEquals(newest.drop(2).take(2), page.map { it.id })
-        assertEquals(newest.size.toLong(), runner.count(bound("", lexicon, ids, SearchScope.All, SearchSort.Newest)))
+        assertEquals(newest.size.toLong(), runner.count(bound("tag_count:>=0", lexicon, ids, SearchScope.All, SearchSort.Newest)))
 
         val suggestions = runner.suggest(null, "blue", 8).map { it.name }
         assertEquals(listOf("blue eyes", "long blue hair"), suggestions)

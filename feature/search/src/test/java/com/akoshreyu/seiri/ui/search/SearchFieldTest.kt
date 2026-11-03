@@ -19,9 +19,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performImeAction
@@ -167,7 +170,44 @@ class SearchFieldTest {
             }
         }
         rule.onNodeWithText("long hair").assertIsDisplayed()
-        rule.onNodeWithText("general:long_hair").assertDoesNotExist()
+        rule.onAllNodesWithText("general:long_hair").assertCountEquals(0)
+    }
+
+    @Test
+    fun emptyAlbumScopeShowsThePromptAndNoGrid() {
+        rule.setContent {
+            SeiriTheme {
+                SearchContent(
+                    editor = SearchState(),
+                    scope = SearchScope.Folder("/storage/emulated/0/Pictures/Album2"),
+                    sort = SearchSort.Newest,
+                    albumKey = "folder:/storage/emulated/0/Pictures/Album2",
+                    suggestions = emptyList(),
+                    count = null,
+                    blocking = null,
+                    runnable = false,
+                    indexing = false,
+                    showIndexLine = false,
+                    indexed = 0,
+                    indexTotal = 0,
+                    pages = null,
+                    revealItemId = null,
+                    onBack = {},
+                    onDraft = {},
+                    onBackspace = {},
+                    onPick = { _, _ -> },
+                    onPolarity = { _, _ -> },
+                    onRemove = {},
+                    onScope = {},
+                    onSort = {},
+                    onOpenItem = {},
+                )
+            }
+        }
+        rule.onNodeWithText("Add a tag or a filter.").assertIsDisplayed()
+        rule.onAllNodesWithText("This album is empty.").assertCountEquals(0)
+        rule.onAllNodesWithText("No results.").assertCountEquals(0)
+        rule.onAllNodesWithTag("search-grid").assertCountEquals(0)
     }
 
     @Test

@@ -10,13 +10,18 @@
 package com.akoshreyu.seiri.ui
 
 import androidx.compose.animation.AnimatedVisibilityScope
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.animation.core.Easing
 import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.ContentScale
 
 /** Keys shared by the home album cover, the album header, the grid thumbnail, and the viewer. */
 object SeiriShare {
@@ -84,6 +89,13 @@ val LocalNavAnimatedVisibilityScope = compositionLocalOf<AnimatedVisibilityScope
 @Composable
 fun Modifier.sharedTransitionKey(key: String?): Modifier {
     if (key == null) return this
+    // media: is the grid thumbnail and the viewer photo. album: stays a shared element:
+    // both of those ends already fill their bounds with the same crop.
+    return if (key.startsWith("media:")) sharedMediaBounds(key) else sharedAlbumElement(key)
+}
+
+@Composable
+private fun Modifier.sharedAlbumElement(key: String): Modifier {
     val shared = LocalSharedTransitionScope.current ?: return this
     val animated = LocalNavAnimatedVisibilityScope.current ?: return this
     return with(shared) {
@@ -93,6 +105,29 @@ fun Modifier.sharedTransitionKey(key: String?): Modifier {
             boundsTransform = { _, _ -> tween(durationMillis = SeiriShare.MOTION_MILLIS) },
             // Default is true. Set it so the screen fade cannot multiply this element's alpha.
             renderInOverlayDuringTransition = true,
+        )
+    }
+}
+
+/**
+ * Shrinks the visible photo rect into the thumbnail. Crop scales uniformly and the overlay
+ * clip keeps pixels inside the animated bounds, so a fitted photo does not jump up to the page.
+ * Button back and the predictive gesture both seek this bounds transform.
+ */
+@Composable
+private fun Modifier.sharedMediaBounds(key: String): Modifier {
+    val shared = LocalSharedTransitionScope.current ?: return this
+    val animated = LocalNavAnimatedVisibilityScope.current ?: return this
+    return with(shared) {
+        sharedBounds(
+            sharedContentState = rememberSharedContentState(key),
+            animatedVisibilityScope = animated,
+            enter = EnterTransition.None,
+            exit = ExitTransition.None,
+            boundsTransform = { _, _ -> tween(durationMillis = SeiriShare.MOTION_MILLIS) },
+            resizeMode = SharedTransitionScope.ResizeMode.scaleToBounds(ContentScale.Crop, Alignment.Center),
+            renderInOverlayDuringTransition = true,
+            clipInOverlayDuringTransition = OverlayClip(RoundedCornerShape(0)),
         )
     }
 }

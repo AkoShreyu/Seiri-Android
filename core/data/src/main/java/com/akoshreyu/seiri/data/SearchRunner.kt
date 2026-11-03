@@ -85,4 +85,5 @@ fun SearchHit.toMediaItem(): MediaItem = MediaItem(
     rating = rating,
     tagCount = tagCount,
     hasSidecar = sidecarPath != null,
+    tagsKnown = true,
 )
