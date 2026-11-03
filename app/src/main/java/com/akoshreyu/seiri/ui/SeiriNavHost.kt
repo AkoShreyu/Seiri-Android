@@ -36,11 +36,14 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
+import com.akoshreyu.seiri.tags.search.SearchGrammar
+import com.akoshreyu.seiri.tags.search.SearchScope
 import com.akoshreyu.seiri.ui.album.AlbumScreen
 import com.akoshreyu.seiri.ui.hidden.HiddenFoldersScreen
 import com.akoshreyu.seiri.ui.home.AlbumsHomeScreen
 import com.akoshreyu.seiri.ui.permissions.PermissionsScreen
 import com.akoshreyu.seiri.ui.permissions.permissionsViewModel
+import com.akoshreyu.seiri.ui.search.SearchScreen
 import com.akoshreyu.seiri.ui.settings.SettingsScreen
 import com.akoshreyu.seiri.ui.viewer.ViewerScreen
 
@@ -122,6 +125,7 @@ fun SeiriNavHost(modifier: Modifier = Modifier) {
                             onOpenSettings = { navController.navigate(SettingsRoute) },
                             overflowExpanded = overflowExpanded.value,
                             onOverflowExpandedChange = { overflowExpanded.value = it },
+                            onSearch = { navController.navigate(SearchRoute()) },
                         )
                     }
                 }
@@ -142,8 +146,35 @@ fun SeiriNavHost(modifier: Modifier = Modifier) {
                             albumKey = route.albumKey,
                             onBack = { navController.popBackStack() },
                             revealItemId = revealed?.takeIf { it.first == route.albumKey }?.second,
+                            onSearch = {
+                                navController.navigate(SearchRoute(scope = route.albumKey, albumKey = route.albumKey))
+                            },
                             onOpenItem = { index ->
                                 navController.navigate(ViewerRoute(route.albumKey, index))
+                            },
+                        )
+                    }
+                }
+                composable<SearchRoute> { entry ->
+                    val route = entry.toRoute<SearchRoute>()
+                    ProvideTransition {
+                        SearchScreen(
+                            initialScope = route.scope,
+                            albumKey = route.albumKey,
+                            initialQuery = route.query,
+                            initialSort = route.sort,
+                            revealed = revealed,
+                            onBack = { navController.popBackStack() },
+                            onOpenItem = { index, scopeKey, query, sortKey ->
+                                navController.navigate(
+                                    ViewerRoute(
+                                        albumKey = scopeKey,
+                                        index = index,
+                                        fromSearch = true,
+                                        query = query,
+                                        sort = sortKey,
+                                    ),
+                                )
                             },
                         )
                     }
@@ -154,8 +185,26 @@ fun SeiriNavHost(modifier: Modifier = Modifier) {
                         ViewerScreen(
                             albumKey = route.albumKey,
                             initialIndex = route.index,
+                            fromSearch = route.fromSearch,
+                            query = route.query,
+                            sort = route.sort,
                             onBack = { navController.popBackStack() },
-                            onVisibleItem = { id -> revealed = route.albumKey to id },
+                            onVisibleItem = { id ->
+                                revealed = if (route.fromSearch) {
+                                    SearchScope.revealKey(route.albumKey, route.query, route.sort) to id
+                                } else {
+                                    route.albumKey to id
+                                }
+                            },
+                            onSearchTag = { category, name, everywhere ->
+                                navController.navigate(
+                                    SearchRoute(
+                                        scope = if (everywhere) SearchScope.GLOBAL_KEY else route.albumKey,
+                                        albumKey = route.albumKey,
+                                        query = SearchGrammar.tagToken(category, name),
+                                    ),
+                                )
+                            },
                         )
                     }
                 }

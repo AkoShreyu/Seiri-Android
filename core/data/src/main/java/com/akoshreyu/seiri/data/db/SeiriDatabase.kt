@@ -23,7 +23,7 @@ import androidx.room.RoomDatabase
         TagFtsEntity::class,
     ],
     version = 1,
-    exportSchema = false,
+    exportSchema = true,
 )
 abstract class SeiriDatabase : RoomDatabase() {
     abstract fun library(): LibraryDao

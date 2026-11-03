@@ -9,7 +9,7 @@ Modules:
 - `:core:model` and `:core:tags` are plain Kotlin (folder rules and the sidecar parser).
 - `:core:data` is Room, MediaStore, and the indexer.
 - `:core:ui` is the theme and shared composables.
-- `:feature:albums`, `:feature:album`, `:feature:viewer`, `:feature:onboarding`, and `:feature:settings` are the screens.
+- `:feature:albums`, `:feature:album`, `:feature:viewer`, `:feature:onboarding`, `:feature:settings`, and `:feature:search` are the screens.
 
 ## Build
 

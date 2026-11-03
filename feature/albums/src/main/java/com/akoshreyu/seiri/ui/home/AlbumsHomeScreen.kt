@@ -29,6 +29,7 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -171,6 +172,7 @@ fun AlbumsHomeScreen(
     onOpenSettings: () -> Unit,
     overflowExpanded: Boolean,
     onOverflowExpandedChange: (Boolean) -> Unit,
+    onSearch: () -> Unit,
 ) {
     val graph = LocalSeiriGraph.current
     val viewModel: AlbumsViewModel = viewModel(
@@ -190,6 +192,7 @@ fun AlbumsHomeScreen(
         onOpenHiddenFolders = onOpenHiddenFolders,
         onOpenSettings = onOpenSettings,
         onRefresh = viewModel::refresh,
+        onSearch = onSearch,
     )
 }
 
@@ -207,6 +210,7 @@ fun AlbumsHomeContent(
     onOpenHiddenFolders: () -> Unit,
     onOpenSettings: () -> Unit,
     onRefresh: () -> Unit,
+    onSearch: () -> Unit = {},
     modifier: Modifier = Modifier,
     thumbnail: @Composable (MediaItem, Modifier) -> Unit = { item, itemModifier ->
         MediaThumbnail(item, itemModifier)
@@ -219,6 +223,9 @@ fun AlbumsHomeContent(
             TopAppBar(
                 title = { Text(stringResource(UiR.string.gallery_title)) },
                 actions = {
+                    IconButton(onClick = onSearch) {
+                        Icon(Icons.Filled.Search, contentDescription = stringResource(UiR.string.search))
+                    }
                     IconButton(onClick = { onOverflowExpandedChange(true) }) {
                         Icon(Icons.Filled.MoreVert, contentDescription = stringResource(R.string.more))
                     }

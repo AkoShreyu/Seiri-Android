@@ -9,6 +9,8 @@
 
 package com.akoshreyu.seiri.data
 
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+
 import android.content.Context
 import android.database.ContentObserver
 import android.net.Uri
@@ -25,6 +27,11 @@ import com.akoshreyu.seiri.data.db.ItemFingerprint
 import com.akoshreyu.seiri.data.db.SeiriDatabase
 import com.akoshreyu.seiri.data.db.TagSuggestion
 import com.akoshreyu.seiri.tags.ParsedSidecar
+import com.akoshreyu.seiri.tags.search.BoundQuery
+import com.akoshreyu.seiri.tags.search.SearchChip
+import com.akoshreyu.seiri.tags.search.SearchLexicon
+import com.akoshreyu.seiri.tags.search.SearchScope
+import com.akoshreyu.seiri.tags.search.SearchSort
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -36,6 +43,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -47,6 +55,7 @@ import java.util.concurrent.atomic.AtomicLong
  * Home, album, and viewer state comes from MediaStore. Room is only the tag index.
  * Index batches never republish the photo list. Hide and pin update [browse] before any disk I/O.
  */
+@OptIn(ExperimentalCoroutinesApi::class)
 class MediaRepository(
     context: Context,
     private val preferences: UserPreferences,
@@ -63,6 +72,9 @@ class MediaRepository(
     private val editor = SidecarEditor(database, FileSidecarStore) { block ->
         writeGate.withLock { block() }
     }
+    private val searchRunner = SearchRunner(database.library())
+    private val searchGeneration = MutableStateFlow(0)
+    @Volatile private var lexiconCache: Pair<Int, SearchLexicon>? = null
     private val signals = kotlinx.coroutines.flow.MutableSharedFlow<Unit>(extraBufferCapacity = 64)
     private val session = AtomicLong()
     private val lock = Any()
@@ -216,22 +228,67 @@ class MediaRepository(
         scope.launch { preferences.setPinned(folder, nowPinned) }
     }
 
-    fun albumPages(albumKey: String): Flow<PagingData<MediaItem>> = generation.flatMapLatest {
-        val hidden = snapshot().hidden
-        Pager(
-            config = PagingConfig(
-                pageSize = PAGE_SIZE,
-                initialLoadSize = PAGE_SIZE,
-                prefetchDistance = PAGE_SIZE / 2,
-                enablePlaceholders = false,
-            ),
-            pagingSourceFactory = { AlbumPagingSource(mediaStore, albumKey, hidden) },
-        ).flow
+    fun albumPages(albumKey: String, sort: SearchSort = SearchSort.Newest): Flow<PagingData<MediaItem>> =
+        generation.flatMapLatest {
+            val hidden = snapshot().hidden
+            Pager(
+                config = PagingConfig(
+                    pageSize = PAGE_SIZE,
+                    initialLoadSize = PAGE_SIZE,
+                    prefetchDistance = PAGE_SIZE / 2,
+                    enablePlaceholders = false,
+                ),
+                pagingSourceFactory = { AlbumPagingSource(mediaStore, albumKey, hidden, sort) },
+            ).flow
+        }
+
+    fun searchPages(query: BoundQuery): Flow<PagingData<MediaItem>> =
+        combine(generation, searchGeneration) { library, index -> library to index }
+            .flatMapLatest {
+                Pager(
+                    config = PagingConfig(
+                        pageSize = PAGE_SIZE,
+                        initialLoadSize = PAGE_SIZE,
+                        prefetchDistance = PAGE_SIZE / 2,
+                        enablePlaceholders = false,
+                    ),
+                    pagingSourceFactory = { SearchPagingSource(searchRunner, query) },
+                ).flow
+            }
+
+    suspend fun searchCount(query: BoundQuery): Long = searchRunner.count(query)
+
+    suspend fun loadSearch(query: BoundQuery): List<MediaItem> = searchRunner.list(query)
+
+    suspend fun searchSuggestions(category: String?, prefix: String, limit: Int = 8): List<TagSuggestion> =
+        searchRunner.suggest(category, prefix, limit)
+
+    suspend fun folderId(path: String): Long? =
+        database.library().folderId(FolderRules.normalizeFolderPath(path))
+
+    suspend fun bindSearch(chips: List<SearchChip>, scope: SearchScope, sort: SearchSort): BoundQuery? {
+        val lexicon = searchLexicon()
+        val folderId = (scope as? SearchScope.Folder)?.let { folderId(it.path) }
+        val tags = database.library().tagKeys()
+        return searchRunner.prepare(chips, lexicon, scope, folderId, sort) { name, category ->
+            tags.filter { it.name == name && (category == null || it.category == category) }.map { it.id }
+        }
     }
 
-    suspend fun loadAlbum(albumKey: String): List<MediaItem> =
+    suspend fun searchLexicon(): SearchLexicon {
+        val ticket = generation.value + searchGeneration.value
+        lexiconCache?.takeIf { it.first == ticket }?.second?.let { return it }
+        val dao = database.library()
+        val tags = dao.tagKeys().map { SearchLexicon.TagHit(it.name, it.category) }
+        val folders = dao.allFolders().filter { !it.hidden }.map { it.name }
+        val lexicon = SearchLexicon(tags, folders)
+        lexiconCache = ticket to lexicon
+        return lexicon
+    }
+
+    suspend fun loadAlbum(albumKey: String, sort: SearchSort = SearchSort.Newest): List<MediaItem> =
         kotlinx.coroutines.withContext(Dispatchers.IO) {
-            mediaStore.listAlbum(albumKey, snapshot().hidden)
+            mediaStore.listAlbum(albumKey, snapshot().hidden, sort)
         }
 
     suspend fun loadSidecar(mediaPath: String): LoadedSidecar = editor.load(mediaPath)
@@ -247,6 +304,7 @@ class MediaRepository(
             is SidecarSaveResult.Conflict -> publishEdit(itemId, result.parsed, result.stat)
             SidecarSaveResult.Failed -> Unit
         }
+        if (result !is SidecarSaveResult.Failed) searchGeneration.update { it + 1 }
         return result
     }
 
@@ -335,6 +393,7 @@ class MediaRepository(
             publishOverlay(force = !running, status = status)
         }
         if (session.get() != ticket) return
+        searchGeneration.update { it + 1 }
         if (publishStatus && shouldStoreInitialIndex(Environment.isExternalStorageManager())) {
             preferences.setInitialIndexComplete(true)
         }

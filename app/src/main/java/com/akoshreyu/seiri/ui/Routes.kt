@@ -27,4 +27,20 @@ data object SettingsRoute
 data class AlbumRoute(val albumKey: String)
 
 @Serializable
-data class ViewerRoute(val albumKey: String, val index: Int)
+data class SearchRoute(
+    val scope: String = "global",
+    val albumKey: String = "",
+    val query: String = "",
+    val sort: String = "newest",
+)
+
+@Serializable
+data class ViewerRoute(
+    val albumKey: String,
+    val index: Int,
+    val fromSearch: Boolean = false,
+    val query: String = "",
+    val sort: String = "newest",
+)
+
+

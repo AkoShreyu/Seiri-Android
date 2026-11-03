@@ -1,8 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="cd_photo_item">Photo %1$s</string>
-    <string name="cd_video_item">Video %1$s, duration %2$s</string>
-    <string name="cd_tagged">Tagged</string>
-    <string name="cd_untagged">Untagged</string>
     <string name="album_summary">%1$s · %2$s</string>
 </resources>

@@ -1,7 +1,7 @@
 # Seiri Gallery — standing rules
 
 Local Danbooru-style gallery built on sidecar `.txt` tags. Package `com.akoshreyu.seiri`, Jetpack Compose + Material You, minSdk 35.
-Modules: `app`, `core:{model,tags,data,ui}` (data, tags/search), `feature:{albums,album,viewer,onboarding,settings}` (screens), `baselineprofile`.
+Modules: `app`, `core:{model,tags,data,ui}` (data, tags/search), `feature:{albums,album,viewer,onboarding,settings,search}` (screens), `baselineprofile`.
 
 ## Scope
 - Features first; UI/UX polish comes after the app is feature complete.

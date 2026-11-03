@@ -80,6 +80,11 @@ import com.akoshreyu.seiri.viewer.R
 import com.akoshreyu.seiri.ui.R as UiR
 import com.akoshreyu.seiri.data.MediaItem
 import com.akoshreyu.seiri.data.MediaRepository
+import com.akoshreyu.seiri.tags.search.SearchGrammar
+import com.akoshreyu.seiri.tags.search.SearchScope
+import com.akoshreyu.seiri.tags.search.SearchSort
+import com.akoshreyu.seiri.tags.search.viewerListSource
+import java.time.ZoneId
 import com.akoshreyu.seiri.ui.LocalSeiriGraph
 import com.akoshreyu.seiri.ui.MediaThumbnail
 import com.akoshreyu.seiri.ui.SeiriShare
@@ -111,6 +116,9 @@ class ViewerViewModel(
     private val repository: MediaRepository,
     albumKey: String,
     val initialIndex: Int,
+    fromSearch: Boolean,
+    query: String,
+    sortKey: String,
 ) : ViewModel() {
     private val _uiState = MutableStateFlow(ViewerUiState(loading = true, items = emptyList()))
     val uiState: StateFlow<ViewerUiState> = _uiState.asStateFlow()
@@ -121,7 +129,21 @@ class ViewerViewModel(
 
     init {
         viewModelScope.launch {
-            val items = repository.loadAlbum(albumKey)
+            val sort = SearchSort.fromKey(sortKey)
+            val scope = SearchScope.fromKey(albumKey)
+            val items = if (viewerListSource(fromSearch, query, sort, scope)) {
+                repository.loadAlbum(albumKey, if (fromSearch) sort else SearchSort.Newest)
+            } else {
+                val words = repository.searchLexicon()
+                var chips = emptyList<com.akoshreyu.seiri.tags.search.SearchChip>()
+                if (query.isNotBlank()) {
+                    for (chip in SearchGrammar.parse(query, words, ZoneId.systemDefault())) {
+                        chips = SearchGrammar.add(chips, chip)
+                    }
+                }
+                val bound = repository.bindSearch(chips, scope, sort)
+                if (bound == null) emptyList() else repository.loadSearch(bound)
+            }
             _uiState.value = ViewerUiState(loading = false, items = items)
         }
     }
@@ -142,8 +164,11 @@ class ViewerViewModel(
             repository: MediaRepository,
             albumKey: String,
             initialIndex: Int,
+            fromSearch: Boolean,
+            query: String,
+            sortKey: String,
         ): ViewModelProvider.Factory = viewModelFactory {
-            initializer { ViewerViewModel(repository, albumKey, initialIndex) }
+            initializer { ViewerViewModel(repository, albumKey, initialIndex, fromSearch, query, sortKey) }
         }
     }
 }
@@ -153,12 +178,16 @@ fun ViewerScreen(
     albumKey: String,
     initialIndex: Int,
     onBack: () -> Unit,
+    fromSearch: Boolean = false,
+    query: String = "",
+    sort: String = "newest",
     onVisibleItem: (Long) -> Unit = {},
+    onSearchTag: (category: String, name: String, everywhere: Boolean) -> Unit = { _, _, _ -> },
 ) {
     val graph = LocalSeiriGraph.current
     val viewModel: ViewerViewModel = viewModel(
-        key = "$albumKey:$initialIndex",
-        factory = ViewerViewModel.factory(graph.repository, albumKey, initialIndex),
+        key = "$albumKey:$initialIndex:$fromSearch:$query:$sort",
+        factory = ViewerViewModel.factory(graph.repository, albumKey, initialIndex, fromSearch, query, sort),
     )
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     var chromeVisible by rememberSaveable { mutableStateOf(true) }
@@ -213,6 +242,10 @@ fun ViewerScreen(
             restoreGeneration = restoreGeneration,
             onDeleted = { message, actionLabel, previousText ->
                 viewModel.requestTagUndo(message, actionLabel, item.id, item.path, previousText)
+            },
+            onSearchTag = { category, name, everywhere ->
+                infoItem = null
+                onSearchTag(category, name, everywhere)
             },
         )
     }

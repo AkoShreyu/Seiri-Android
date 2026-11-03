@@ -11,6 +11,7 @@ package com.akoshreyu.seiri.data
 
 import androidx.paging.PagingSource
 import androidx.paging.PagingState
+import com.akoshreyu.seiri.tags.search.SearchSort
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -20,12 +21,13 @@ class AlbumPagingSource(
     private val reader: MediaStoreReader,
     private val albumKey: String,
     private val hiddenFolders: Set<String>,
+    private val sort: SearchSort = SearchSort.Newest,
 ) : PagingSource<Int, MediaItem>() {
     override suspend fun load(params: LoadParams<Int>): LoadResult<Int, MediaItem> {
         val offset = params.key ?: 0
         return try {
             val items = withContext(Dispatchers.IO) {
-                reader.page(albumKey, hiddenFolders, params.loadSize, offset)
+                reader.page(albumKey, hiddenFolders, params.loadSize, offset, sort)
             }
             val prev = if (offset == 0) null else (offset - params.loadSize).coerceAtLeast(0)
             val next = if (items.size < params.loadSize) null else offset + items.size

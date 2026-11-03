@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="search_prompt">Add a tag or a filter.</string>
+    <string name="search_none">No results.</string>
+    <string name="search_everywhere">Everywhere</string>
+    <string name="search_sort">Sort</string>
+    <string name="sort_newest">Newest</string>
+    <string name="sort_oldest">Oldest</string>
+    <string name="sort_name">Name</string>
+    <string name="sort_size">Size</string>
+    <string name="sort_tag_count">Tag count</string>
+    <string name="sort_rating">Rating</string>
+    <string name="chip_include">Include</string>
+    <string name="chip_exclude">Exclude</string>
+    <string name="chip_any">Any of</string>
+    <string name="chip_remove">Remove</string>
+    <string name="search_unindexed">Items not indexed yet are not included.</string>
+    <string name="index_progress">%1$s of %2$s indexed</string>
+    <string name="suggestion_count">%1$d</string>
+</resources>

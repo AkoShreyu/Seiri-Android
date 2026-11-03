@@ -304,6 +304,7 @@ fun TagInfoSheet(
     onDismiss: () -> Unit,
     restoreGeneration: Int,
     onDeleted: (message: String, actionLabel: String, previousText: String) -> Unit,
+    onSearchTag: (category: String, name: String, everywhere: Boolean) -> Unit,
 ) {
     val repository = LocalSeiriGraph.current.repository
     // One model per media id, so reopening info after a swipe cannot show the previous photo's tags.
@@ -354,6 +355,7 @@ fun TagInfoSheet(
                 onDelete = viewModel::delete,
                 onCreate = viewModel::create,
                 onCopy = { copyTag(context, it) },
+                onSearchTag = onSearchTag,
             )
             SnackbarHost(
                 hostState = snackbarHostState,
@@ -375,6 +377,7 @@ private fun TagInfoContent(
     onDelete: (String, String) -> Unit,
     onCreate: (String) -> Unit,
     onCopy: (String) -> Unit,
+    onSearchTag: (category: String, name: String, everywhere: Boolean) -> Unit,
 ) {
     var pending by remember { mutableStateOf<Pair<String, String>?>(null) }
     var pickingRating by remember { mutableStateOf(false) }
@@ -441,17 +444,21 @@ private fun TagInfoContent(
             }
             TagGroup(
                 title = stringResource(R.string.tag_characters),
+                category = TagCategory.CHARACTER,
                 names = state.characters,
                 enabled = !state.saving,
                 onCopy = onCopy,
                 onAskDelete = { pending = TagCategory.CHARACTER to it },
+                onSearchTag = onSearchTag,
             )
             TagGroup(
                 title = stringResource(R.string.tag_general),
+                category = TagCategory.GENERAL,
                 names = state.general,
                 enabled = !state.saving,
                 onCopy = onCopy,
                 onAskDelete = { pending = TagCategory.GENERAL to it },
+                onSearchTag = onSearchTag,
             )
             OutlinedTextField(
                 value = state.query,
@@ -540,10 +547,12 @@ private fun TagInfoContent(
 @Composable
 private fun TagGroup(
     title: String,
+    category: String,
     names: List<String>,
     enabled: Boolean,
     onCopy: (String) -> Unit,
     onAskDelete: (String) -> Unit,
+    onSearchTag: (category: String, name: String, everywhere: Boolean) -> Unit,
 ) {
     Text(title, style = MaterialTheme.typography.titleSmall)
     if (names.isEmpty()) {
@@ -557,14 +566,28 @@ private fun TagGroup(
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         for (name in names.sortedWith(String.CASE_INSENSITIVE_ORDER)) {
             key(name) {
-                TagChip(name = name, enabled = enabled, onCopy = { onCopy(name) }, onDelete = { onAskDelete(name) })
+                TagChip(
+                    name = name,
+                    enabled = enabled,
+                    onCopy = { onCopy(name) },
+                    onDelete = { onAskDelete(name) },
+                    onSearchAlbum = { onSearchTag(category, name, false) },
+                    onSearchEverywhere = { onSearchTag(category, name, true) },
+                )
             }
         }
     }
 }
 
 @Composable
-private fun TagChip(name: String, enabled: Boolean, onCopy: () -> Unit, onDelete: () -> Unit) {
+private fun TagChip(
+    name: String,
+    enabled: Boolean,
+    onCopy: () -> Unit,
+    onDelete: () -> Unit,
+    onSearchAlbum: () -> Unit,
+    onSearchEverywhere: () -> Unit,
+) {
     var open by remember { mutableStateOf(false) }
     Box {
         AssistChip(onClick = { open = true }, enabled = enabled, label = { Text(name) })
@@ -574,6 +597,20 @@ private fun TagChip(name: String, enabled: Boolean, onCopy: () -> Unit, onDelete
                 onClick = {
                     open = false
                     onCopy()
+                },
+            )
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.tag_search_album)) },
+                onClick = {
+                    open = false
+                    onSearchAlbum()
+                },
+            )
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.tag_search_everywhere)) },
+                onClick = {
+                    open = false
+                    onSearchEverywhere()
                 },
             )
             DropdownMenuItem(

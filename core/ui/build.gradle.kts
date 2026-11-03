@@ -31,5 +31,7 @@ dependencies {
     api(libs.kotlinx.coroutines.android)
     implementation(libs.androidx.core.ktx)
     implementation(libs.coil.compose)
+    implementation(libs.androidx.paging.compose)
+    implementation(libs.androidx.compose.material.icons.extended)
     testImplementation(libs.junit)
 }

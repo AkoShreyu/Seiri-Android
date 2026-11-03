@@ -13,8 +13,10 @@ import androidx.room.ColumnInfo
 import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.Query
+import androidx.room.RawQuery
 import androidx.room.Update
 import androidx.room.Upsert
+import androidx.sqlite.db.SupportSQLiteQuery
 
 data class ItemFingerprint(
     val id: Long,
@@ -244,7 +246,59 @@ interface LibraryDao {
         """,
     )
     suspend fun tagsWithPrefix(category: String, like: String, limit: Int): List<TagSuggestion>
+
+    @Query(
+        """
+        SELECT name, category, usage_count
+        FROM tags
+        WHERE (:category = '' OR category = :category)
+          AND (
+            :prefix = ''
+            OR name LIKE :prefixLike ESCAPE '\'
+            OR name LIKE :wordLike ESCAPE '\'
+          )
+        ORDER BY usage_count DESC, name ASC
+        LIMIT :limit
+        """,
+    )
+    suspend fun searchTagSuggestions(
+        category: String,
+        prefix: String,
+        prefixLike: String,
+        wordLike: String,
+        limit: Int,
+    ): List<TagSuggestion>
+
+    @Query("SELECT id FROM folders WHERE path = :path LIMIT 1")
+    suspend fun folderId(path: String): Long?
+
+    @RawQuery
+    suspend fun searchHits(query: SupportSQLiteQuery): List<SearchHit>
+
+    @RawQuery
+    suspend fun searchCount(query: SupportSQLiteQuery): CountRow
 }
+
+data class SearchHit(
+    val id: Long,
+    val path: String,
+    val name: String,
+    val mime: String,
+    val type: String,
+    val size: Long,
+    val width: Int,
+    val height: Int,
+    @ColumnInfo(name = "date_taken") val dateTaken: Long,
+    @ColumnInfo(name = "date_modified") val dateModified: Long,
+    val duration: Long,
+    @ColumnInfo(name = "is_favorite") val isFavorite: Boolean,
+    @ColumnInfo(name = "is_trashed") val isTrashed: Boolean,
+    @ColumnInfo(name = "sidecar_path") val sidecarPath: String?,
+    val rating: String?,
+    @ColumnInfo(name = "tag_count") val tagCount: Int,
+)
+
+data class CountRow(val count: Long)
 
 data class IndexedSidecar(
     @ColumnInfo(name = "sidecar_path") val sidecarPath: String?,

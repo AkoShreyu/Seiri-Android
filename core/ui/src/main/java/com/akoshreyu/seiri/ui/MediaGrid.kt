@@ -1,0 +1,208 @@
+/*
+ * Copyright (C) 2026 AkoShreyu
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ */
+
+package com.akoshreyu.seiri.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.grid.LazyGridState
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Label
+import androidx.compose.material.icons.automirrored.filled.LabelOff
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
+import androidx.paging.LoadState
+import androidx.paging.compose.LazyPagingItems
+import com.akoshreyu.seiri.data.MediaItem
+import com.akoshreyu.seiri.data.TagBadge
+import kotlinx.coroutines.flow.first
+
+/** Square thumbnail used by the album grid and the search grid. */
+@Composable
+fun MediaGridCell(
+    item: MediaItem,
+    onClick: () -> Unit,
+    thumbnail: @Composable (MediaItem, Modifier) -> Unit,
+    badge: TagBadge? = TagBadge(item.tagCount, item.hasSidecar),
+    showTags: Boolean = true,
+) {
+    val description = if (item.isVideo) {
+        stringResource(R.string.cd_video_item, item.displayName, formatDuration(item.durationMillis))
+    } else {
+        stringResource(R.string.cd_photo_item, item.displayName)
+    }
+    Box(
+        modifier = Modifier
+            .aspectRatio(1f)
+            .clip(RoundedCornerShape(4.dp))
+            .semantics { contentDescription = description }
+            .clickable(onClick = onClick),
+    ) {
+        thumbnail(item, Modifier.fillMaxSize())
+        val tags = if (showTags) badge ?: TagBadge(item.tagCount, item.hasSidecar) else null
+        if (tags != null) {
+            StatusBadge(
+                icon = if (tags.hasSidecar) Icons.AutoMirrored.Filled.Label else Icons.AutoMirrored.Filled.LabelOff,
+                description = stringResource(if (tags.hasSidecar) R.string.cd_tagged else R.string.cd_untagged),
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(4.dp),
+            )
+            CountBadge(
+                text = tags.tagCount.toString(),
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(4.dp),
+            )
+        }
+        if (item.isVideo) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .size(36.dp)
+                    .background(Color.Black.copy(alpha = 0.55f), CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.PlayArrow,
+                    contentDescription = null,
+                    tint = Color.White,
+                    modifier = Modifier.size(22.dp),
+                )
+            }
+            Text(
+                text = formatDuration(item.durationMillis),
+                color = Color.White,
+                style = MaterialTheme.typography.labelSmall,
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(4.dp)
+                    .background(Color.Black.copy(alpha = 0.6f), RoundedCornerShape(4.dp))
+                    .padding(horizontal = 4.dp, vertical = 2.dp),
+            )
+        }
+    }
+}
+
+/** Scrolls a paged grid until [revealItemId] is loaded, then jumps to it once. */
+@Composable
+fun rememberPagingRevealState(
+    revealItemId: Long?,
+    pages: LazyPagingItems<MediaItem>,
+): LazyGridState {
+    val gridState = rememberLazyGridState()
+    var consumed by remember { mutableStateOf<Long?>(null) }
+    val reveal = revealItemId
+    val index = if (reveal != null && consumed != reveal) {
+        pages.itemSnapshotList.indexOfFirst { it?.id == reveal }.takeIf { it >= 0 }
+    } else {
+        null
+    }
+    if (index != null) gridState.requestScrollToItem(index)
+    SideEffect {
+        if (index != null && reveal != null) consumed = reveal
+    }
+    LaunchedEffect(reveal) {
+        val id = reveal ?: return@LaunchedEffect
+        var steps = 0
+        while (steps++ < 200 && pages.itemSnapshotList.none { it?.id == id }) {
+            val append = pages.loadState.append
+            if (append is LoadState.Error) return@LaunchedEffect
+            val count = pages.itemCount
+            if (count == 0) {
+                snapshotFlow { pages.itemCount to pages.loadState.refresh }.first { (newCount, refresh) ->
+                    newCount > 0 || refresh is LoadState.Error
+                }
+                continue
+            }
+            if (append is LoadState.NotLoading && append.endOfPaginationReached) return@LaunchedEffect
+            gridState.scrollToItem(count - 1)
+            snapshotFlow { pages.itemCount to pages.loadState.append }.first { (newCount, state) ->
+                newCount > count ||
+                    pages.itemSnapshotList.any { it?.id == id } ||
+                    state is LoadState.Error ||
+                    (state is LoadState.NotLoading && state.endOfPaginationReached)
+            }
+        }
+    }
+    return gridState
+}
+
+private fun formatDuration(durationMillis: Long): String {
+    val totalSeconds = (durationMillis / 1000L).coerceAtLeast(0L)
+    val hours = totalSeconds / 3600L
+    val minutes = (totalSeconds % 3600L) / 60L
+    val seconds = totalSeconds % 60L
+    return if (hours > 0L) {
+        "%d:%02d:%02d".format(hours, minutes, seconds)
+    } else {
+        "%d:%02d".format(minutes, seconds)
+    }
+}
+
+@Composable
+private fun StatusBadge(
+    icon: ImageVector,
+    description: String,
+    modifier: Modifier = Modifier,
+) {
+    Box(
+        modifier = modifier
+            .size(22.dp)
+            .background(Color.Black.copy(alpha = 0.6f), CircleShape)
+            .semantics { contentDescription = description },
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = Color.White,
+            modifier = Modifier.size(14.dp),
+        )
+    }
+}
+
+@Composable
+private fun CountBadge(text: String, modifier: Modifier = Modifier) {
+    Text(
+        text = text,
+        color = Color.White,
+        style = MaterialTheme.typography.labelSmall,
+        modifier = modifier
+            .background(Color.Black.copy(alpha = 0.6f), RoundedCornerShape(4.dp))
+            .padding(horizontal = 4.dp, vertical = 2.dp),
+    )
+}

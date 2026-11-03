@@ -12,5 +12,6 @@ include(
     ":feature:viewer",
     ":feature:onboarding",
     ":feature:settings",
+    ":feature:search",
     ":baselineprofile",
 )

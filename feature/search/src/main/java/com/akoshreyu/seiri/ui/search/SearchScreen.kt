@@ -1,0 +1,414 @@
+/*
+ * Copyright (C) 2026 AkoShreyu
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ */
+
+@file:OptIn(ExperimentalMaterial3Api::class)
+
+package com.akoshreyu.seiri.ui.search
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.AssistChipDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.paging.LoadState
+import androidx.paging.compose.collectAsLazyPagingItems
+import androidx.paging.compose.itemKey
+import java.time.ZoneId
+import com.akoshreyu.seiri.data.AlbumTitle
+import com.akoshreyu.seiri.data.FileSize
+import com.akoshreyu.seiri.data.MediaItem
+import com.akoshreyu.seiri.search.R
+import com.akoshreyu.seiri.tags.search.ChipPolarity
+import com.akoshreyu.seiri.tags.search.SearchChip
+import com.akoshreyu.seiri.tags.search.SearchGrammar
+import com.akoshreyu.seiri.tags.search.SearchScope
+import com.akoshreyu.seiri.tags.search.SearchSort
+import com.akoshreyu.seiri.tags.search.SearchState
+import com.akoshreyu.seiri.tags.search.withPolarity
+import com.akoshreyu.seiri.ui.LocalSeiriGraph
+import com.akoshreyu.seiri.ui.MediaGridCell
+import com.akoshreyu.seiri.ui.MediaThumbnail
+import com.akoshreyu.seiri.ui.R as UiR
+import com.akoshreyu.seiri.ui.SeiriShare
+import com.akoshreyu.seiri.ui.rememberPagingRevealState
+import com.akoshreyu.seiri.ui.sharedTransitionKey
+import com.akoshreyu.seiri.ui.text
+
+@Composable
+fun SearchScreen(
+    initialScope: String,
+    albumKey: String,
+    initialQuery: String,
+    initialSort: String,
+    revealed: Pair<String, Long>?,
+    onBack: () -> Unit,
+    onOpenItem: (index: Int, scopeKey: String, query: String, sortKey: String) -> Unit,
+) {
+    val repository = LocalSeiriGraph.current.repository
+    val viewModel: SearchViewModel = viewModel(
+        key = "$initialScope:$albumKey:$initialQuery:$initialSort",
+        factory = SearchViewModel.factory(repository, albumKey, initialScope, initialQuery, initialSort),
+    )
+    val editor by viewModel.editor.collectAsStateWithLifecycle()
+    val scope by viewModel.scopeState.collectAsStateWithLifecycle()
+    val sort by viewModel.sortState.collectAsStateWithLifecycle()
+    val suggestions by viewModel.suggestionState.collectAsStateWithLifecycle()
+    val contradictions by viewModel.contradictions.collectAsStateWithLifecycle()
+    val count by viewModel.count.collectAsStateWithLifecycle()
+    val index by viewModel.index.collectAsStateWithLifecycle()
+    val pages = viewModel.pages.collectAsLazyPagingItems()
+    val blocking = contradictions.firstOrNull()
+        ?: editor.chips.filterIsInstance<SearchChip.Invalid>().firstOrNull()?.reason
+    val runnable = blocking == null && (editor.chips.isNotEmpty() || scope.showsWholeAlbumWhenEmpty)
+    val liveKey = SearchScope.revealKey(SearchScope.keyOf(scope), viewModel.canonicalQuery(), SearchSort.keyOf(sort))
+    SearchContent(
+        editor = editor,
+        scope = scope,
+        sort = sort,
+        albumKey = viewModel.albumKey,
+        suggestions = suggestions.map { SuggestionRow(it.name, it.category, it.usageCount) },
+        count = count,
+        blocking = blocking,
+        runnable = runnable,
+        indexing = index.running,
+        showIndexLine = index.showLine,
+        indexed = index.indexed,
+        indexTotal = index.total,
+        pages = pages,
+        revealItemId = revealed?.takeIf { it.first == liveKey }?.second,
+        onBack = onBack,
+        onDraft = viewModel::replaceDraft,
+        onBackspace = viewModel::backspace,
+        onPick = viewModel::pickSuggestion,
+        onPolarity = viewModel::setPolarity,
+        onRemove = viewModel::removeChip,
+        onScope = viewModel::setScope,
+        onSort = viewModel::setSort,
+        onOpenItem = { indexInGrid ->
+            onOpenItem(indexInGrid, SearchScope.keyOf(scope), viewModel.canonicalQuery(), SearchSort.keyOf(sort))
+        },
+    )
+}
+
+data class SuggestionRow(val name: String, val category: String, val count: Int)
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun SearchContent(
+    editor: SearchState,
+    scope: SearchScope,
+    sort: SearchSort,
+    albumKey: String,
+    suggestions: List<SuggestionRow>,
+    count: Int?,
+    blocking: String?,
+    runnable: Boolean,
+    indexing: Boolean,
+    showIndexLine: Boolean,
+    indexed: Int,
+    indexTotal: Int,
+    pages: androidx.paging.compose.LazyPagingItems<MediaItem>?,
+    revealItemId: Long?,
+    onBack: () -> Unit,
+    onDraft: (String) -> Unit,
+    onBackspace: () -> Unit,
+    onPick: (String, String) -> Unit,
+    onPolarity: (Int, ChipPolarity) -> Unit,
+    onRemove: (Int) -> Unit,
+    onScope: (SearchScope) -> Unit,
+    onSort: (SearchSort) -> Unit,
+    onOpenItem: (Int) -> Unit,
+) {
+    val albumScope = albumScopeOf(albumKey)
+    Scaffold(modifier = Modifier.fillMaxSize()) { padding ->
+        Column(Modifier.fillMaxSize().padding(padding)) {
+            TopAppBar(
+                title = {
+                    Text(
+                        text = count?.let { pluralStringResource(UiR.plurals.item_count, it, it) } ?: stringResource(UiR.string.search),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(UiR.string.back))
+                    }
+                },
+                actions = {
+                    SortMenu(sort, onSort)
+                },
+            )
+            Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (albumScope != null) {
+                    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                        SegmentedButton(
+                            selected = scope is SearchScope.Global,
+                            onClick = { onScope(SearchScope.Global) },
+                            shape = SegmentedButtonDefaults.itemShape(0, 2),
+                        ) { Text(stringResource(R.string.search_everywhere), maxLines = 1) }
+                        SegmentedButton(
+                            selected = scope !is SearchScope.Global,
+                            onClick = { onScope(albumScope) },
+                            shape = SegmentedButtonDefaults.itemShape(1, 2),
+                        ) { Text(albumScope.title(), maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                    }
+                }
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    editor.chips.forEachIndexed { index, chip ->
+                        QueryChip(
+                            chip = chip,
+                            selected = editor.selected == index,
+                            onPolarity = { onPolarity(index, it) },
+                            onRemove = { onRemove(index) },
+                        )
+                    }
+                    SearchDraftField(draft = editor.draft, onDraft = onDraft, onBackspace = onBackspace)
+                }
+                suggestions.forEach { row ->
+                    TextButton(onClick = { onPick(row.name, row.category) }, modifier = Modifier.fillMaxWidth()) {
+                        Text("${row.name} · ${row.category} · ${row.count}", modifier = Modifier.fillMaxWidth())
+                    }
+                }
+            }
+            if (showIndexLine) {
+                Text(
+                    stringResource(R.string.index_progress, FileSize.grouped(indexed), FileSize.grouped(indexTotal)),
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            if (sort.usesRoomIndex && indexing) {
+                Text(
+                    stringResource(R.string.search_unindexed),
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            when {
+                blocking != null -> Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+                    Text(blocking, style = MaterialTheme.typography.bodyLarge)
+                }
+                !runnable -> Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+                    Text(stringResource(R.string.search_prompt), style = MaterialTheme.typography.bodyLarge)
+                }
+                pages == null -> Unit
+                pages.itemCount == 0 && pages.loadState.refresh is LoadState.Loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator()
+                }
+                pages.itemCount == 0 -> Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+                    Text(
+                        if (editor.chips.isEmpty()) stringResource(UiR.string.album_empty) else stringResource(R.string.search_none),
+                        style = MaterialTheme.typography.bodyLarge,
+                    )
+                }
+                else -> {
+                    val gridState = rememberPagingRevealState(revealItemId, pages)
+                    LazyVerticalGrid(
+                        columns = GridCells.Adaptive(100.dp),
+                        state = gridState,
+                        modifier = Modifier.fillMaxWidth().weight(1f),
+                        contentPadding = PaddingValues(4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        items(count = pages.itemCount, key = pages.itemKey { it.id }) { index ->
+                            val item = pages[index]
+                            if (item == null) {
+                                Box(
+                                    Modifier.aspectRatio(1f).background(MaterialTheme.colorScheme.surfaceVariant),
+                                )
+                            } else {
+                                MediaGridCell(
+                                    item = item,
+                                    onClick = { onOpenItem(index) },
+                                    thumbnail = { thumb, itemModifier ->
+                                        MediaThumbnail(thumb, itemModifier.sharedTransitionKey(SeiriShare.media(thumb.id)))
+                                    },
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun SearchDraftField(
+    draft: String,
+    onDraft: (String) -> Unit,
+    onBackspace: () -> Unit,
+) {
+    BasicTextField(
+        value = draft,
+        onValueChange = onDraft,
+        modifier = Modifier
+            .testTag("search-draft")
+            .onPreviewKeyEvent { event ->
+                if (event.type == KeyEventType.KeyDown && event.key == Key.Backspace && draft.isEmpty()) {
+                    onBackspace()
+                    true
+                } else {
+                    false
+                }
+            },
+        textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
+        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+        decorationBox = { inner ->
+            Box(Modifier.padding(vertical = 8.dp)) {
+                if (draft.isEmpty()) {
+                    Icon(Icons.Filled.Search, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                inner()
+            }
+        },
+    )
+}
+
+@Composable
+private fun QueryChip(
+    chip: SearchChip,
+    selected: Boolean,
+    onPolarity: (ChipPolarity) -> Unit,
+    onRemove: () -> Unit,
+) {
+    var open by remember { mutableStateOf(false) }
+    val invalid = chip as? SearchChip.Invalid
+    val colors = when (chip.polarity) {
+        ChipPolarity.Exclude -> AssistChipDefaults.assistChipColors(
+            containerColor = MaterialTheme.colorScheme.errorContainer,
+        )
+        ChipPolarity.AnyOf -> AssistChipDefaults.assistChipColors(
+            containerColor = MaterialTheme.colorScheme.tertiaryContainer,
+        )
+        ChipPolarity.Include -> AssistChipDefaults.assistChipColors()
+    }
+    Box {
+        AssistChip(
+            onClick = { open = true },
+            label = { Text(if (invalid != null) invalid.text else SearchGrammar.label(chip, ZoneId.systemDefault())) },
+            colors = if (invalid != null) {
+                AssistChipDefaults.assistChipColors(containerColor = MaterialTheme.colorScheme.errorContainer)
+            } else {
+                colors
+            },
+            border = if (selected) AssistChipDefaults.assistChipBorder(enabled = true, borderColor = MaterialTheme.colorScheme.secondary) else AssistChipDefaults.assistChipBorder(enabled = true),
+        )
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            if (invalid != null) {
+                DropdownMenuItem(text = { Text(invalid.reason) }, onClick = {}, enabled = false)
+            } else {
+                DropdownMenuItem(text = { Text(stringResource(R.string.chip_include)) }, onClick = { open = false; onPolarity(ChipPolarity.Include) })
+                if (chip.withPolarity(ChipPolarity.Exclude) != null) {
+                    DropdownMenuItem(text = { Text(stringResource(R.string.chip_exclude)) }, onClick = { open = false; onPolarity(ChipPolarity.Exclude) })
+                }
+                if (chip is SearchChip.Tag) {
+                    DropdownMenuItem(text = { Text(stringResource(R.string.chip_any)) }, onClick = { open = false; onPolarity(ChipPolarity.AnyOf) })
+                }
+            }
+            DropdownMenuItem(text = { Text(stringResource(R.string.chip_remove)) }, onClick = { open = false; onRemove() })
+        }
+    }
+}
+
+@Composable
+private fun SortMenu(sort: SearchSort, onSort: (SearchSort) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        TextButton(onClick = { open = true }) { Text(sortLabel(sort)) }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            SearchSort.entries.forEach { entry ->
+                DropdownMenuItem(
+                    text = { Text(sortLabel(entry)) },
+                    onClick = {
+                        open = false
+                        onSort(entry)
+                    },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun sortLabel(sort: SearchSort): String = when (sort) {
+    SearchSort.Newest -> stringResource(R.string.sort_newest)
+    SearchSort.Oldest -> stringResource(R.string.sort_oldest)
+    SearchSort.Name -> stringResource(R.string.sort_name)
+    SearchSort.Size -> stringResource(R.string.sort_size)
+    SearchSort.TagCount -> stringResource(R.string.sort_tag_count)
+    SearchSort.Rating -> stringResource(R.string.sort_rating)
+}
+
+@Composable
+private fun SearchScope.title(): String = when (this) {
+    SearchScope.Global -> stringResource(R.string.search_everywhere)
+    SearchScope.All -> AlbumTitle.All.text()
+    SearchScope.Favorites -> AlbumTitle.Favorites.text()
+    SearchScope.Trash -> AlbumTitle.Trash.text()
+    is SearchScope.Folder -> AlbumTitle.Folder(path.substringAfterLast('/')).text()
+}
+
+private fun albumScopeOf(albumKey: String): SearchScope? =
+    albumKey.takeIf { it.isNotEmpty() }?.let { SearchScope.fromKey(it) }.takeIf { it !is SearchScope.Global }

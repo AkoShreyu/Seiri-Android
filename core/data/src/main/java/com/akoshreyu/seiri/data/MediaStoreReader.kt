@@ -13,11 +13,11 @@ package com.akoshreyu.seiri.data
 // Library.kt — MediaStore files query that includes trashed items.
 
 import android.content.ContentResolver
-import android.content.ContentUris
 import android.content.Context
 import android.database.Cursor
 import android.os.Bundle
 import android.provider.MediaStore
+import com.akoshreyu.seiri.tags.search.SearchSort
 
 /** Album summaries from one MediaStore pass. Callers must not invoke this on the main thread. */
 data class LibraryCatalog(
@@ -101,13 +101,27 @@ class MediaStoreReader(context: Context) {
         }
     }
 
-    fun page(albumKey: String, hiddenFolders: Set<String>, limit: Int, offset: Int): List<MediaItem> =
-        loadAlbum(albumKey, hiddenFolders, limit, offset)
+    fun page(
+        albumKey: String,
+        hiddenFolders: Set<String>,
+        limit: Int,
+        offset: Int,
+        sort: SearchSort = SearchSort.Newest,
+    ): List<MediaItem> = loadAlbum(albumKey, hiddenFolders, limit, offset, sort)
 
-    fun listAlbum(albumKey: String, hiddenFolders: Set<String>): List<MediaItem> =
-        loadAlbum(albumKey, hiddenFolders, limit = null, offset = null)
+    fun listAlbum(
+        albumKey: String,
+        hiddenFolders: Set<String>,
+        sort: SearchSort = SearchSort.Newest,
+    ): List<MediaItem> = loadAlbum(albumKey, hiddenFolders, limit = null, offset = null, sort)
 
-    private fun loadAlbum(albumKey: String, hiddenFolders: Set<String>, limit: Int?, offset: Int?): List<MediaItem> {
+    private fun loadAlbum(
+        albumKey: String,
+        hiddenFolders: Set<String>,
+        limit: Int?,
+        offset: Int?,
+        sort: SearchSort,
+    ): List<MediaItem> {
         val selection = AlbumQueries.pageSelection(
             key = albumKey,
             hiddenFolders = hiddenFolders,
@@ -118,7 +132,20 @@ class MediaStoreReader(context: Context) {
             favoriteColumn = MediaStore.MediaColumns.IS_FAVORITE,
             trashedColumn = MediaStore.MediaColumns.IS_TRASHED,
         ) ?: return emptyList()
-        return readRows(selection, NEWEST_SQL, limit, offset).map { it.toMediaItem() }
+        return readRows(selection, mediaStoreOrder(sort), limit, offset).map { it.toMediaItem() }
+    }
+
+    private fun mediaStoreOrder(sort: SearchSort): String {
+        val taken = MediaStore.MediaColumns.DATE_TAKEN
+        val modified = MediaStore.MediaColumns.DATE_MODIFIED
+        val id = MediaStore.Files.FileColumns._ID
+        val capture = "CASE WHEN $taken > 0 THEN $taken ELSE $modified * 1000 END"
+        return when (sort) {
+            SearchSort.Oldest -> "$capture ASC, $id ASC"
+            SearchSort.Name -> "${MediaStore.MediaColumns.DISPLAY_NAME} COLLATE NOCASE ASC, $id ASC"
+            SearchSort.Size -> "${MediaStore.MediaColumns.SIZE} DESC, $id DESC"
+            SearchSort.Newest, SearchSort.TagCount, SearchSort.Rating -> "$capture DESC, $id DESC"
+        }
     }
 
     private fun readRows(selection: SqlSelection, sort: String?, limit: Int?, offset: Int?): List<ScannedMedia> {
@@ -264,11 +291,6 @@ class MediaStoreReader(context: Context) {
     private companion object {
         const val UNKNOWN_UNTAGGED = -1
 
-        val NEWEST_SQL =
-            "CASE WHEN ${MediaStore.MediaColumns.DATE_TAKEN} > 0 THEN ${MediaStore.MediaColumns.DATE_TAKEN} " +
-                "ELSE ${MediaStore.MediaColumns.DATE_MODIFIED} * 1000 END DESC, " +
-                "${MediaStore.Files.FileColumns._ID} DESC"
-
         val PROJECTION = arrayOf(
             MediaStore.Files.FileColumns._ID,
             MediaStore.MediaColumns.DATA,
@@ -284,9 +306,6 @@ class MediaStoreReader(context: Context) {
             MediaStore.MediaColumns.HEIGHT,
         )
 
-        fun contentUri(id: Long): String = ContentUris.withAppendedId(
-            MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL),
-            id,
-        ).toString()
+        fun contentUri(id: Long): String = MediaUris.file(id)
     }
 }

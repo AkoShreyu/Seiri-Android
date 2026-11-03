@@ -7,6 +7,11 @@
     <string name="shortcut_favorites">Favorites</string>
     <string name="shortcut_trash">Trash</string>
     <string name="album_empty">This album is empty.</string>
+    <string name="cd_photo_item">Photo %1$s</string>
+    <string name="cd_video_item">Video %1$s, duration %2$s</string>
+    <string name="cd_tagged">Tagged</string>
+    <string name="cd_untagged">Untagged</string>
+    <string name="search">Search</string>
     <plurals name="item_count">
         <item quantity="one">%d item</item>
         <item quantity="other">%d items</item>
