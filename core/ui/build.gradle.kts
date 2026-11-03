@@ -30,6 +30,7 @@ dependencies {
     api(libs.androidx.lifecycle.viewmodel.compose)
     api(libs.kotlinx.coroutines.android)
     implementation(libs.androidx.core.ktx)
+    implementation(libs.androidx.activity.compose)
     implementation(libs.coil.compose)
     implementation(libs.androidx.paging.compose)
     implementation(libs.androidx.compose.material.icons.extended)

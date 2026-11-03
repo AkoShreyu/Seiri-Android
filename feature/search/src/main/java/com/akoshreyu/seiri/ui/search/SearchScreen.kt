@@ -81,6 +81,7 @@ import androidx.paging.compose.itemKey
 import java.time.ZoneId
 import com.akoshreyu.seiri.data.AlbumTitle
 import com.akoshreyu.seiri.data.FileSize
+import com.akoshreyu.seiri.data.ItemSelection
 import com.akoshreyu.seiri.data.MediaItem
 import com.akoshreyu.seiri.data.TagBadge
 import com.akoshreyu.seiri.search.R
@@ -93,7 +94,9 @@ import com.akoshreyu.seiri.tags.search.SearchSort
 import com.akoshreyu.seiri.tags.search.SearchState
 import com.akoshreyu.seiri.tags.search.withPolarity
 import com.akoshreyu.seiri.ui.LocalSeiriGraph
+import com.akoshreyu.seiri.ui.ClearSelectionOnBack
 import com.akoshreyu.seiri.ui.MediaGridCell
+import com.akoshreyu.seiri.ui.SelectionBar
 import com.akoshreyu.seiri.ui.displayedBadge
 import com.akoshreyu.seiri.ui.MediaThumbnail
 import com.akoshreyu.seiri.ui.R as UiR
@@ -126,6 +129,7 @@ fun SearchScreen(
     val formats by viewModel.formatState.collectAsStateWithLifecycle()
     val contradictions by viewModel.contradictions.collectAsStateWithLifecycle()
     val count by viewModel.count.collectAsStateWithLifecycle()
+    val selection by viewModel.selection.collectAsStateWithLifecycle()
     val index by viewModel.index.collectAsStateWithLifecycle()
     val pages = viewModel.pages.collectAsLazyPagingItems()
     val badges by repository.tagBadges.collectAsStateWithLifecycle()
@@ -165,6 +169,11 @@ fun SearchScreen(
         onReplaceChips = viewModel::replaceChips,
         onSheetDraft = viewModel::suggestForSheet,
         onOpenFilters = viewModel::openFilters,
+        selection = selection,
+        onLongPressItem = viewModel::longPressItem,
+        onToggleItem = viewModel::toggleItem,
+        onClearSelection = viewModel::clearSelection,
+        onSelectUntagged = viewModel::selectUntagged,
         onOpenItem = { indexInGrid ->
             onOpenItem(indexInGrid, SearchScope.keyOf(scope), viewModel.canonicalQuery(), SearchSort.keyOf(sort))
         },
@@ -208,9 +217,15 @@ internal fun SearchContent(
     onReplaceChips: (List<SearchChip>) -> Unit = {},
     onSheetDraft: (String) -> Unit = {},
     onOpenFilters: () -> Unit = {},
+    selection: ItemSelection = ItemSelection(),
+    onLongPressItem: (Long) -> Unit = {},
+    onToggleItem: (Long) -> Unit = {},
+    onClearSelection: () -> Unit = {},
+    onSelectUntagged: () -> Unit = {},
 ) {
     var filtersOpen by remember { mutableStateOf(false) }
     val albumScope = albumScopeOf(albumKey)
+    ClearSelectionOnBack(selection.active, onClearSelection)
     if (filtersOpen) {
         SearchFilterSheet(
             chips = editor.chips,
@@ -224,32 +239,40 @@ internal fun SearchContent(
     }
     Scaffold(modifier = Modifier.fillMaxSize()) { padding ->
         Column(Modifier.fillMaxSize().padding(padding)) {
-            TopAppBar(
-                title = {
-                    Text(
-                        text = count?.let { pluralStringResource(UiR.plurals.item_count, it, it) } ?: stringResource(UiR.string.search),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(UiR.string.back))
-                    }
-                },
-                actions = {
-                    IconButton(
-                        onClick = {
-                            onOpenFilters()
-                            filtersOpen = true
-                        },
-                        modifier = Modifier.testTag("search-filters"),
-                    ) {
-                        Icon(Icons.Filled.FilterList, contentDescription = stringResource(R.string.search_filters))
-                    }
-                    SortMenu(sort, onSort)
-                },
-            )
+            if (selection.active) {
+                SelectionBar(
+                    count = selection.ids.size,
+                    onClear = onClearSelection,
+                    onSelectUntagged = onSelectUntagged,
+                )
+            } else {
+                TopAppBar(
+                    title = {
+                        Text(
+                            text = count?.let { pluralStringResource(UiR.plurals.item_count, it, it) } ?: stringResource(UiR.string.search),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    },
+                    navigationIcon = {
+                        IconButton(onClick = onBack) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(UiR.string.back))
+                        }
+                    },
+                    actions = {
+                        IconButton(
+                            onClick = {
+                                onOpenFilters()
+                                filtersOpen = true
+                            },
+                            modifier = Modifier.testTag("search-filters"),
+                        ) {
+                            Icon(Icons.Filled.FilterList, contentDescription = stringResource(R.string.search_filters))
+                        }
+                        SortMenu(sort, onSort)
+                    },
+                )
+            }
             Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (albumScope != null) {
                     SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
@@ -347,7 +370,11 @@ internal fun SearchContent(
                                 val shown = displayedBadge(item, badges[item.id])
                                 MediaGridCell(
                                     item = item,
-                                    onClick = { onOpenItem(index) },
+                                    onClick = {
+                                        if (selection.active) onToggleItem(item.id) else onOpenItem(index)
+                                    },
+                                    onLongClick = { onLongPressItem(item.id) },
+                                    selected = item.id in selection.ids,
                                     thumbnail = { thumb, itemModifier ->
                                         MediaThumbnail(thumb, itemModifier.sharedTransitionKey(SeiriShare.media(thumb.id)))
                                     },

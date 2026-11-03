@@ -18,6 +18,7 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import androidx.paging.PagingData
 import androidx.paging.cachedIn
+import com.akoshreyu.seiri.data.ItemSelection
 import com.akoshreyu.seiri.data.MediaItem
 import com.akoshreyu.seiri.data.MediaRepository
 import com.akoshreyu.seiri.data.db.TagSuggestion
@@ -45,6 +46,7 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.time.ZoneId
 
@@ -73,6 +75,7 @@ class SearchViewModel(
     private val sheetSuggestionState = MutableStateFlow<List<TagSuggestion>>(emptyList())
     private val formats = MutableStateFlow<List<String>>(emptyList())
     private val countState = MutableStateFlow<Int?>(null)
+    private val selectionState = MutableStateFlow(ItemSelection())
     private var sheetSuggestJob: Job? = null
 
     val scopeState: StateFlow<SearchScope> = scope.asStateFlow()
@@ -89,6 +92,7 @@ class SearchViewModel(
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     val count: StateFlow<Int?> = countState.asStateFlow()
+    val selection: StateFlow<ItemSelection> = selectionState.asStateFlow()
 
     val pages: Flow<PagingData<MediaItem>> = combine(state, scope, sort, lexicon) { editor, scope, sort, words ->
         QuerySnap(editor, scope, sort, words)
@@ -163,6 +167,28 @@ class SearchViewModel(
         sheetSuggestionState.value = emptyList()
         viewModelScope.launch {
             formats.value = repository.visibleExtensions()
+        }
+    }
+
+    fun longPressItem(id: Long) {
+        selectionState.update { it.longPress(id) }
+    }
+
+    fun toggleItem(id: Long) {
+        selectionState.update { it.tap(id) }
+    }
+
+    fun clearSelection() {
+        selectionState.value = ItemSelection()
+    }
+
+    fun selectUntagged() {
+        val current = scope.value
+        viewModelScope.launch {
+            val ids = repository.untaggedIds(current).toSet()
+            selectionState.update { state ->
+                if (!state.active) state else state.select(ids)
+            }
         }
     }
 

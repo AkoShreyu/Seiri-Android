@@ -63,23 +63,31 @@ import com.akoshreyu.seiri.album.R
 import com.akoshreyu.seiri.data.AlbumSources
 import com.akoshreyu.seiri.data.AlbumTitle
 import com.akoshreyu.seiri.data.FileSize
+import com.akoshreyu.seiri.data.ItemSelection
 import com.akoshreyu.seiri.data.LibraryBrowse
 import com.akoshreyu.seiri.data.MediaItem
 import com.akoshreyu.seiri.data.MediaRepository
 import com.akoshreyu.seiri.data.TagBadge
+import com.akoshreyu.seiri.tags.search.SearchScope
+import com.akoshreyu.seiri.ui.ClearSelectionOnBack
 import com.akoshreyu.seiri.ui.LocalSeiriGraph
 import com.akoshreyu.seiri.ui.MediaGridCell
 import com.akoshreyu.seiri.ui.MediaThumbnail
+import com.akoshreyu.seiri.ui.SelectionBar
 import com.akoshreyu.seiri.ui.rememberPagingRevealState
 import com.akoshreyu.seiri.ui.R as UiR
 import com.akoshreyu.seiri.ui.SeiriShare
 import com.akoshreyu.seiri.ui.sharedTransitionKey
 import com.akoshreyu.seiri.ui.text
 import androidx.paging.cachedIn
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 
 data class AlbumUiState(
     val title: AlbumTitle,
@@ -125,7 +133,7 @@ internal fun albumHeader(key: String, browse: LibraryBrowse): AlbumHeaderState {
 }
 
 class AlbumViewModel(
-    repository: MediaRepository,
+    private val repository: MediaRepository,
     private val albumKey: String,
 ) : ViewModel() {
     val header: StateFlow<AlbumHeaderState> = repository.browse
@@ -135,6 +143,31 @@ class AlbumViewModel(
     val pages = repository.albumPages(albumKey).cachedIn(viewModelScope)
 
     val badges: StateFlow<Map<Long, TagBadge>> = repository.tagBadges
+
+    private val selectionState = MutableStateFlow(ItemSelection())
+    val selection: StateFlow<ItemSelection> = selectionState.asStateFlow()
+
+    fun longPressItem(id: Long) {
+        selectionState.update { it.longPress(id) }
+    }
+
+    fun toggleItem(id: Long) {
+        selectionState.update { it.tap(id) }
+    }
+
+    fun clearSelection() {
+        selectionState.value = ItemSelection()
+    }
+
+    fun selectUntagged() {
+        val scope = SearchScope.fromKey(albumKey)
+        viewModelScope.launch {
+            val ids = repository.untaggedIds(scope).toSet()
+            selectionState.update { state ->
+                if (!state.active) state else state.select(ids)
+            }
+        }
+    }
 
     companion object {
         fun factory(repository: MediaRepository, albumKey: String): ViewModelProvider.Factory = viewModelFactory {
@@ -159,15 +192,21 @@ fun AlbumScreen(
     val header by viewModel.header.collectAsStateWithLifecycle()
     val pages = viewModel.pages.collectAsLazyPagingItems()
     val badges by viewModel.badges.collectAsStateWithLifecycle()
+    val selection by viewModel.selection.collectAsStateWithLifecycle()
     AlbumBrowseContent(
         albumKey = albumKey,
         header = header,
         pages = pages,
         badges = badges,
         revealItemId = revealItemId,
+        selection = selection,
         onBack = onBack,
         onOpenItem = onOpenItem,
         onSearch = onSearch,
+        onLongPressItem = viewModel::longPressItem,
+        onToggleItem = viewModel::toggleItem,
+        onClearSelection = viewModel::clearSelection,
+        onSelectUntagged = viewModel::selectUntagged,
     )
 }
 
@@ -178,14 +217,20 @@ private fun AlbumBrowseContent(
     pages: androidx.paging.compose.LazyPagingItems<MediaItem>,
     badges: Map<Long, TagBadge>,
     revealItemId: Long?,
+    selection: ItemSelection,
     onBack: () -> Unit,
     onOpenItem: (Int) -> Unit,
     onSearch: () -> Unit,
+    onLongPressItem: (Long) -> Unit,
+    onToggleItem: (Long) -> Unit,
+    onClearSelection: () -> Unit,
+    onSelectUntagged: () -> Unit,
 ) {
+    ClearSelectionOnBack(selection.active, onClearSelection)
     val cover = header.cover
     val waiting = header.loading && header.fileCount == 0 && pages.itemCount == 0
     val empty = !waiting && header.fileCount == 0 && pages.itemCount == 0 && pages.loadState.refresh !is LoadState.Loading
-    if (cover == null && pages.itemCount == 0 && (waiting || empty || pages.loadState.refresh is LoadState.Loading)) {
+    if (!selection.active && cover == null && pages.itemCount == 0 && (waiting || empty || pages.loadState.refresh is LoadState.Loading)) {
         val loadingDescription = stringResource(UiR.string.loading)
         Scaffold(modifier = Modifier.fillMaxSize()) { innerPadding ->
             Column(Modifier.fillMaxSize().padding(innerPadding)) {
@@ -225,7 +270,13 @@ private fun AlbumBrowseContent(
                 .fillMaxSize()
                 .padding(innerPadding),
         ) {
-            if (cover != null) {
+            if (selection.active) {
+                SelectionBar(
+                    count = selection.ids.size,
+                    onClear = onClearSelection,
+                    onSelectUntagged = onSelectUntagged,
+                )
+            } else if (cover != null) {
                 AlbumHeader(
                     title = header.title.text(),
                     summary = summary,
@@ -282,7 +333,11 @@ private fun AlbumBrowseContent(
                             val badge = badges[item.id]
                             MediaGridCell(
                                 item = item,
-                                onClick = { onOpenItem(index) },
+                                onClick = {
+                                    if (selection.active) onToggleItem(item.id) else onOpenItem(index)
+                                },
+                                onLongClick = { onLongPressItem(item.id) },
+                                selected = item.id in selection.ids,
                                 thumbnail = { thumb, itemModifier ->
                                     MediaThumbnail(
                                         thumb,

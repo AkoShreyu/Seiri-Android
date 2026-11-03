@@ -44,6 +44,27 @@ class SearchRunner(private val dao: LibraryDao) {
 
     suspend fun list(query: BoundQuery): List<MediaItem> = hits(SearchSql.compile(query))
 
+    /**
+     * Ids in [scope] with no sidecar. Uses the same binder as the search bar
+     * (`tag_status:untagged`), so rows that are not loaded in the pager are included.
+     */
+    suspend fun untaggedIds(
+        scope: SearchScope,
+        folderId: Long?,
+        lexicon: SearchLexicon,
+        tagIds: (name: String, category: String?) -> List<Long>,
+    ): List<Long> {
+        val bound = prepare(
+            chips = listOf(SearchChip.TagStatus(tagged = false)),
+            lexicon = lexicon,
+            scope = scope,
+            folderId = folderId,
+            sort = SearchSort.Newest,
+            tagIds = tagIds,
+        ) ?: return emptyList()
+        return list(bound).map { it.id }
+    }
+
     suspend fun page(query: BoundQuery, limit: Int, offset: Int): List<MediaItem> =
         hits(SearchSql.compile(query, limit, offset))
 

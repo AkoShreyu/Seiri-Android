@@ -259,6 +259,16 @@ class MediaRepository(
 
     suspend fun searchCount(query: BoundQuery): Long = searchRunner.count(query)
 
+    /** Untagged ids in [scope], from the search binder. Does not scan files. */
+    suspend fun untaggedIds(scope: SearchScope): List<Long> = kotlinx.coroutines.withContext(Dispatchers.IO) {
+        val lexicon = searchLexicon()
+        val folderId = (scope as? SearchScope.Folder)?.let { folderId(it.path) }
+        val tags = database.library().tagKeys()
+        searchRunner.untaggedIds(scope, folderId, lexicon) { name, category ->
+            tags.filter { it.name == name && (category == null || it.category == category) }.map { it.id }
+        }
+    }
+
     suspend fun loadSearch(query: BoundQuery): List<MediaItem> = searchRunner.list(query)
 
     suspend fun searchSuggestions(category: String?, prefix: String, limit: Int = 8): List<TagSuggestion> =

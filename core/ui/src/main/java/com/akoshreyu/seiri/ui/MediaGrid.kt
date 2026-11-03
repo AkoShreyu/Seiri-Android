@@ -11,6 +11,7 @@ package com.akoshreyu.seiri.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
@@ -23,6 +24,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Label
 import androidx.compose.material.icons.automirrored.filled.LabelOff
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -55,20 +57,42 @@ fun MediaGridCell(
     thumbnail: @Composable (MediaItem, Modifier) -> Unit,
     badge: TagBadge? = TagBadge(item.tagCount, item.hasSidecar),
     showTags: Boolean = true,
+    selected: Boolean = false,
+    onLongClick: (() -> Unit)? = null,
 ) {
     val description = if (item.isVideo) {
         stringResource(R.string.cd_video_item, item.displayName, formatDuration(item.durationMillis))
     } else {
         stringResource(R.string.cd_photo_item, item.displayName)
     }
+    val gestures = if (onLongClick == null) {
+        Modifier.clickable(onClick = onClick)
+    } else {
+        Modifier.combinedClickable(onClick = onClick, onLongClick = onLongClick)
+    }
     Box(
         modifier = Modifier
             .aspectRatio(1f)
             .clip(RoundedCornerShape(4.dp))
             .semantics { contentDescription = description }
-            .clickable(onClick = onClick),
+            .then(gestures),
     ) {
         thumbnail(item, Modifier.fillMaxSize())
+        if (selected) {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.28f)),
+            )
+            Icon(
+                imageVector = Icons.Filled.Check,
+                contentDescription = null,
+                tint = Color.White,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(4.dp),
+            )
+        }
         val tags = if (showTags) badge ?: TagBadge(item.tagCount, item.hasSidecar) else null
         if (tags != null) {
             StatusBadge(
