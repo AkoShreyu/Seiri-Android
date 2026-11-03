@@ -1,0 +1,10 @@
+{
+  "hooks": {
+    "SessionStart": [
+      { "hooks": [ { "type": "command", "command": "sh \"$GROK_WORKSPACE_ROOT/.grok/hooks/record-head.sh\"" } ] }
+    ],
+    "Stop": [
+      { "hooks": [ { "type": "command", "command": "bash \"$GROK_WORKSPACE_ROOT/.grok/hooks/stop-gate.sh\"", "timeout": 1500 } ] }
+    ]
+  }
+}
