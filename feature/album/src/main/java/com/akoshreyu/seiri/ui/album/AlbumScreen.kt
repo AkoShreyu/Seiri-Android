@@ -13,6 +13,7 @@ package com.akoshreyu.seiri.ui.album
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -25,7 +26,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.MoreVert
@@ -47,15 +48,22 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
@@ -83,21 +91,35 @@ import com.akoshreyu.seiri.data.ItemSelection
 import com.akoshreyu.seiri.data.LibraryBrowse
 import com.akoshreyu.seiri.data.MediaItem
 import com.akoshreyu.seiri.data.MediaRepository
-import com.akoshreyu.seiri.data.UserPreferences
 import com.akoshreyu.seiri.data.TagBadge
 import com.akoshreyu.seiri.tags.search.SearchScope
 import com.akoshreyu.seiri.ui.ClearSelectionOnBack
 import com.akoshreyu.seiri.ui.DeleteConfirmDialog
 import com.akoshreyu.seiri.ui.FileActionHost
 import com.akoshreyu.seiri.ui.TrashConfirmDialog
-import com.akoshreyu.seiri.ui.cellDpAfterPinch
-import com.akoshreyu.seiri.ui.gridCellPinch
-import com.akoshreyu.seiri.ui.rememberGridCellDp
+import com.akoshreyu.seiri.ui.GridLevelOverlay
+import com.akoshreyu.seiri.ui.GridPinchFrame
+import com.akoshreyu.seiri.ui.GridZoomLevel
+import com.akoshreyu.seiri.ui.GridZoomMotion
+import com.akoshreyu.seiri.ui.gridPlaceholderColor
+import com.akoshreyu.seiri.ui.gridLevelForAlbumColumns
+import com.akoshreyu.seiri.ui.gridLevelNeighbour
+import com.akoshreyu.seiri.ui.gridLevelPinch
+import com.akoshreyu.seiri.ui.photoDragSelect
+import com.akoshreyu.seiri.ui.rememberGridZoomLevel
+import com.akoshreyu.seiri.ui.rememberSquareColumns
+import com.akoshreyu.seiri.ui.scrollOffsetForViewportTop
+import com.akoshreyu.seiri.ui.squareCellRect
+import com.akoshreyu.seiri.ui.squareCellSize
+import com.akoshreyu.seiri.ui.squareIndexAt
 import com.akoshreyu.seiri.ui.trashNeedsConfirm
 import com.akoshreyu.seiri.ui.LocalSeiriGraph
 import com.akoshreyu.seiri.ui.MediaGridCell
 import com.akoshreyu.seiri.ui.MediaThumbnail
 import com.akoshreyu.seiri.ui.SelectionBar
+import com.akoshreyu.seiri.ui.justified.JustifiedLayout
+import com.akoshreyu.seiri.ui.justified.JustifiedPagingRows
+import com.akoshreyu.seiri.ui.justified.comfortableAspect
 import com.akoshreyu.seiri.ui.rememberPagingRevealState
 import com.akoshreyu.seiri.ui.R as UiR
 import com.akoshreyu.seiri.ui.SeiriShare
@@ -108,6 +130,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -188,6 +211,14 @@ class AlbumViewModel(
 
     fun longPressItem(id: Long) {
         selectionState.update { it.longPress(id) }
+    }
+
+    fun dragTo(order: List<Long>, underId: Long) {
+        selectionState.update { it.dragTo(order, underId) }
+    }
+
+    fun endDrag() {
+        selectionState.update { it.endDrag() }
     }
 
     fun toggleItem(id: Long) {
@@ -282,7 +313,7 @@ fun AlbumScreen(
     var confirmDelete by remember { mutableStateOf(false) }
     var confirmTrashOpen by remember { mutableStateOf(false) }
     val confirmTrash by graph.preferences.confirmTrash.collectAsStateWithLifecycle(false)
-    val cellDp = rememberGridCellDp(graph.preferences)
+    val zoomLevel = rememberGridZoomLevel(graph.preferences)
     FileActionHost(
         prompts = viewModel.actionPrompts,
         snackbarHostState = snackbarHostState,
@@ -321,6 +352,8 @@ fun AlbumScreen(
         onOpenItem = onOpenItem,
         onSearch = onSearch,
         onLongPressItem = viewModel::longPressItem,
+        onDrag = viewModel::dragTo,
+        onDragEnd = viewModel::endDrag,
         onToggleItem = viewModel::toggleItem,
         onClearSelection = viewModel::clearSelection,
         onSelectUntagged = viewModel::selectUntagged,
@@ -346,8 +379,8 @@ fun AlbumScreen(
         },
         onColumns = if (header.folderPath != null) viewModel::setColumns else null,
         onClearBackdrop = if (header.folderPath != null && header.backdropItemId != null) viewModel::clearBackdrop else null,
-        cellDp = cellDp.intValue,
-        onGridZoom = { zoom -> cellDp.intValue = cellDpAfterPinch(cellDp.intValue, zoom) },
+        level = zoomLevel.value,
+        onLevel = { zoomLevel.value = it },
         showBack = showBack,
         showCoverHeader = showCoverHeader,
         bottomContentPadding = bottomContentPadding,
@@ -366,6 +399,8 @@ private fun AlbumBrowseContent(
     onOpenItem: (Int) -> Unit,
     onSearch: () -> Unit,
     onLongPressItem: (Long) -> Unit,
+    onDrag: (List<Long>, Long) -> Unit,
+    onDragEnd: () -> Unit,
     onToggleItem: (Long) -> Unit,
     onClearSelection: () -> Unit,
     onSelectUntagged: () -> Unit,
@@ -381,8 +416,8 @@ private fun AlbumBrowseContent(
     onSetBackdrop: (() -> Unit)?,
     onColumns: ((Int?) -> Unit)?,
     onClearBackdrop: (() -> Unit)?,
-    cellDp: Int,
-    onGridZoom: (Float) -> Unit,
+    level: GridZoomLevel,
+    onLevel: (GridZoomLevel) -> Unit,
     showBack: Boolean = true,
     showCoverHeader: Boolean = true,
     bottomContentPadding: Dp = 0.dp,
@@ -469,62 +504,323 @@ private fun AlbumBrowseContent(
                     }
                 }
             }
-            val columns = header.columns
-            val gridState = rememberPagingRevealState(revealItemId, pages)
+            AlbumPagesGrid(
+                pages = pages,
+                badges = badges,
+                revealItemId = revealItemId,
+                selection = selection,
+                level = level,
+                fixedColumns = header.columns,
+                onLevel = onLevel,
+                onOpenItem = onOpenItem,
+                onToggleItem = onToggleItem,
+                onLongPressItem = onLongPressItem,
+                onDrag = onDrag,
+                onDragEnd = onDragEnd,
+                modifier = Modifier.fillMaxWidth().weight(1f),
+            )
+        }
+    }
+}
+
+@Composable
+private fun AlbumPagesGrid(
+    pages: androidx.paging.compose.LazyPagingItems<MediaItem>,
+    badges: Map<Long, TagBadge>,
+    revealItemId: Long?,
+    selection: ItemSelection,
+    level: GridZoomLevel,
+    fixedColumns: Int?,
+    onLevel: (GridZoomLevel) -> Unit,
+    onOpenItem: (Int) -> Unit,
+    onToggleItem: (Long) -> Unit,
+    onLongPressItem: (Long) -> Unit,
+    onDrag: (List<Long>, Long) -> Unit,
+    onDragEnd: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val config = LocalConfiguration.current
+    val density = LocalDensity.current
+    val widthPx = with(density) { config.screenWidthDp.dp.roundToPx() }
+    val heightPx = with(density) { config.screenHeightDp.dp.roundToPx() }
+    val mapped = gridLevelForAlbumColumns(fixedColumns, config.smallestScreenWidthDp)
+    val shown = mapped ?: level
+    val squareColumns = rememberSquareColumns(shown)
+    val columns = fixedColumns ?: squareColumns
+    val comfortable = fixedColumns == null && shown == GridZoomLevel.Comfortable
+    var frame by remember { mutableStateOf(GridPinchFrame()) }
+    var anchor by remember { mutableStateOf<PinchAnchor?>(null) }
+    var layoutGeneration by remember { mutableIntStateOf(0) }
+    var laidOutGeneration by remember { mutableIntStateOf(0) }
+    val gridState = rememberPagingRevealState(revealItemId, pages)
+    val listState = rememberLazyListState()
+    var justified by remember { mutableStateOf(JustifiedLayout.Empty) }
+    var viewportWidth by remember { mutableFloatStateOf(0f) }
+    var viewportHeight by remember { mutableFloatStateOf(0f) }
+    val gapPx = with(density) { GridZoomMotion.GUTTER_DP.dp.toPx() }
+    fun contentScrollY(): Float {
+        if (comfortable) {
+            val row = justified.rows.getOrNull(listState.firstVisibleItemIndex)
+            return (row?.y ?: 0) + listState.firstVisibleItemScrollOffset.toFloat()
+        }
+        val first = gridState.layoutInfo.visibleItemsInfo.minByOrNull { it.index }
+        if (first == null || columns <= 0 || viewportWidth <= 0f) return 0f
+        val cell = squareCellSize(viewportWidth, columns, gapPx)
+        val row = first.index / columns
+        return row * (cell + gapPx) - first.offset.y
+    }
+    val trackingPinch = frame.active || frame.progress > 0f || anchor != null
+    val scrollY = if (trackingPinch) contentScrollY() else 0f
+    val order = pages.itemSnapshotList.map { it?.id }
+    val aspects = pages.itemSnapshotList.map { item ->
+        if (item == null) 1f else item.comfortableAspect()
+    }
+    fun anchorIndex(): Int? {
+        val contentYOffset = contentScrollY()
+        val contentX = frame.centroid.x
+        val contentY = frame.centroid.y + contentYOffset
+        if (comfortable) {
+            val row = justified.rowAtY(contentY) ?: return null
+            val x = contentX.toInt()
+            return (row.firstItem..row.lastItem).firstOrNull { candidate ->
+                val place = justified.placements.getOrNull(candidate) ?: return@firstOrNull false
+                x >= place.x && x < place.x + place.width
+            }
+        }
+        val cell = squareCellSize(viewportWidth, columns, gapPx)
+        return squareIndexAt(contentX, contentY, columns, cell, gapPx, pages.itemCount)
+    }
+    fun viewportTopOf(index: Int): Float {
+        val contentYOffset = contentScrollY()
+        if (comfortable) {
+            val top = justified.placements.getOrNull(index)?.y?.toFloat() ?: return 0f
+            return top - contentYOffset
+        }
+        val cell = squareCellSize(viewportWidth, columns, gapPx)
+        return squareCellRect(index, columns, cell, gapPx).top - contentYOffset
+    }
+    fun itemAt(position: Offset): Long? {
+        if (comfortable) {
+            val contentY = position.y + contentScrollY()
+            val row = justified.rowAtY(contentY) ?: return null
+            val x = position.x.toInt()
+            val index = (row.firstItem..row.lastItem).firstOrNull { candidate ->
+                val place = justified.placements.getOrNull(candidate) ?: return@firstOrNull false
+                x >= place.x && x < place.x + place.width
+            } ?: return null
+            return pages.itemSnapshotList.getOrNull(index)?.id
+        }
+        val hit = gridState.layoutInfo.visibleItemsInfo.firstOrNull { info ->
+            position.x >= info.offset.x &&
+                position.x < info.offset.x + info.size.width &&
+                position.y >= info.offset.y &&
+                position.y < info.offset.y + info.size.height
+        } ?: return null
+        return pages.itemSnapshotList.getOrNull(hit.index)?.id
+    }
+    val gridModifier = modifier
+        .onSizeChanged {
+            viewportWidth = it.width.toFloat()
+            viewportHeight = it.height.toFloat()
+        }
+        .gridLevelPinch(
+            enabled = fixedColumns == null,
+            canGoLarger = gridLevelNeighbour(shown, towardLarger = true) != null,
+            canGoSmaller = gridLevelNeighbour(shown, towardLarger = false) != null,
+            onFrame = { frame = it },
+            onCommit = { larger ->
+                val next = gridLevelNeighbour(shown, larger) ?: return@gridLevelPinch
+                val index = anchorIndex()
+                if (index != null) {
+                    layoutGeneration += 1
+                    anchor = PinchAnchor(
+                        sourceLevel = shown,
+                        level = next,
+                        index = index,
+                        viewportTop = viewportTopOf(index),
+                        scrollY = contentScrollY(),
+                        towardLarger = larger,
+                        centroid = frame.centroid,
+                        generation = layoutGeneration,
+                    )
+                }
+                onLevel(next)
+            },
+        )
+        .photoDragSelect(
+            itemAt = ::itemAt,
+            viewportHeightPx = { viewportHeight },
+            scrollBy = { delta ->
+                if (comfortable) listState.scrollBy(delta) else gridState.scrollBy(delta)
+            },
+            onLongPress = onLongPressItem,
+            onMove = { id -> onDrag(order.mapNotNull { it }, id) },
+            onEnd = onDragEnd,
+        )
+    val hold = anchor
+    val drawn = if (hold != null && frame.progress <= 0.001f) {
+        GridPinchFrame(
+            active = true,
+            progress = 1f,
+            towardLarger = hold.towardLarger,
+            centroid = hold.centroid,
+        )
+    } else {
+        frame
+    }
+    val overlayLevel = hold?.sourceLevel ?: shown
+    val overlayScroll = hold?.scrollY ?: scrollY
+    LaunchedEffect(hold?.generation, shown) {
+        val pending = hold ?: return@LaunchedEffect
+        if (pending.level != shown) return@LaunchedEffect
+        try {
+            val delta = scrollOffsetForViewportTop(pending.viewportTop).toFloat()
+            if (pending.level == GridZoomLevel.Comfortable && fixedColumns == null) {
+                snapshotFlow { laidOutGeneration to justified.placements.size }
+                    .first { (generation, size) ->
+                        generation == pending.generation && (pages.itemCount == 0 || size >= pages.itemCount)
+                    }
+                justified.rowOfItem(pending.index)?.let { row ->
+                    listState.scrollToItem(row.index)
+                    if (delta != 0f) listState.scrollBy(delta)
+                }
+            } else if (pending.index < pages.itemCount) {
+                gridState.scrollToItem(pending.index)
+                if (delta != 0f) gridState.scrollBy(delta)
+            }
+        } finally {
+            if (anchor?.generation == pending.generation) anchor = null
+        }
+    }
+    Box(gridModifier) {
+        Box(
+            Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    alpha = if (drawn.progress > 0.001f) 0f else 1f
+                    val scale = if (drawn.progress <= 0.001f) drawn.rubber else 1f
+                    scaleX = scale
+                    scaleY = scale
+                },
+        ) {
             if (pages.itemCount == 0 && pages.loadState.refresh is LoadState.Loading) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator()
                 }
-            } else {
-                val gridModifier = if (columns == null) {
-                    Modifier.fillMaxWidth().weight(1f).gridCellPinch(onGridZoom)
-                } else {
-                    Modifier.fillMaxWidth().weight(1f)
+            } else if (comfortable) {
+                JustifiedPagingRows(
+                    pages = pages,
+                    aspectOf = { it.comfortableAspect() },
+                    modifier = Modifier.fillMaxSize(),
+                    gap = GridZoomMotion.COMFORTABLE_GUTTER_DP.dp,
+                    state = listState,
+                    onLayout = { layout ->
+                        justified = layout
+                        laidOutGeneration = layoutGeneration
+                    },
+                ) { item, index ->
+                    PagingCell(item, index, badges, selection, onOpenItem, onToggleItem, square = false)
                 }
+            } else {
                 LazyVerticalGrid(
-                    columns = if (columns == null) GridCells.Adaptive(cellDp.dp) else GridCells.Fixed(columns),
+                    columns = GridCells.Fixed(columns.coerceAtLeast(1)),
                     state = gridState,
-                    modifier = gridModifier,
-                    contentPadding = PaddingValues(4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(0.dp),
+                    horizontalArrangement = Arrangement.spacedBy(GridZoomMotion.GUTTER_DP.dp),
+                    verticalArrangement = Arrangement.spacedBy(GridZoomMotion.GUTTER_DP.dp),
                 ) {
-                    items(
-                        count = pages.itemCount,
-                        key = pages.itemKey { it.id },
-                    ) { index ->
-                        val item = pages[index]
-                        if (item == null) {
-                            Box(
-                                Modifier
-                                    .aspectRatio(1f)
-                                    .clip(RoundedCornerShape(4.dp))
-                                    .background(MaterialTheme.colorScheme.surfaceVariant),
-                            )
-                        } else {
-                            val badge = badges[item.id]
-                            MediaGridCell(
-                                item = item,
-                                onClick = {
-                                    if (selection.active) onToggleItem(item.id) else onOpenItem(index)
-                                },
-                                onLongClick = { onLongPressItem(item.id) },
-                                selected = item.id in selection.ids,
-                                thumbnail = { thumb, itemModifier ->
-                                    MediaThumbnail(
-                                        thumb,
-                                        itemModifier.sharedTransitionKey(SeiriShare.media(thumb.id)),
-                                    )
-                                },
-                                badge = badge,
-                                showTags = badge != null,
-                            )
-                        }
+                    items(count = pages.itemCount, key = pages.itemKey { it.id }) { index ->
+                        PagingCell(
+                            item = pages[index],
+                            index = index,
+                            badges = badges,
+                            selection = selection,
+                            onOpenItem = onOpenItem,
+                            onToggleItem = onToggleItem,
+                            square = true,
+                        )
                     }
                 }
             }
         }
+        val overlayNeighbour = gridLevelNeighbour(overlayLevel, drawn.towardLarger)
+        GridLevelOverlay(
+            frame = drawn,
+            level = overlayLevel,
+            smallestWidthDp = config.smallestScreenWidthDp,
+            widthPx = widthPx,
+            heightPx = heightPx,
+            viewportWidthPx = viewportWidth,
+            viewportHeightPx = viewportHeight,
+            scrollY = overlayScroll,
+            count = pages.itemCount,
+            aspects = aspects,
+        ) { index ->
+            PagingCell(
+                item = pages.itemSnapshotList.getOrNull(index),
+                index = index,
+                badges = badges,
+                selection = selection,
+                onOpenItem = onOpenItem,
+                onToggleItem = onToggleItem,
+                square = overlayLevel != GridZoomLevel.Comfortable &&
+                    overlayNeighbour != GridZoomLevel.Comfortable,
+                clicksEnabled = false,
+            )
+        }
     }
+}
+
+private data class PinchAnchor(
+    val sourceLevel: GridZoomLevel,
+    val level: GridZoomLevel,
+    val index: Int,
+    val viewportTop: Float,
+    val scrollY: Float,
+    val towardLarger: Boolean,
+    val centroid: Offset,
+    val generation: Int,
+)
+
+@Composable
+private fun PagingCell(
+    item: MediaItem?,
+    index: Int,
+    badges: Map<Long, TagBadge>,
+    selection: ItemSelection,
+    onOpenItem: (Int) -> Unit,
+    onToggleItem: (Long) -> Unit,
+    square: Boolean,
+    clicksEnabled: Boolean = true,
+) {
+    if (item == null) {
+        Box(
+            Modifier
+                .then(if (square) Modifier.aspectRatio(1f) else Modifier.fillMaxSize())
+                .background(gridPlaceholderColor()),
+        )
+        return
+    }
+    val badge = badges[item.id]
+    MediaGridCell(
+        item = item,
+        square = square,
+        selectionActive = selection.active,
+        clicksEnabled = clicksEnabled,
+        onClick = {
+            if (selection.active) onToggleItem(item.id) else onOpenItem(index)
+        },
+        selected = item.id in selection.ids,
+        thumbnail = { thumb, itemModifier ->
+            MediaThumbnail(
+                thumb,
+                itemModifier.sharedTransitionKey(SeiriShare.media(thumb.id)),
+            )
+        },
+        badge = badge,
+        showTags = badge != null,
+    )
 }
 
 @Composable
@@ -534,9 +830,7 @@ fun AlbumContent(
     onOpenItem: (Int) -> Unit,
     onSearch: () -> Unit = {},
     modifier: Modifier = Modifier,
-    cellDp: Int = UserPreferences.GRID_CELL_DEFAULT_DP,
     columns: Int? = null,
-    onGridZoom: ((Float) -> Unit)? = null,
     thumbnail: @Composable (MediaItem, Modifier) -> Unit = { item, itemModifier ->
         MediaThumbnail(item, itemModifier)
     },
@@ -588,17 +882,13 @@ fun AlbumContent(
                 thumbnail = thumbnail,
                 shareKey = null,
             )
-            val gridModifier = if (columns == null && onGridZoom != null) {
-                Modifier.fillMaxWidth().weight(1f).gridCellPinch(onGridZoom)
-            } else {
-                Modifier.fillMaxWidth().weight(1f)
-            }
+            val dayColumns = rememberSquareColumns(GridZoomLevel.Day)
             LazyVerticalGrid(
-                columns = if (columns == null) GridCells.Adaptive(cellDp.dp) else GridCells.Fixed(columns),
-                modifier = gridModifier,
-                contentPadding = PaddingValues(4.dp),
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
+                columns = GridCells.Fixed((columns ?: dayColumns).coerceAtLeast(1)),
+                modifier = Modifier.fillMaxWidth().weight(1f),
+                contentPadding = PaddingValues(0.dp),
+                horizontalArrangement = Arrangement.spacedBy(GridZoomMotion.GUTTER_DP.dp),
+                verticalArrangement = Arrangement.spacedBy(GridZoomMotion.GUTTER_DP.dp),
             ) {
                 itemsIndexed(state.items, key = { _, item -> item.id }) { index, item ->
                     MediaGridCell(

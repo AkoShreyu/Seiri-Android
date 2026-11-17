@@ -182,6 +182,14 @@ class SearchViewModel(
         selectionState.update { it.longPress(id) }
     }
 
+    fun dragTo(order: List<Long>, underId: Long) {
+        selectionState.update { it.dragTo(order, underId) }
+    }
+
+    fun endDrag() {
+        selectionState.update { it.endDrag() }
+    }
+
     fun toggleItem(id: Long) {
         selectionState.update { it.tap(id) }
     }

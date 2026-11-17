@@ -22,9 +22,11 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -54,6 +56,7 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -68,6 +71,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -105,13 +109,14 @@ import com.akoshreyu.seiri.tags.search.SearchState
 import com.akoshreyu.seiri.tags.search.withPolarity
 import com.akoshreyu.seiri.ui.LocalSeiriGraph
 import com.akoshreyu.seiri.ui.ClearSelectionOnBack
-import com.akoshreyu.seiri.data.UserPreferences
 import com.akoshreyu.seiri.ui.DeleteConfirmDialog
 import com.akoshreyu.seiri.ui.FileActionHost
 import com.akoshreyu.seiri.ui.TrashConfirmDialog
-import com.akoshreyu.seiri.ui.cellDpAfterPinch
-import com.akoshreyu.seiri.ui.gridCellPinch
-import com.akoshreyu.seiri.ui.rememberGridCellDp
+import com.akoshreyu.seiri.ui.GridZoomLevel
+import com.akoshreyu.seiri.ui.GridZoomMotion
+import com.akoshreyu.seiri.ui.gridPlaceholderColor
+import com.akoshreyu.seiri.ui.photoDragSelect
+import com.akoshreyu.seiri.ui.rememberSquareColumns
 import com.akoshreyu.seiri.ui.trashNeedsConfirm
 import com.akoshreyu.seiri.ui.MediaGridCell
 import com.akoshreyu.seiri.ui.SelectionBar
@@ -153,7 +158,6 @@ fun SearchScreen(
     var confirmDelete by remember { mutableStateOf(false) }
     var confirmTrashOpen by remember { mutableStateOf(false) }
     val confirmTrash by graph.preferences.confirmTrash.collectAsStateWithLifecycle(false)
-    val cellDp = rememberGridCellDp(graph.preferences)
     FileActionHost(
         prompts = viewModel.actionPrompts,
         snackbarHostState = snackbarHostState,
@@ -222,6 +226,8 @@ fun SearchScreen(
         onOpenFilters = viewModel::openFilters,
         selection = selection,
         onLongPressItem = viewModel::longPressItem,
+        onDrag = viewModel::dragTo,
+        onDragEnd = viewModel::endDrag,
         onToggleItem = viewModel::toggleItem,
         onClearSelection = viewModel::clearSelection,
         onSelectUntagged = viewModel::selectUntagged,
@@ -240,8 +246,6 @@ fun SearchScreen(
         },
         onDelete = { confirmDelete = true },
         onShare = viewModel::shareSelection,
-        cellDp = cellDp.intValue,
-        onGridZoom = { zoom -> cellDp.intValue = cellDpAfterPinch(cellDp.intValue, zoom) },
         onOpenItem = { indexInGrid ->
             onOpenItem(indexInGrid, SearchScope.keyOf(scope), viewModel.canonicalQuery(), SearchSort.keyOf(sort))
         },
@@ -299,8 +303,8 @@ internal fun SearchContent(
     onTrash: () -> Unit = {},
     onDelete: () -> Unit = {},
     onShare: () -> Unit = {},
-    cellDp: Int = UserPreferences.GRID_CELL_DEFAULT_DP,
-    onGridZoom: ((Float) -> Unit)? = null,
+    onDrag: (List<Long>, Long) -> Unit = { _, _ -> },
+    onDragEnd: () -> Unit = {},
 ) {
     var filtersOpen by remember { mutableStateOf(false) }
     val albumScope = albumScopeOf(albumKey)
@@ -449,33 +453,49 @@ internal fun SearchContent(
                 }
                 else -> {
                     val gridState = rememberPagingRevealState(revealItemId, pages)
-                    val gridModifier = if (onGridZoom == null) {
-                        Modifier.fillMaxWidth().weight(1f).testTag("search-grid")
-                    } else {
-                        Modifier.fillMaxWidth().weight(1f).testTag("search-grid").gridCellPinch(onGridZoom)
-                    }
+                    val dayColumns = rememberSquareColumns(GridZoomLevel.Day)
+                    var viewportHeight by remember { mutableFloatStateOf(0f) }
+                    val order = pages.itemSnapshotList.mapNotNull { it?.id }
                     LazyVerticalGrid(
-                        columns = GridCells.Adaptive(cellDp.dp),
+                        columns = GridCells.Fixed(dayColumns.coerceAtLeast(1)),
                         state = gridState,
-                        modifier = gridModifier,
-                        contentPadding = PaddingValues(4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                            .testTag("search-grid")
+                            .onSizeChanged { viewportHeight = it.height.toFloat() }
+                            .photoDragSelect(
+                                itemAt = { position ->
+                                    val hit = gridState.layoutInfo.visibleItemsInfo.firstOrNull { info ->
+                                        position.x >= info.offset.x &&
+                                            position.x < info.offset.x + info.size.width &&
+                                            position.y >= info.offset.y &&
+                                            position.y < info.offset.y + info.size.height
+                                    } ?: return@photoDragSelect null
+                                    pages.itemSnapshotList.getOrNull(hit.index)?.id
+                                },
+                                viewportHeightPx = { viewportHeight },
+                                scrollBy = { gridState.scrollBy(it) },
+                                onLongPress = onLongPressItem,
+                                onMove = { onDrag(order, it) },
+                                onEnd = onDragEnd,
+                            ),
+                        contentPadding = PaddingValues(0.dp),
+                        horizontalArrangement = Arrangement.spacedBy(GridZoomMotion.GUTTER_DP.dp),
+                        verticalArrangement = Arrangement.spacedBy(GridZoomMotion.GUTTER_DP.dp),
                     ) {
                         items(count = pages.itemCount, key = pages.itemKey { it.id }) { index ->
                             val item = pages[index]
                             if (item == null) {
-                                Box(
-                                    Modifier.aspectRatio(1f).background(MaterialTheme.colorScheme.surfaceVariant),
-                                )
+                                Box(Modifier.aspectRatio(1f).background(gridPlaceholderColor()))
                             } else {
                                 val shown = displayedBadge(item, badges[item.id])
                                 MediaGridCell(
                                     item = item,
+                                    selectionActive = selection.active,
                                     onClick = {
                                         if (selection.active) onToggleItem(item.id) else onOpenItem(index)
                                     },
-                                    onLongClick = { onLongPressItem(item.id) },
                                     selected = item.id in selection.ids,
                                     thumbnail = { thumb, itemModifier ->
                                         MediaThumbnail(thumb, itemModifier.sharedTransitionKey(SeiriShare.media(thumb.id)))

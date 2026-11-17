@@ -9,73 +9,214 @@
 
 package com.akoshreyu.seiri.ui
 
+import androidx.compose.animation.core.LinearOutSlowInEasing
+import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.MutableIntState
-import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.dp
 import com.akoshreyu.seiri.data.UserPreferences
-import kotlin.math.roundToInt
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** Zoom above 1 enlarges the cell. The result stays inside [min, max]. */
-fun cellDpAfterPinch(
-    current: Int,
-    zoom: Float,
-    min: Int = UserPreferences.GRID_CELL_MIN_DP,
-    max: Int = UserPreferences.GRID_CELL_MAX_DP,
-): Int = (current * zoom).roundToInt().coerceIn(min, max)
+data class GridPinchFrame(
+    val active: Boolean = false,
+    val scale: Float = 1f,
+    val progress: Float = 0f,
+    val towardLarger: Boolean = true,
+    val centroid: Offset = Offset.Zero,
+    val rubber: Float = 1f,
+)
 
 /**
- * Two pointers resize the grid and are consumed so the lazy grid does not scroll.
- * One pointer is left for the grid's own scroll.
+ * Two-finger pinch between Month, Day, and Comfortable.
+ * One finger is left for scrolling. Past either end the grid rubber-bands.
  */
 @Composable
-fun Modifier.gridCellPinch(onZoom: (Float) -> Unit): Modifier {
-    val latest = rememberUpdatedState(onZoom)
+fun Modifier.gridLevelPinch(
+    enabled: Boolean,
+    canGoLarger: Boolean,
+    canGoSmaller: Boolean,
+    onFrame: (GridPinchFrame) -> Unit,
+    onCommit: (towardLarger: Boolean) -> Unit,
+): Modifier {
+    val frameSink = rememberUpdatedState(onFrame)
+    val commitSink = rememberUpdatedState(onCommit)
+    val largerSink = rememberUpdatedState(canGoLarger)
+    val smallerSink = rememberUpdatedState(canGoSmaller)
+    if (!enabled) return this
     return pointerInput(Unit) {
-        awaitEachGesture {
-            awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-            var active = true
-            while (active) {
-                val event = awaitPointerEvent(pass = PointerEventPass.Initial)
-                if (event.changes.count { it.pressed } >= 2) {
-                    val zoom = event.calculateZoom()
-                    if (zoom.isFinite() && zoom != 1f) latest.value(zoom)
-                    event.changes.forEach { change ->
-                        if (change.pressed) change.consume()
+        coroutineScope {
+            val scope = this
+            val input = this@pointerInput
+            input.awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                var pinching = false
+                var startSpan = 0f
+                var lastSpan = 0f
+                var scale = 1f
+                var centroid = down.position
+                var rubber = 1f
+                var rubberArmed = false
+                var rubberReturning = false
+                var rubberJob: kotlinx.coroutines.Job? = null
+                fun publish(active: Boolean) {
+                    val larger = scale >= 1f
+                    val allowed = if (larger) largerSink.value else smallerSink.value
+                    val progress = if (allowed && pinching) gridPinchProgress(scale, larger) else 0f
+                    frameSink.value(
+                        GridPinchFrame(
+                            active = active,
+                            scale = scale,
+                            progress = progress,
+                            towardLarger = larger,
+                            centroid = centroid,
+                            rubber = if (allowed) 1f else rubber,
+                        ),
+                    )
+                }
+                while (true) {
+                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                    val pressed = event.changes.filter { it.pressed }
+                    if (pressed.size < 2) break
+                    val points = pressed.map { it.position.x to it.position.y }
+                    val span = pointerSpan(points)
+                    centroid = Offset(
+                        pressed.sumOf { it.position.x.toDouble() }.toFloat() / pressed.size,
+                        pressed.sumOf { it.position.y.toDouble() }.toFloat() / pressed.size,
+                    )
+                    if (!pinching) {
+                        if (startSpan == 0f) startSpan = span
+                        val slop = viewConfiguration.touchSlop
+                        if (span >= slop && kotlin.math.abs(span - startSpan) >= slop) {
+                            pinching = true
+                            lastSpan = span
+                            scale = 1f
+                        }
+                    } else if (lastSpan > 0f && span > 0f) {
+                        scale *= span / lastSpan
+                        lastSpan = span
+                    }
+                    if (pinching) {
+                        val larger = scale >= 1f
+                        val allowed = if (larger) largerSink.value else smallerSink.value
+                        if (!allowed && !rubberReturning) {
+                            rubber = gridRubberBand(scale)
+                            if (rubber < 1f && !rubberArmed) {
+                                rubberArmed = true
+                                rubberJob = scope.launch {
+                                    delay(GridZoomMotion.RUBBER_HOLD_MS.toLong())
+                                    rubberReturning = true
+                                    val from = rubber
+                                    animate(
+                                        initialValue = from,
+                                        targetValue = 1f,
+                                        animationSpec = tween(
+                                            durationMillis = GridZoomMotion.RUBBER_RETURN_MS,
+                                            easing = LinearOutSlowInEasing,
+                                        ),
+                                    ) { value, _ ->
+                                        rubber = value
+                                        publish(active = true)
+                                    }
+                                }
+                            }
+                        }
+                        event.changes.forEach { change ->
+                            if (change.pressed) change.consume()
+                        }
+                        publish(active = true)
                     }
                 }
-                active = event.changes.any { it.pressed }
+                if (!pinching) return@awaitEachGesture
+                rubberJob?.cancel()
+                val larger = scale >= 1f
+                val allowed = if (larger) largerSink.value else smallerSink.value
+                val progress = if (allowed) gridPinchProgress(scale, larger) else 0f
+                val commit = allowed && gridPinchCommits(progress)
+                val target = if (commit) 1f else 0f
+                scope.launch {
+                    if (progress != target) {
+                        animate(
+                            initialValue = progress,
+                            targetValue = target,
+                            animationSpec = tween(
+                                durationMillis = GridZoomMotion.SNAP_MS,
+                                easing = LinearOutSlowInEasing,
+                            ),
+                        ) { value, _ ->
+                            frameSink.value(
+                                GridPinchFrame(
+                                    active = true,
+                                    scale = scale,
+                                    progress = value,
+                                    towardLarger = larger,
+                                    centroid = centroid,
+                                    rubber = 1f,
+                                ),
+                            )
+                        }
+                    }
+                    if (commit) commitSink.value(larger)
+                    if (rubber < 1f) {
+                        animate(
+                            initialValue = rubber,
+                            targetValue = 1f,
+                            animationSpec = tween(
+                                durationMillis = GridZoomMotion.RUBBER_RETURN_MS,
+                                easing = LinearOutSlowInEasing,
+                            ),
+                        ) { value, _ ->
+                            frameSink.value(GridPinchFrame(rubber = value, centroid = centroid))
+                        }
+                    }
+                    frameSink.value(GridPinchFrame())
+                }
             }
         }
     }
 }
 
-/** Loads [UserPreferences.gridCellDp] and writes later edits. The first value is the stored size. */
 @Composable
-fun rememberGridCellDp(preferences: UserPreferences): MutableIntState {
-    val cellDp = remember { mutableIntStateOf(UserPreferences.GRID_CELL_DEFAULT_DP) }
+fun rememberSquareColumns(level: GridZoomLevel): Int {
+    val config = LocalConfiguration.current
+    val density = LocalDensity.current
+    val widthPx = with(density) { config.screenWidthDp.dp.roundToPx() }
+    val heightPx = with(density) { config.screenHeightDp.dp.roundToPx() }
+    return squareColumnCount(level, config.smallestScreenWidthDp, widthPx, heightPx)
+}
+
+/** Loads the library zoom level from the saved cell size and writes later edits. */
+@Composable
+fun rememberGridZoomLevel(preferences: UserPreferences): MutableState<GridZoomLevel> {
+    val level = remember { mutableStateOf(GridZoomLevel.Day) }
     LaunchedEffect(preferences) {
-        cellDp.intValue = preferences.gridCellDp.first()
-        snapshotFlow { cellDp.intValue }
+        level.value = gridLevelFromCellDp(preferences.gridCellDp.first())
+        snapshotFlow { level.value }
             .distinctUntilChanged()
             .drop(1)
             .collect { value ->
-                withContext(NonCancellable) { preferences.setGridCellDp(value) }
+                withContext(NonCancellable) { preferences.setGridCellDp(cellDpForGridLevel(value)) }
             }
     }
-    return cellDp
+    return level
 }

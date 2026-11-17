@@ -48,6 +48,20 @@ class ItemSelectionTest {
     }
 
     @Test
+    fun dragKeepsEarlierPicksAndDropsOnlyThisGesture() {
+        val before = ItemSelection(active = true, ids = setOf(1L))
+        val dragging = before.longPress(3L)
+        val order = listOf(1L, 2L, 3L, 4L, 5L)
+        val extended = dragging.dragTo(order, 5L)
+        assertEquals(setOf(1L, 3L, 4L, 5L), extended.ids)
+        val pulledBack = extended.dragTo(order, 3L)
+        assertEquals(setOf(1L, 3L), pulledBack.ids)
+        val ended = pulledBack.endDrag()
+        assertEquals(setOf(1L, 3L), ended.ids)
+        assertEquals(null, ended.anchorId)
+    }
+
+    @Test
     fun selectAddsIdsThatAreNotOnScreen() {
         val selected = ItemSelection().longPress(1L).select(setOf(8L, 9L))
         assertEquals(setOf(1L, 8L, 9L), selected.ids)

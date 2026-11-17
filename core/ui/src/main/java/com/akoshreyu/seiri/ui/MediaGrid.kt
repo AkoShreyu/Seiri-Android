@@ -9,7 +9,9 @@
 
 package com.akoshreyu.seiri.ui
 
+import android.view.HapticFeedbackConstants
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Box
@@ -38,7 +40,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -58,6 +63,9 @@ fun MediaGridCell(
     badge: TagBadge? = TagBadge(item.tagCount, item.hasSidecar),
     showTags: Boolean = true,
     selected: Boolean = false,
+    selectionActive: Boolean = false,
+    square: Boolean = true,
+    clicksEnabled: Boolean = true,
     onLongClick: (() -> Unit)? = null,
 ) {
     val description = if (item.isVideo) {
@@ -65,32 +73,40 @@ fun MediaGridCell(
     } else {
         stringResource(R.string.cd_photo_item, item.displayName)
     }
+    val view = LocalView.current
     val gestures = if (onLongClick == null) {
-        Modifier.clickable(onClick = onClick)
+        Modifier.clickable(enabled = clicksEnabled, onClick = onClick)
     } else {
-        Modifier.combinedClickable(onClick = onClick, onLongClick = onLongClick)
+        Modifier.combinedClickable(
+            enabled = clicksEnabled,
+            onClick = onClick,
+            onLongClick = {
+                view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                onLongClick()
+            },
+        )
     }
+    val corner = if (selected) GridZoomMotion.SELECTED_CORNER_DP.dp else 0.dp
+    val inset = if (selected) GridZoomMotion.SELECTED_INSET_DP.dp else 0.dp
     Box(
         modifier = Modifier
-            .aspectRatio(1f)
-            .clip(RoundedCornerShape(4.dp))
+            .then(if (square) Modifier.aspectRatio(1f) else Modifier.fillMaxSize())
             .semantics { contentDescription = description }
             .then(gestures),
     ) {
-        thumbnail(item, Modifier.fillMaxSize())
-        if (selected) {
-            Box(
-                Modifier
-                    .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.28f)),
-            )
-            Icon(
-                imageVector = Icons.Filled.Check,
-                contentDescription = null,
-                tint = Color.White,
+        thumbnail(
+            item,
+            Modifier
+                .fillMaxSize()
+                .padding(inset)
+                .clip(RoundedCornerShape(corner)),
+        )
+        if (selectionActive) {
+            SelectionMark(
+                selected = selected,
                 modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(4.dp),
+                    .align(Alignment.TopStart)
+                    .padding(GridZoomMotion.CHECK_INSET_DP.dp),
             )
         }
         val tags = if (showTags) badge ?: TagBadge(item.tagCount, item.hasSidecar) else null
@@ -99,7 +115,7 @@ fun MediaGridCell(
                 icon = if (tags.hasSidecar) Icons.AutoMirrored.Filled.Label else Icons.AutoMirrored.Filled.LabelOff,
                 description = stringResource(if (tags.hasSidecar) R.string.cd_tagged else R.string.cd_untagged),
                 modifier = Modifier
-                    .align(Alignment.TopStart)
+                    .align(if (selectionActive) Alignment.TopEnd else Alignment.TopStart)
                     .padding(4.dp),
             )
             CountBadge(
@@ -223,6 +239,33 @@ private fun formatDuration(durationMillis: Long): String {
 }
 
 @Composable
+private fun SelectionMark(selected: Boolean, modifier: Modifier = Modifier) {
+    val mark = GridZoomMotion.CHECK_DP.dp
+    Box(
+        modifier
+            .size(mark)
+            .graphicsLayer { alpha = if (selected) 1f else GridZoomMotion.UNCHECKED_ALPHA },
+        contentAlignment = Alignment.Center,
+    ) {
+        if (selected) {
+            Box(Modifier.fillMaxSize().background(Color.White, CircleShape))
+            Icon(
+                imageVector = Icons.Filled.Check,
+                contentDescription = null,
+                tint = Color.Black,
+                modifier = Modifier.size(16.dp),
+            )
+        } else {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .border(1.5.dp, Color.White, CircleShape),
+            )
+        }
+    }
+}
+
+@Composable
 private fun StatusBadge(
     icon: ImageVector,
     description: String,
@@ -255,3 +298,12 @@ private fun CountBadge(text: String, modifier: Modifier = Modifier) {
             .padding(horizontal = 4.dp, vertical = 2.dp),
     )
 }
+
+/** Loading tile colour, following the light or dark scheme in use. */
+@Composable
+fun gridPlaceholderColor(): Color =
+    if (MaterialTheme.colorScheme.surface.luminance() < 0.5f) {
+        Color(GridZoomMotion.PLACEHOLDER_NIGHT)
+    } else {
+        Color(GridZoomMotion.PLACEHOLDER)
+    }
