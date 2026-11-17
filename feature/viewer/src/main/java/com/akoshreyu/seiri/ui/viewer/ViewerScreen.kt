@@ -53,6 +53,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -89,6 +90,7 @@ import java.time.ZoneId
 import com.akoshreyu.seiri.ui.DeleteConfirmDialog
 import com.akoshreyu.seiri.ui.FileActionHost
 import com.akoshreyu.seiri.ui.LocalSeiriGraph
+import com.akoshreyu.seiri.ui.LocalNavAnimatedVisibilityScope
 import com.akoshreyu.seiri.ui.SeiriShare
 import com.akoshreyu.seiri.ui.TrashConfirmDialog
 import com.akoshreyu.seiri.ui.trashNeedsConfirm
@@ -292,6 +294,7 @@ fun ViewerScreen(
         chromeVisible = chromeVisible,
         snackbarHostState = snackbarHostState,
         onToggleChrome = { chromeVisible = !chromeVisible },
+        onPlaybackEnded = { chromeVisible = true },
         onBack = onBack,
         onPageItem = { page ->
             current = page
@@ -476,6 +479,7 @@ fun ViewerContent(
     chromeVisible: Boolean,
     snackbarHostState: SnackbarHostState,
     onToggleChrome: () -> Unit,
+    onPlaybackEnded: () -> Unit = {},
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
     onPageItem: (MediaItem) -> Unit = {},
@@ -532,10 +536,22 @@ fun ViewerContent(
     var pointerCount by remember { mutableIntStateOf(0) }
     var dismissPose by remember { mutableStateOf(DismissPoseRest) }
     var dismissing by remember { mutableStateOf(false) }
+    // One laid-out frame at the finger pose, then the shared shrink. Popping in the same
+    // frame as the bake would sample the fitted rect and replay the exit from there.
+    var closeHandoff by remember { mutableStateOf(false) }
+    LaunchedEffect(closeHandoff) {
+        if (!closeHandoff) return@LaunchedEffect
+        withFrameNanos { }
+        onBack()
+    }
     var screenHeightPx by remember { mutableFloatStateOf(0f) }
     val playing = rememberPlaying(player)
+    val playbackEnded = rememberPlaybackEnded(player)
+    LaunchedEffect(playbackEnded, pageItem.id) {
+        if (playbackEnded && pageItem.isVideo) onPlaybackEnded()
+    }
     VideoChromeAutoHide(
-        enabled = showChrome && pageItem.isVideo && playing,
+        enabled = showChrome && pageItem.isVideo && playing && !playbackEnded,
         onHide = onToggleChrome,
     )
     SideEffect { onPageItem(pageItem) }
@@ -562,10 +578,17 @@ fun ViewerContent(
                     openInfo = onInfo?.let { callback -> { callback(pageItem) } },
                     onPose = { dismissPose = it },
                     onDragActive = { dismissing = it },
-                    onClose = onBack,
+                    onClose = { closeHandoff = true },
                 ),
         ) {
-            CompositionLocalProvider(LocalViewerUserZoom provides { reported -> userZoom = reported }) {
+            val exitRunning = LocalNavAnimatedVisibilityScope.current?.transition?.isRunning == true
+            val bakePose = closeHandoff || exitRunning
+            val layerPose = dismissLayerPose(dismissPose, bakePose)
+            CompositionLocalProvider(
+                LocalViewerUserZoom provides { reported -> userZoom = reported },
+                LocalDismissPose provides dismissPose,
+                LocalBakeDismissPose provides closeHandoff,
+            ) {
                 HorizontalPager(
                     state = pagerState,
                     pageSpacing = ViewerMotion.PAGE_GAP_DP.dp,
@@ -574,15 +597,15 @@ fun ViewerContent(
                     modifier = Modifier
                         .fillMaxSize()
                         .then(
-                            if (dismissPose == DismissPoseRest) {
+                            if (layerPose == DismissPoseRest) {
                                 Modifier
                             } else {
                                 Modifier.graphicsLayer {
-                                    scaleX = dismissPose.scale
-                                    scaleY = dismissPose.scale
-                                    translationX = dismissPose.translationX
-                                    translationY = dismissPose.translationY
-                                    alpha = dismissPose.alpha
+                                    scaleX = layerPose.scale
+                                    scaleY = layerPose.scale
+                                    translationX = layerPose.translationX
+                                    translationY = layerPose.translationY
+                                    alpha = layerPose.alpha
                                 }
                             },
                         ),
@@ -664,14 +687,16 @@ private fun ViewerScaffold(
                         }
                     }
                     if (onMore != null) {
-                        IconButton(onClick = onMore) {
-                            Icon(
-                                Icons.Filled.MoreVert,
-                                contentDescription = stringResource(UiR.string.action_more),
-                                tint = Color.White,
-                            )
+                        Box {
+                            IconButton(onClick = onMore) {
+                                Icon(
+                                    Icons.Filled.MoreVert,
+                                    contentDescription = stringResource(UiR.string.action_more),
+                                    tint = Color.White,
+                                )
+                            }
+                            moreMenu()
                         }
-                        moreMenu()
                     }
                 }
             }

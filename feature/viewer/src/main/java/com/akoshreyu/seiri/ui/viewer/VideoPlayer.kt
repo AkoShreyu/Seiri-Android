@@ -66,7 +66,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -145,6 +144,13 @@ internal fun videoSeekSide(xPx: Float, widthPx: Float): VideoSeekSide {
         xPx >= widthPx * SEEK_RIGHT_FRACTION -> VideoSeekSide.Forward
         else -> VideoSeekSide.None
     }
+}
+
+/** "-5s" on the left third, "+5s" on the right. The middle does not seek. */
+internal fun seekOverlayText(side: VideoSeekSide, seconds: Int): String? = when (side) {
+    VideoSeekSide.Rewind -> "-${seconds}s"
+    VideoSeekSide.Forward -> "+${seconds}s"
+    VideoSeekSide.None -> null
 }
 
 /** Seek delta clamped to the clip. */
@@ -307,9 +313,10 @@ internal fun VideoPage(
     val popping = LocalNavAnimatedVisibilityScope.current
         ?.transition
         ?.targetState == EnterExitState.PostExit
+    val bakePose = LocalBakeDismissPose.current
     Box(modifier) {
         thumbnail(item, Modifier.fillMaxSize(), shareKey)
-        if (!popping) {
+        if (!popping && !bakePose) {
             // Stays composed for the settled video page, shutter included. Removing it
             // while the player prepares means the first frame never arrives.
             ContentFrame(
@@ -348,14 +355,18 @@ internal fun VideoPage(
         if (showControls && player != null) {
             CenterTransport(player, Modifier.align(Alignment.Center))
         }
-        if (skipSide != null) {
+        val overlay = seekOverlayText(skipSide ?: VideoSeekSide.None, (SEEK_DELTA_MS / 1000L).toInt())
+        if (overlay != null && skipSide != null) {
+            val rewind = skipSide == VideoSeekSide.Rewind
             Text(
-                text = pluralStringResource(R.plurals.seek_seconds, 5, 5),
+                text = overlay,
                 color = Color.White,
                 fontSize = 16.sp,
                 fontWeight = FontWeight.Medium,
                 textAlign = TextAlign.Center,
-                modifier = Modifier.align(Alignment.Center),
+                modifier = Modifier
+                    .align(if (rewind) Alignment.CenterStart else Alignment.CenterEnd)
+                    .padding(horizontal = 32.dp),
             )
         }
     }
@@ -385,6 +396,23 @@ internal fun rememberPlaying(player: Player): Boolean {
         onDispose { player.removeListener(listener) }
     }
     return playing
+}
+
+/** True once the current item has reached the end. Starting another item clears it. */
+@Composable
+internal fun rememberPlaybackEnded(player: Player): Boolean {
+    var ended by remember(player) { mutableStateOf(player.playbackState == Player.STATE_ENDED) }
+    DisposableEffect(player) {
+        val listener = object : Player.Listener {
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                ended = playbackState == Player.STATE_ENDED
+            }
+        }
+        player.addListener(listener)
+        ended = player.playbackState == Player.STATE_ENDED
+        onDispose { player.removeListener(listener) }
+    }
+    return ended
 }
 
 @Composable

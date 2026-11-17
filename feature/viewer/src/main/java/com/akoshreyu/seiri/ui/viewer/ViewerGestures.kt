@@ -9,6 +9,7 @@
 
 package com.akoshreyu.seiri.ui.viewer
 
+import com.akoshreyu.seiri.ui.VisibleImageRect
 import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.max
@@ -25,6 +26,9 @@ internal object ViewerMotion {
     const val DISMISS_FLING_PX_PER_SEC = 450f
     const val DISMISS_FAST_THROW = 1.25f
     const val DOUBLE_TAP_ZOOM = 2.5f
+
+    /** Long side / short side. A real panorama, not merely wider than the screen. */
+    const val PANORAMA_MIN_RATIO = 2f
     const val DOUBLE_TAP_MS = 250
     const val FIT_EPSILON = 0.001f
     const val PAGE_GAP_DP = 24
@@ -67,6 +71,58 @@ internal fun dismissChrome(t: Float): Float = 1f - t.coerceIn(0f, 1f)
 
 /** Past halfway (30 dp when travel is straight). Exactly 0.5 snaps back. */
 internal fun dismissCommits(t: Float): Boolean = t > ViewerMotion.DISMISS_COMMIT_T
+
+/**
+ * A committed swipe closes from the finger's pose. The shared shrink is the only exit,
+ * so the off-screen throw is not played and the pose is not restored to fit first.
+ */
+internal fun dismissKeepsDraggedPose(settle: DismissSettle): Boolean = settle.dismiss
+
+/** While the pose is baked into the shared-element layout, the drag layer must not stack on it. */
+internal fun dismissLayerPose(pose: DismissPose, placeAtDragPose: Boolean): DismissPose =
+    if (placeAtDragPose) DismissPoseRest else pose
+
+/**
+ * Scale around the page center (the drag layer's pivot), then add the finger translation.
+ * The result is unclipped so a photo that has crossed the page edge keeps its full rect.
+ */
+internal fun dismissVisualRect(
+    rect: VisibleImageRect,
+    pose: DismissPose,
+    pivotX: Float,
+    pivotY: Float,
+): VisibleImageRect {
+    val scale = pose.scale
+    val left = pivotX + (rect.unclippedLeft - pivotX) * scale + pose.translationX
+    val top = pivotY + (rect.unclippedTop - pivotY) * scale + pose.translationY
+    val width = rect.unclippedWidth * scale
+    val height = rect.unclippedHeight * scale
+    return VisibleImageRect(
+        left = left,
+        top = top,
+        width = width,
+        height = height,
+        unclippedLeft = left,
+        unclippedTop = top,
+        unclippedWidth = width,
+        unclippedHeight = height,
+    )
+}
+
+/**
+ * Drag draws through a graphics layer. For the handoff frame and the exit after it, that
+ * layer is removed and the shared element is placed on this rect so the shrink starts at the finger.
+ */
+internal fun exitPhotoRect(
+    fitted: VisibleImageRect,
+    pose: DismissPose,
+    placeAtDragPose: Boolean,
+    viewportWidthPx: Float,
+    viewportHeightPx: Float,
+): VisibleImageRect {
+    if (!placeAtDragPose || pose == DismissPoseRest) return fitted
+    return dismissVisualRect(fitted, pose, viewportWidthPx / 2f, viewportHeightPx / 2f)
+}
 
 internal enum class DismissEasing { FastOutSlowIn, LinearOutSlowIn }
 
@@ -154,16 +210,13 @@ internal fun fillUserZoom(
     return max(viewWidthPx / fittedW, viewHeightPx / fittedH)
 }
 
-internal fun imageWiderThanView(
-    imageWidthPx: Float,
-    imageHeightPx: Float,
-    viewWidthPx: Float,
-    viewHeightPx: Float,
-): Boolean {
-    if (imageWidthPx <= 0f || imageHeightPx <= 0f || viewWidthPx <= 0f || viewHeightPx <= 0f) {
-        return false
-    }
-    return imageWidthPx / imageHeightPx > viewWidthPx / viewHeightPx
+/** Long side at least twice the short side. Ordinary 3:2, 4:3, and 16:9 photos are not panoramas. */
+internal fun isPanorama(imageWidthPx: Float, imageHeightPx: Float): Boolean {
+    if (imageWidthPx <= 0f || imageHeightPx <= 0f) return false
+    val longSide = max(imageWidthPx, imageHeightPx)
+    val shortSide = min(imageWidthPx, imageHeightPx)
+    if (shortSide <= 0f) return false
+    return longSide / shortSide >= ViewerMotion.PANORAMA_MIN_RATIO
 }
 
 /** User zoom after a double tap. 1 is fit. Above fit, the tap returns to fit. */
@@ -175,7 +228,7 @@ internal fun doubleTapUserZoom(
     viewHeightPx: Float,
 ): Float {
     if (!isAtFit(userZoom)) return 1f
-    if (imageWiderThanView(imageWidthPx, imageHeightPx, viewWidthPx, viewHeightPx)) {
+    if (isPanorama(imageWidthPx, imageHeightPx)) {
         return fillUserZoom(imageWidthPx, imageHeightPx, viewWidthPx, viewHeightPx)
     }
     return ViewerMotion.DOUBLE_TAP_ZOOM

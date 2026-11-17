@@ -53,6 +53,9 @@ class VideoPlayerTest {
         assertEquals(0L, clampedSeek(1_000L, 10_000L, -SEEK_DELTA_MS))
         assertEquals(6_000L, clampedSeek(1_000L, 10_000L, SEEK_DELTA_MS))
         assertEquals(10_000L, clampedSeek(8_000L, 10_000L, SEEK_DELTA_MS))
+        assertEquals("-5s", seekOverlayText(VideoSeekSide.Rewind, 5))
+        assertEquals("+5s", seekOverlayText(VideoSeekSide.Forward, 5))
+        assertEquals(null, seekOverlayText(VideoSeekSide.None, 5))
         assertEquals(5_000L, VIDEO_CONTROLS_HIDE_MS)
         assertEquals(650L, SEEK_OVERLAY_MS)
     }

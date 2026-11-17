@@ -18,6 +18,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -44,6 +45,12 @@ internal data class DismissPose(
 )
 
 internal val DismissPoseRest = DismissPose()
+
+/** The finger pose. The shared exit reads it; the drag layer does not. */
+internal val LocalDismissPose = compositionLocalOf { DismissPoseRest }
+
+/** True once a committed swipe should be the shared element's layout, before and during the exit. */
+internal val LocalBakeDismissPose = compositionLocalOf { false }
 
 private const val MODE_NONE = 0
 private const val MODE_DISMISS = 1
@@ -85,6 +92,7 @@ internal fun Modifier.filmstripGesture(
             var dx = 0f
             var dy = 0f
             var pose = DismissPoseRest
+            var closing = false
             try {
                 while (true) {
                     val event = awaitPointerEvent(PointerEventPass.Initial)
@@ -138,13 +146,15 @@ internal fun Modifier.filmstripGesture(
                             velocityYPxPerSec = tracker.calculateVelocity().y,
                             screenHeightPx = screenHeightPx,
                         )
-                        scope.launch {
-                            settleDismiss(start, settle, poseSink.value)
-                            activeSink.value(false)
-                            if (settle.dismiss) {
-                                // Fitted again, then the shared shrink is the exit.
-                                poseSink.value(DismissPoseRest)
-                                closeSink.value()
+                        if (dismissKeepsDraggedPose(settle)) {
+                            // Shared shrink starts here. Restoring fit first flashes the full photo,
+                            // and throwing it off screen plays a second exit before that shrink.
+                            closing = true
+                            closeSink.value()
+                        } else {
+                            scope.launch {
+                                settleDismiss(start, settle, poseSink.value)
+                                activeSink.value(false)
                             }
                         }
                     }
@@ -155,7 +165,7 @@ internal fun Modifier.filmstripGesture(
                     }
                 }
             } catch (cancelled: CancellationException) {
-                if (mode == MODE_DISMISS) {
+                if (mode == MODE_DISMISS && !closing) {
                     poseSink.value(DismissPoseRest)
                     activeSink.value(false)
                 }

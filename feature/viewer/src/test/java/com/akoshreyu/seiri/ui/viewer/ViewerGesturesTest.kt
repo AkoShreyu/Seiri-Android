@@ -9,6 +9,7 @@
 
 package com.akoshreyu.seiri.ui.viewer
 
+import com.akoshreyu.seiri.ui.VisibleImageRect
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -17,6 +18,8 @@ import org.junit.Test
 import kotlin.math.abs
 
 class ViewerGesturesTest {
+    private fun draggedPose() = DismissPose(translationX = 4f, translationY = 80f, scale = 0.9f, chrome = 0.4f)
+
     @Test
     fun dismissTravelClampsAtSixtyDpAndScaleBottomsAtPointEightFive() {
         assertEquals(0f, dismissTravel(0f, 60f), 0f)
@@ -51,6 +54,41 @@ class ViewerGesturesTest {
     }
 
     @Test
+    fun committedSwipeKeepsTheDraggedPoseForTheSharedExit() {
+        val close = dismissSettle(0.8f, velocityYPxPerSec = 900f, screenHeightPx = 2000f)
+        assertTrue(dismissKeepsDraggedPose(close))
+        assertEquals(DismissPoseRest, dismissLayerPose(draggedPose(), placeAtDragPose = true))
+        val snap = dismissSettle(0.2f, velocityYPxPerSec = 0f, screenHeightPx = 2000f)
+        assertFalse(dismissKeepsDraggedPose(snap))
+        assertEquals(draggedPose(), dismissLayerPose(draggedPose(), placeAtDragPose = false))
+    }
+
+    @Test
+    fun exitRectStartsAtTheDraggedPhotoAndIgnoresThePoseUntilTheTransition() {
+        val fitted = VisibleImageRect(
+            left = 80f,
+            top = 200f,
+            width = 200f,
+            height = 400f,
+            unclippedLeft = 80f,
+            unclippedTop = 200f,
+            unclippedWidth = 200f,
+            unclippedHeight = 400f,
+        )
+        val pose = DismissPose(translationX = 10f, translationY = 220f, scale = 0.5f, chrome = 0.2f)
+        assertEquals(fitted, exitPhotoRect(fitted, pose, placeAtDragPose = false, 360f, 800f))
+        assertEquals(fitted, exitPhotoRect(fitted, DismissPoseRest, placeAtDragPose = true, 360f, 800f))
+        // Page center is the drag pivot: (180, 400). Scale 0.5, then translate (10, 220).
+        val moved = exitPhotoRect(fitted, pose, placeAtDragPose = true, viewportWidthPx = 360f, viewportHeightPx = 800f)
+        assertEquals(140f, moved.left, 1e-3f)
+        assertEquals(520f, moved.top, 1e-3f)
+        assertEquals(100f, moved.width, 1e-3f)
+        assertEquals(200f, moved.height, 1e-3f)
+        assertEquals(moved.left, moved.unclippedLeft, 0f)
+        assertEquals(moved.top, moved.unclippedTop, 0f)
+    }
+
+    @Test
     fun dismissSpatialUsesTheFirstThirdAndStillReachesTheTarget() {
         val linear: (Float) -> Float = { it }
         assertEquals(10f, dismissSpatial(0f, 10f, 40f, linear), 0f)
@@ -64,14 +102,19 @@ class ViewerGesturesTest {
     }
 
     @Test
-    fun doubleTapZoomsTwoAndAHalfUnlessTheImageIsWiderThanTheView() {
-        assertEquals(2.5f, doubleTapUserZoom(1f, 800f, 2000f, 1000f, 1600f), 1e-4f)
-        assertEquals(1f, doubleTapUserZoom(2.5f, 800f, 2000f, 1000f, 1600f), 0f)
-        assertEquals(1f, doubleTapUserZoom(1.2f, 4000f, 1000f, 1000f, 2000f), 0f)
+    fun doubleTapUsesFillOnlyWhenTheLongSideIsAtLeastTwiceTheShortSide() {
+        // 9:16 on a tall phone is wider than the screen and still gets 2.5, not ~1.25 fill.
+        assertFalse(isPanorama(1080f, 1920f))
+        assertEquals(2.5f, doubleTapUserZoom(1f, 1080f, 1920f, 1080f, 2400f), 1e-3f)
+        assertEquals(2.5f, doubleTapUserZoom(1f, 1600f, 1200f, 1080f, 2400f), 1e-3f)
+        assertEquals(2.5f, doubleTapUserZoom(1f, 1920f, 1080f, 1080f, 2400f), 1e-3f)
+        assertFalse(isPanorama(1999f, 1000f))
+        assertTrue(isPanorama(2000f, 1000f))
+        assertTrue(isPanorama(1000f, 2000f))
         val fill = doubleTapUserZoom(1f, 4000f, 1000f, 1000f, 2000f)
         assertEquals(8f, fill, 1e-3f)
-        assertTrue(imageWiderThanView(4000f, 1000f, 1000f, 2000f))
-        assertFalse(imageWiderThanView(800f, 2000f, 1000f, 1600f))
+        assertEquals(1f, doubleTapUserZoom(fill, 4000f, 1000f, 1000f, 2000f), 0f)
+        assertEquals(1f, doubleTapUserZoom(2.5f, 1080f, 1920f, 1080f, 2400f), 0f)
     }
 
     @Test

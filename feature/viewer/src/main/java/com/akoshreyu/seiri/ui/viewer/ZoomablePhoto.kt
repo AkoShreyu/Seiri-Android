@@ -179,18 +179,27 @@ internal fun ZoomablePhoto(
         }
     }
     val running = LocalNavAnimatedVisibilityScope.current?.transition?.isRunning == true
+    val pose = LocalDismissPose.current
+    val bakePose = LocalBakeDismissPose.current || running
     @Suppress("DEPRECATION")
     val transformed = zoomableState.transformedContentBounds
     val live = photoRect(item, viewport, transformed)
+    val exitRect = if (live == null) {
+        null
+    } else {
+        exitPhotoRect(live, pose, bakePose, viewport.width.toFloat(), viewport.height.toFloat())
+    }
     var frozen by remember(item.id) { mutableStateOf<VisibleImageRect?>(null) }
     SideEffect {
         if (running) {
-            if (frozen == null) frozen = live
+            if (frozen == null) frozen = exitRect
         } else if (frozen != null) {
             frozen = null
         }
     }
-    val rect = if (running) frozen ?: live else live
+    // Handoff already uses the dragged exit rect. Freeze it once the shared transition
+    // is running so a later pose change cannot pull the shrink back to fit.
+    val rect = if (running && frozen != null) frozen else exitRect
     Box(
         modifier
             .onSizeChanged { viewport = it }
@@ -230,7 +239,7 @@ internal fun ZoomablePhoto(
             contentDescription = item.displayName,
             modifier = Modifier
                 .fillMaxSize()
-                .graphicsLayer { alpha = if (running && rect != null) 0f else 1f }
+                .graphicsLayer { alpha = if (bakePose && rect != null) 0f else 1f }
                 .then(if (rect == null) Modifier.sharedTransitionKey(shareKey) else Modifier),
             state = imageState,
             contentScale = ContentScale.Fit,
@@ -272,8 +281,11 @@ internal fun FittedVideoThumb(
         return
     }
     var viewport by remember { mutableStateOf(IntSize.Zero) }
+    val running = LocalNavAnimatedVisibilityScope.current?.transition?.isRunning == true
+    val pose = LocalDismissPose.current
+    val bakePose = LocalBakeDismissPose.current || running
     Box(modifier.onSizeChanged { viewport = it }) {
-        val rect = if (viewport.width > 0 && viewport.height > 0) {
+        val fitted = if (viewport.width > 0 && viewport.height > 0) {
             visibleImageRect(
                 viewport.width.toFloat(),
                 viewport.height.toFloat(),
@@ -282,6 +294,11 @@ internal fun FittedVideoThumb(
             )
         } else {
             null
+        }
+        val rect = if (fitted == null) {
+            null
+        } else {
+            exitPhotoRect(fitted, pose, bakePose, viewport.width.toFloat(), viewport.height.toFloat())
         }
         if (rect == null || rect.width <= 1f || rect.height <= 1f) {
             MediaThumbnail(item, Modifier.fillMaxSize().sharedTransitionKey(shareKey), ContentScale.Fit)
