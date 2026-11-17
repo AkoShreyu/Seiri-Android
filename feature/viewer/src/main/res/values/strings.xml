@@ -1,7 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="play">Play</string>
-    <string name="video_no_player">No app on this device can open this video.</string>
+    <string name="pause">Pause</string>
+    <string name="mute">Mute</string>
+    <string name="unmute">Unmute</string>
+    <string name="seek">Seek</string>
     <string name="info">Info</string>
     <string name="tag_name">Name</string>
     <string name="tag_path">Path</string>

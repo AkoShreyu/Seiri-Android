@@ -1,0 +1,247 @@
+/*
+ * Copyright (C) 2026 AkoShreyu
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ */
+
+package com.akoshreyu.seiri.ui.viewer
+
+import androidx.annotation.OptIn
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.VolumeOff
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
+import androidx.core.net.toUri
+import androidx.media3.common.MediaItem as PlaybackItem
+import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.ui.compose.ContentFrame
+import com.akoshreyu.seiri.data.MediaItem
+import com.akoshreyu.seiri.viewer.R
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+
+/** True only when the pager has settled on a video page. */
+internal fun shouldPlay(item: MediaItem, pageSettled: Boolean): Boolean =
+    pageSettled && item.isVideo
+
+/** Playback position as `m:ss`, or `h:mm:ss` once an hour is reached. */
+internal fun formatClock(positionMs: Long): String {
+    val totalSeconds = (positionMs / 1000L).coerceAtLeast(0L)
+    val hours = totalSeconds / 3600L
+    val minutes = (totalSeconds % 3600L) / 60L
+    val seconds = totalSeconds % 60L
+    return if (hours > 0L) {
+        "%d:%02d:%02d".format(hours, minutes, seconds)
+    } else {
+        "%d:%02d".format(minutes, seconds)
+    }
+}
+
+/**
+ * Plays only a settled video. A photo page pauses and drops the item. A swipe pauses
+ * without dropping it, so settling back on the same video resumes.
+ */
+@OptIn(UnstableApi::class)
+internal fun syncPlayback(player: Player, item: MediaItem, pageSettled: Boolean) {
+    if (shouldPlay(item, pageSettled)) {
+        val uri = item.contentUri.toUri()
+        val loaded = player.currentMediaItem?.localConfiguration?.uri
+        if (loaded != uri) {
+            player.setMediaItem(PlaybackItem.fromUri(uri))
+            player.prepare()
+        }
+        player.playWhenReady = true
+    } else if (pageSettled) {
+        player.pause()
+        player.clearMediaItems()
+    } else {
+        player.pause()
+    }
+}
+
+/** Application context. Released when the viewer leaves; not on stop, so PiP can keep it. */
+@Composable
+internal fun rememberViewerPlayer(): Player {
+    val appContext = LocalContext.current.applicationContext
+    val player = remember(appContext) {
+        ExoPlayer.Builder(appContext).build()
+    }
+    DisposableEffect(player) {
+        onDispose { player.release() }
+    }
+    return player
+}
+
+@Composable
+internal fun BindViewerPlayback(player: Player, item: MediaItem, pageSettled: Boolean) {
+    LaunchedEffect(item.id, item.contentUri, item.isVideo, pageSettled) {
+        syncPlayback(player, item, pageSettled)
+    }
+}
+
+@OptIn(UnstableApi::class)
+@Composable
+internal fun VideoPage(
+    item: MediaItem,
+    player: Player?,
+    shareKey: String?,
+    onToggleChrome: () -> Unit,
+    modifier: Modifier = Modifier,
+    thumbnail: @Composable (MediaItem, Modifier, String?) -> Unit,
+) {
+    Box(modifier) {
+        thumbnail(item, Modifier.fillMaxSize(), shareKey)
+        // Stays composed for the whole video page, including the shutter. Removing it
+        // while the player prepares means the first frame never arrives.
+        ContentFrame(
+            player = player,
+            modifier = Modifier.fillMaxSize(),
+            contentScale = ContentScale.Fit,
+        )
+        Box(
+            Modifier
+                .fillMaxSize()
+                .clickable(onClick = onToggleChrome),
+        )
+    }
+}
+
+@Composable
+internal fun VideoControls(player: Player, modifier: Modifier = Modifier) {
+    var showPause by remember(player) { mutableStateOf(false) }
+    var muted by remember(player) { mutableStateOf(player.volume == 0f) }
+    var positionMs by remember(player) { mutableLongStateOf(0L) }
+    var durationMs by remember(player) { mutableLongStateOf(0L) }
+    var fraction by remember(player) { mutableFloatStateOf(0f) }
+    var scrubbing by remember(player) { mutableStateOf(false) }
+    fun pull() {
+        showPause = player.playWhenReady && player.playbackState != Player.STATE_ENDED
+        muted = player.volume == 0f
+        val duration = player.duration
+        durationMs = if (duration < 0L) 0L else duration
+        if (!scrubbing) {
+            positionMs = player.currentPosition.coerceAtLeast(0L)
+            fraction = if (durationMs <= 0L) {
+                0f
+            } else {
+                (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
+            }
+        }
+    }
+    DisposableEffect(player) {
+        val listener = object : Player.Listener {
+            override fun onEvents(player: Player, events: Player.Events) = pull()
+        }
+        player.addListener(listener)
+        pull()
+        onDispose { player.removeListener(listener) }
+    }
+    LaunchedEffect(player, showPause) {
+        while (isActive && showPause) {
+            pull()
+            delay(200)
+        }
+    }
+    val seekLabel = stringResource(R.string.seek)
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .background(Color.Black.copy(alpha = 0.55f))
+            .navigationBarsPadding()
+            .padding(horizontal = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        IconButton(onClick = { togglePlay(player) }) {
+            Icon(
+                imageVector = if (showPause) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                contentDescription = stringResource(if (showPause) R.string.pause else R.string.play),
+                tint = Color.White,
+            )
+        }
+        Text(
+            text = formatClock(positionMs),
+            color = Color.White,
+            style = MaterialTheme.typography.labelLarge,
+        )
+        Slider(
+            value = fraction,
+            onValueChange = { next ->
+                scrubbing = true
+                fraction = next
+                if (durationMs > 0L) positionMs = (next * durationMs.toFloat()).toLong()
+            },
+            onValueChangeFinished = {
+                val duration = player.duration
+                if (duration > 0L) {
+                    player.seekTo((fraction.coerceIn(0f, 1f) * duration.toFloat()).toLong())
+                }
+                scrubbing = false
+                pull()
+            },
+            valueRange = 0f..1f,
+            modifier = Modifier
+                .weight(1f)
+                .semantics { contentDescription = seekLabel },
+        )
+        Text(
+            text = formatClock(durationMs),
+            color = Color.White,
+            style = MaterialTheme.typography.labelLarge,
+        )
+        IconButton(
+            onClick = { player.volume = if (player.volume == 0f) 1f else 0f },
+        ) {
+            Icon(
+                imageVector = if (muted) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
+                contentDescription = stringResource(if (muted) R.string.unmute else R.string.mute),
+                tint = Color.White,
+            )
+        }
+    }
+}
+
+private fun togglePlay(player: Player) {
+    if (player.playbackState == Player.STATE_ENDED || !player.playWhenReady) {
+        if (player.playbackState == Player.STATE_ENDED) player.seekTo(0L)
+        player.playWhenReady = true
+    } else {
+        player.pause()
+    }
+}

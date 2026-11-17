@@ -179,7 +179,6 @@ class GalleryScreenshotTest {
     }
 
     private fun captureViewer(dark: Boolean) {
-        var playedId: Long? = null
         val video = albumItems().first { it.isVideo }
         rule.setContent {
             SeiriTheme(darkTheme = dark) {
@@ -191,18 +190,15 @@ class GalleryScreenshotTest {
                     snackbarHostState = remember { SnackbarHostState() },
                     onToggleChrome = {},
                     onBack = {},
-                    onPlay = { playedId = it.id },
                     thumbnail = { item, modifier, _ -> Swatch(item, modifier) },
                     image = { item, modifier, _, _ -> Swatch(item, modifier) },
                 )
             }
         }
         rule.onAllNodesWithText(video.displayName).assertCountEquals(2)
-        rule.onNodeWithContentDescription("Play").assertIsDisplayed()
         rule.waitForIdle()
+        rule.onNodeWithContentDescription("Pause").assertIsDisplayed()
         rule.onRoot().captureRoboImage()
-        rule.onNodeWithContentDescription("Play").performClick()
-        assertEquals(video.id, playedId)
     }
 
     private fun captureViewerImage(dark: Boolean) {
@@ -217,7 +213,6 @@ class GalleryScreenshotTest {
                     snackbarHostState = remember { SnackbarHostState() },
                     onToggleChrome = {},
                     onBack = {},
-                    onPlay = {},
                     thumbnail = { item, modifier, _ -> Swatch(item, modifier) },
                     image = { item, modifier, _, _ -> Swatch(item, modifier) },
                 )

@@ -12,34 +12,27 @@
 package com.akoshreyu.seiri.ui.viewer
 
 import android.app.Activity
-import android.content.Intent
 import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.core.net.toUri
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
@@ -56,17 +49,14 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
@@ -92,7 +82,6 @@ import com.akoshreyu.seiri.ui.DeleteConfirmDialog
 import com.akoshreyu.seiri.ui.FileActionHost
 import com.akoshreyu.seiri.ui.LocalSeiriGraph
 import com.akoshreyu.seiri.ui.SeiriShare
-import com.akoshreyu.seiri.ui.launchIntent
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -214,10 +203,7 @@ fun ViewerScreen(
     )
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     var chromeVisible by rememberSaveable { mutableStateOf(true) }
-    val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
-    val scope = rememberCoroutineScope()
-    val unavailable = stringResource(R.string.video_no_player)
     var infoItem by remember { mutableStateOf<MediaItem?>(null) }
     var current by remember { mutableStateOf<MediaItem?>(null) }
     var menuOpen by remember { mutableStateOf(false) }
@@ -327,15 +313,6 @@ fun ViewerScreen(
                 )
             }
         },
-        onPlay = { item ->
-            val intent = Intent(Intent.ACTION_VIEW).apply {
-                setDataAndType(item.contentUri.toUri(), item.mimeType.ifBlank { "video/*" })
-                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            }
-            if (!launchIntent(context, intent)) {
-                scope.launch { snackbarHostState.showSnackbar(unavailable) }
-            }
-        },
     )
     infoItem?.let { item ->
         TagInfoSheet(
@@ -431,7 +408,6 @@ fun ViewerContent(
     snackbarHostState: SnackbarHostState,
     onToggleChrome: () -> Unit,
     onBack: () -> Unit,
-    onPlay: (MediaItem) -> Unit,
     modifier: Modifier = Modifier,
     onPageItem: (MediaItem) -> Unit = {},
     onInfo: ((MediaItem) -> Unit)? = null,
@@ -476,6 +452,9 @@ fun ViewerContent(
         if (pagerState.currentPage > last) pagerState.scrollToPage(last)
     }
     val pageItem = items[pagerState.currentPage.coerceIn(0, items.lastIndex)]
+    val pageSettled = !pagerState.isScrollInProgress
+    val player = rememberViewerPlayer()
+    BindViewerPlayback(player, pageItem, pageSettled)
     SideEffect { onPageItem(pageItem) }
     ViewerScaffold(
         title = pageItem.displayName,
@@ -487,40 +466,35 @@ fun ViewerContent(
         moreMenu = moreMenu,
         modifier = modifier,
     ) { _ ->
-        HorizontalPager(
-            state = pagerState,
-            modifier = Modifier
+        Box(
+            Modifier
                 .fillMaxSize()
                 .background(Color.Black),
-        ) { page ->
-            val item = items[page]
-            val shareKey = if (page == pagerState.currentPage) SeiriShare.media(item.id) else null
-            if (item.isVideo) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .clickable(onClick = onToggleChrome),
-                ) {
-                    thumbnail(item, Modifier.fillMaxSize(), shareKey)
-                    FilledIconButton(
-                        onClick = { onPlay(item) },
-                        modifier = Modifier
-                            .align(Alignment.Center)
-                            .size(72.dp),
-                        colors = IconButtonDefaults.filledIconButtonColors(
-                            containerColor = Color.Black.copy(alpha = 0.55f),
-                            contentColor = Color.White,
-                        ),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.PlayArrow,
-                            contentDescription = stringResource(R.string.play),
-                            modifier = Modifier.size(40.dp),
-                        )
-                    }
+        ) {
+            HorizontalPager(
+                state = pagerState,
+                modifier = Modifier.fillMaxSize(),
+            ) { page ->
+                val item = items[page]
+                val shareKey = if (page == pagerState.currentPage) SeiriShare.media(item.id) else null
+                if (item.isVideo) {
+                    VideoPage(
+                        item = item,
+                        player = if (page == pagerState.currentPage) player else null,
+                        shareKey = shareKey,
+                        onToggleChrome = onToggleChrome,
+                        modifier = Modifier.fillMaxSize(),
+                        thumbnail = thumbnail,
+                    )
+                } else {
+                    image(item, Modifier.fillMaxSize(), shareKey, onToggleChrome)
                 }
-            } else {
-                image(item, Modifier.fillMaxSize(), shareKey, onToggleChrome)
+            }
+            if (chromeVisible && pageItem.isVideo) {
+                VideoControls(
+                    player = player,
+                    modifier = Modifier.align(Alignment.BottomCenter),
+                )
             }
         }
     }
