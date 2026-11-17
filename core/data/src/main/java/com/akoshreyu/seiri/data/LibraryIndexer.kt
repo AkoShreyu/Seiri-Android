@@ -62,17 +62,23 @@ class LibraryIndexer(
         onProgress: suspend (Int, Int, Boolean) -> Unit,
     ) {
         val hidden = sync.hiddenPaths.map(FolderRules::normalizeFolderPath).filter { it.isNotEmpty() }.toSet()
-        val visible = media.filter { item ->
-            FolderRules.isPathVisible(item.path, hidden) && AlbumGrouping.parentFolderPath(item.path) != null
+        val visible = ArrayList<ScannedMedia>()
+        val trashed = ArrayList<ScannedMedia>()
+        for (item in media) {
+            if (AlbumGrouping.parentFolderPath(item.path) == null) continue
+            if (item.isTrashed) trashed += item
+            else if (FolderRules.isPathVisible(item.path, hidden)) visible += item
         }
         val total = visible.size
         onProgress(0, total, true)
         val dao = database.library()
         val existing = dao.fingerprints().associateBy { it.id }
-        val seen = HashSet<Long>(visible.size)
+        val seen = HashSet<Long>(visible.size + trashed.size)
         val full = ArrayList<ScannedMedia>()
         val meta = ArrayList<ScannedMedia>()
-        val stats = HashMap<Long, SidecarStat>(visible.size)
+        val keptTrash = ArrayList<ScannedMedia>()
+        val newTrash = ArrayList<ScannedMedia>()
+        val stats = HashMap<Long, SidecarStat>(visible.size + trashed.size)
         for ((index, item) in visible.withIndex()) {
             seen += item.id
             val stat = sidecars.stat(item.path)
@@ -82,6 +88,19 @@ class LibraryIndexer(
             when {
                 fingerprint == null || contentChanged(fingerprint, item, stat) -> full += item
                 metadataChanged(fingerprint, item) -> meta += item
+            }
+        }
+        for (item in trashed) {
+            seen += item.id
+            val fingerprint = existing[item.id]
+            if (fingerprint == null) {
+                // First time we see it: pair whatever sidecar is beside this path.
+                stats[item.id] = sidecars.stat(item.path)
+                full += item
+                newTrash += item
+            } else if (trashPlacementChanged(fingerprint, item)) {
+                // Already indexed. The sidecar stayed in the original folder, so do not re-read it.
+                keptTrash += item
             }
         }
         val removed = if (pruneMissing) {
@@ -97,7 +116,8 @@ class LibraryIndexer(
                     dao.deleteItems(ids)
                 }
                 meta.forEach { item -> dao.updateMeta(item) }
-                folderIds.putAll(ensureFolders(dao, visible, hidden))
+                keptTrash.forEach { item -> dao.updateTrashPlacement(item) }
+                folderIds.putAll(ensureFolders(dao, visible + newTrash, hidden))
             }
         }
         var indexed = total - full.size
@@ -167,6 +187,21 @@ class LibraryIndexer(
             return true
         }
         return false
+    }
+
+    /** Path and media columns only. Sidecar columns and tags stay keyed by the MediaStore id. */
+    private fun trashPlacementChanged(fingerprint: ItemFingerprint, item: ScannedMedia): Boolean {
+        return fingerprint.path != item.path ||
+            fingerprint.name != item.displayName ||
+            !fingerprint.isTrashed ||
+            fingerprint.isFavorite != item.isFavorite ||
+            fingerprint.size != item.sizeBytes ||
+            fingerprint.width != item.width ||
+            fingerprint.height != item.height ||
+            fingerprint.mime != item.mimeType ||
+            fingerprint.duration != item.durationMillis ||
+            fingerprint.dateTaken != item.dateTakenMillis ||
+            fingerprint.dateModified != item.dateModifiedMillis
     }
 
     private fun metadataChanged(fingerprint: ItemFingerprint, item: ScannedMedia): Boolean {
@@ -320,6 +355,23 @@ class LibraryIndexer(
         totalSize = 0,
         newestItemId = null,
     )
+
+    private suspend fun LibraryDao.updateTrashPlacement(item: ScannedMedia) {
+        updateTrashPlacement(
+            id = item.id,
+            path = item.path,
+            name = item.displayName,
+            favorite = item.isFavorite,
+            size = item.sizeBytes,
+            width = item.width,
+            height = item.height,
+            mime = item.mimeType,
+            type = item.mediaType(),
+            dateTaken = item.dateTakenMillis,
+            dateModified = item.dateModifiedMillis,
+            duration = item.durationMillis,
+        )
+    }
 
     private suspend fun LibraryDao.updateMeta(item: ScannedMedia) {
         updateMeta(

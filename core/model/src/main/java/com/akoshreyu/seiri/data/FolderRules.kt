@@ -37,6 +37,20 @@ object FolderRules {
     }
 
     /**
+     * Library scan clause. Trashed rows stay even when Android has moved them under a dot
+     * path (`/.trash-storage/.trashed-…`), which [visibilitySelection] would otherwise drop.
+     * Non-trashed dot paths stay hidden.
+     */
+    fun libraryScanSelection(
+        dataColumn: String,
+        trashedColumn: String,
+        hiddenFolders: Collection<String>,
+    ): SqlSelection {
+        val visibility = visibilitySelection(dataColumn, hiddenFolders)
+        return SqlSelection("($trashedColumn != 0 OR (${visibility.clause}))", visibility.args)
+    }
+
+    /**
      * SQL fragment matching [isPathVisible] for a MediaStore `_data` column.
      * [dataColumn] is the column name, passed in so this function stays free of Android APIs.
      */

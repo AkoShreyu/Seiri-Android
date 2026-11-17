@@ -285,7 +285,7 @@ class MediaRepository(
         // One pager for the life of the collector. A new pager would load from offset 0 and the
         // grid would clamp its saved index onto that first page.
         val factory = InvalidatingPagingSourceFactory {
-            AlbumPagingSource(mediaStore, albumKey, snapshot().hidden, sort)
+            AlbumPagingSource(mediaStore, albumKey, snapshot().hidden, sort, PAGE_SIZE)
         }
         coroutineScope {
             val watch = launch {
@@ -296,9 +296,10 @@ class MediaRepository(
                     Pager(
                         config = PagingConfig(
                             pageSize = PAGE_SIZE,
-                            initialLoadSize = PAGE_SIZE,
+                            // Two pages: the anchor page and the page above it (getRefreshKey).
+                            initialLoadSize = PAGE_SIZE * 2,
                             prefetchDistance = PAGE_SIZE / 2,
-                            enablePlaceholders = false,
+                            enablePlaceholders = true,
                         ),
                         pagingSourceFactory = factory,
                     ).flow,

@@ -24,7 +24,12 @@ object AlbumQueries {
         favoriteColumn: String = "is_favorite",
         trashedColumn: String = "is_trashed",
     ): SqlSelection? {
-        val visibility = FolderRules.visibilitySelection(dataColumn, hiddenFolders)
+        // Trash lives under dot paths on API 35–37. The trashed flag is the filter.
+        val visibility = if (key == AlbumSources.TRASH) {
+            null
+        } else {
+            FolderRules.visibilitySelection(dataColumn, hiddenFolders)
+        }
         val type = SqlSelection("$mediaTypeColumn IN (?, ?)", listOf(imageType, videoType))
         val favorite = if (key == AlbumSources.FAVORITES) {
             SqlSelection("$favoriteColumn != 0", emptyList())

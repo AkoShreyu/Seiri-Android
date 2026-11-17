@@ -46,6 +46,8 @@ class AlbumQueriesTest {
         assertTrue(favorites.clause.contains("is_trashed = 0"))
         assertTrue(trash.clause.contains("is_trashed != 0"))
         assertFalse(trash.clause.contains("is_trashed = 0"))
+        assertFalse(trash.clause.contains("NOT LIKE"))
+        assertTrue(all.clause.contains("NOT LIKE"))
         assertNull(AlbumQueries.pageSelection("nope", emptyList(), "1", "3"))
     }
 

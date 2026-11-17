@@ -383,6 +383,49 @@ interface LibraryDao {
     @Query("UPDATE items SET path = :path, name = :name, is_trashed = :trashed WHERE id = :id")
     suspend fun setTrashed(id: Long, path: String, name: String, trashed: Boolean)
 
+    /** Trash move. Keeps the original folder, sidecar stamp, and tags. */
+    @Query(
+        """
+        UPDATE items SET
+            path = :path,
+            name = :name,
+            is_trashed = 1,
+            is_favorite = :favorite,
+            size = :size,
+            width = :width,
+            height = :height,
+            mime = :mime,
+            type = :type,
+            date_taken = :dateTaken,
+            date_modified = :dateModified,
+            duration = :duration
+        WHERE id = :id
+        """,
+    )
+    suspend fun updateTrashPlacement(
+        id: Long,
+        path: String,
+        name: String,
+        favorite: Boolean,
+        size: Long,
+        width: Int,
+        height: Int,
+        mime: String,
+        type: String,
+        dateTaken: Long,
+        dateModified: Long,
+        duration: Long,
+    )
+
+    /** Restore. Folder and path come back; the sidecar stamp is filled in by the caller. */
+    @Query(
+        """
+        UPDATE items SET path = :path, name = :name, is_trashed = 0, folder_id = :folderId
+        WHERE id = :id
+        """,
+    )
+    suspend fun restorePlacement(id: Long, path: String, name: String, folderId: Long)
+
     @Query("UPDATE item_tags SET item_id = :newId WHERE item_id = :oldId")
     suspend fun moveItemTags(oldId: Long, newId: Long)
 

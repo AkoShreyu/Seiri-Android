@@ -38,15 +38,19 @@ class MediaStoreReader(context: Context) {
 
     fun query(hiddenFolders: Set<String>): List<ScannedMedia> =
         readRows(librarySelection(hiddenFolders), sort = null, limit = null, offset = null)
-            .filter { FolderRules.isPathVisible(it.path, hiddenFolders) }
+            .filter { it.isTrashed || FolderRules.isPathVisible(it.path, hiddenFolders) }
 
     /** Files under [folder], including nested albums, for a folder-only index. */
     fun queryUnder(folder: String, hiddenFolders: Set<String>): List<ScannedMedia> {
-        val visibility = FolderRules.visibilitySelection(MediaStore.MediaColumns.DATA, hiddenFolders)
-        val selection = "${mediaTypeClause()} AND ${MediaStore.MediaColumns.DATA} LIKE ? ESCAPE '\\' AND ${visibility.clause}"
-        val args = mediaTypeArgs() + FolderRules.likePrefix(folder) + visibility.args
+        val scan = FolderRules.libraryScanSelection(
+            MediaStore.MediaColumns.DATA,
+            MediaStore.MediaColumns.IS_TRASHED,
+            hiddenFolders,
+        )
+        val selection = "${mediaTypeClause()} AND ${MediaStore.MediaColumns.DATA} LIKE ? ESCAPE '\\' AND ${scan.clause}"
+        val args = mediaTypeArgs() + FolderRules.likePrefix(folder) + scan.args
         return readRows(SqlSelection(selection, args), sort = null, limit = null, offset = null)
-            .filter { FolderRules.isPathVisible(it.path, hiddenFolders) }
+            .filter { it.isTrashed || FolderRules.isPathVisible(it.path, hiddenFolders) }
     }
 
     /**
@@ -65,11 +69,11 @@ class MediaStoreReader(context: Context) {
             val folders = HashMap<String, CoverAcc>()
             while (rows.moveToNext()) {
                 val item = columns.read(rows) ?: continue
-                if (!FolderRules.isPathVisible(item.path, hiddenFolders)) continue
                 if (item.isTrashed) {
                     trash.accept(item)
                     continue
                 }
+                if (!FolderRules.isPathVisible(item.path, hiddenFolders)) continue
                 all.accept(item)
                 if (item.isFavorite) favorites.accept(item)
                 val parent = AlbumGrouping.parentFolderPath(item.path) ?: continue
@@ -178,10 +182,14 @@ class MediaStoreReader(context: Context) {
     }
 
     private fun librarySelection(hiddenFolders: Set<String>): SqlSelection {
-        val visibility = FolderRules.visibilitySelection(MediaStore.MediaColumns.DATA, hiddenFolders)
+        val scan = FolderRules.libraryScanSelection(
+            MediaStore.MediaColumns.DATA,
+            MediaStore.MediaColumns.IS_TRASHED,
+            hiddenFolders,
+        )
         return SqlSelection(
-            "${mediaTypeClause()} AND ${visibility.clause}",
-            mediaTypeArgs() + visibility.args,
+            "${mediaTypeClause()} AND ${scan.clause}",
+            mediaTypeArgs() + scan.args,
         )
     }
 

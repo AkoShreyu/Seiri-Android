@@ -86,6 +86,45 @@ class LibraryIndexerTest {
     }
 
     @Test
+    fun trashedDotPathKeepsTagsAndRestoreRepairsTheSidecar() = runBlocking {
+        val indexer = LibraryIndexer(database, store)
+        val original = "/storage/emulated/0/Pictures/Album/a.jpg"
+        val item = media(1, original, modified = 10, size = 100)
+        store.put(original, "rating: general\nstay\n", mtime = 5, size = 8)
+        indexer.index(listOf(item), FolderSync(emptySet(), emptyList()))
+        val before = database.library().item(1)!!
+        val reads = store.reads
+        val trashed = item.copy(
+            path = "/storage/emulated/0/.trash-storage/.trashed-9-a.jpg",
+            displayName = ".trashed-9-a.jpg",
+            isTrashed = true,
+        )
+        indexer.index(listOf(trashed), FolderSync(emptySet(), emptyList()))
+        val stored = database.library().item(1)!!
+        assertTrue(stored.isTrashed)
+        assertEquals(trashed.path, stored.path)
+        assertEquals(".trashed-9-a.jpg", stored.name)
+        assertEquals(before.sidecarPath, stored.sidecarPath)
+        assertEquals(before.folderId, stored.folderId)
+        assertEquals(reads, store.reads)
+        assertTrue(database.library().itemIdsWithTag("stay", TagCategory.GENERAL).contains(1L))
+        assertTrue(database.library().allFolders().none { ".trash-storage" in it.path })
+
+        indexer.index(listOf(item), FolderSync(emptySet(), emptyList()))
+        val restored = database.library().item(1)!!
+        assertFalse(restored.isTrashed)
+        assertEquals(original, restored.path)
+        assertEquals(before.sidecarPath, restored.sidecarPath)
+        assertEquals("general", restored.rating)
+        assertTrue(database.library().itemIdsWithTag("stay", TagCategory.GENERAL).contains(1L))
+        assertEquals(
+            "/storage/emulated/0/Pictures/Album",
+            database.library().allFolders().single { it.itemCount > 0 }.path,
+        )
+        assertTrue(store.reads > reads)
+    }
+
+    @Test
     fun progressAndCoversUpdateOnEveryBatch() = runBlocking {
         val indexer = LibraryIndexer(database, store)
         val total = 600

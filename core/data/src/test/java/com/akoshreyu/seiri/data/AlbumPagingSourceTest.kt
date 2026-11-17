@@ -16,6 +16,7 @@ import androidx.paging.PagingState
 import androidx.test.core.app.ApplicationProvider
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -25,42 +26,74 @@ import org.robolectric.annotation.Config
 @Config(sdk = [35], application = Application::class)
 class AlbumPagingSourceTest {
     @Test
-    fun refreshKeyReloadsTheAnchorPage() {
+    fun refreshKeyIncludesThePageAboveTheAnchor() {
         val context = ApplicationProvider.getApplicationContext<Application>()
         val source = AlbumPagingSource(MediaStoreReader(context), "all", emptySet())
+        val config = PagingConfig(pageSize = 60, initialLoadSize = 120, prefetchDistance = 30, enablePlaceholders = true)
         val anchor = PagingState(
             pages = listOf(
                 PagingSource.LoadResult.Page(
-                    data = listOf(photo(200)),
+                    data = List(60) { photo(180L + it) },
                     prevKey = 120,
                     nextKey = 240,
+                    itemsBefore = 180,
                 ),
             ),
-            anchorPosition = 0,
-            config = PagingConfig(pageSize = 60),
-            leadingPlaceholderCount = 0,
+            anchorPosition = 200,
+            config = config,
+            leadingPlaceholderCount = 180,
         )
-        assertEquals(180, source.getRefreshKey(anchor))
+        // Anchor 200 sits 20 items into the page at 180. Start one page earlier so the row above stays loaded.
+        assertEquals(120, source.getRefreshKey(anchor))
         val first = PagingState(
-            pages = listOf(
-                PagingSource.LoadResult.Page(
-                    data = listOf(photo(1)),
-                    prevKey = null,
-                    nextKey = 60,
-                ),
-            ),
-            anchorPosition = 0,
-            config = PagingConfig(pageSize = 60),
+            pages = anchor.pages,
+            anchorPosition = 10,
+            config = config,
             leadingPlaceholderCount = 0,
         )
         assertEquals(0, source.getRefreshKey(first))
+        val boundary = PagingState(
+            pages = anchor.pages,
+            anchorPosition = 180,
+            config = config,
+            leadingPlaceholderCount = 180,
+        )
+        assertEquals(120, source.getRefreshKey(boundary))
         val detached = PagingState(
-            pages = first.pages,
+            pages = anchor.pages,
             anchorPosition = null,
-            config = first.config,
-            leadingPlaceholderCount = 0,
+            config = config,
+            leadingPlaceholderCount = 180,
         )
         assertNull(source.getRefreshKey(detached))
+    }
+
+    @Test
+    fun refreshWindowKeepsTheAnchorIndexAndTilesOnPageSize() {
+        val anchor = 200
+        val key = 120
+        val page = albumPage(
+            offset = key,
+            loadSize = 120,
+            pageSize = 60,
+            items = List(120) { photo(it.toLong()) },
+            placeholders = true,
+        )
+        assertEquals(key, page.itemsBefore)
+        assertEquals(60, page.prevKey)
+        assertEquals(240, page.nextKey)
+        assertTrue(anchor in key until key + page.data.size)
+        val end = albumPage(
+            offset = 180,
+            loadSize = 120,
+            pageSize = 60,
+            items = List(40) { photo(it.toLong()) },
+            placeholders = true,
+        )
+        assertNull(end.nextKey)
+        assertEquals(0, end.itemsAfter)
+        assertEquals(120, end.prevKey)
+        assertEquals(180, end.itemsBefore)
     }
 
     private fun photo(id: Long) = MediaItem(

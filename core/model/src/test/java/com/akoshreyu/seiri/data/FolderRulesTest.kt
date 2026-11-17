@@ -55,6 +55,21 @@ class FolderRulesTest {
     }
 
     @Test
+    fun libraryScanKeepsTrashedRowsWhenThePathIsHidden() {
+        val scan = FolderRules.libraryScanSelection("_data", "is_trashed", emptyList())
+        assertTrue(scan.clause.contains("is_trashed != 0"))
+        assertTrue(scan.clause.contains("_data NOT LIKE ?"))
+        assertEquals("%/.%", scan.args[0])
+        val hidden = FolderRules.libraryScanSelection(
+            "_data",
+            "is_trashed",
+            listOf("/storage/emulated/0/Pictures/Twit"),
+        )
+        assertTrue(hidden.args.contains("/storage/emulated/0/Pictures/Twit/%"))
+        assertFalse(FolderRules.isPathVisible("/storage/emulated/0/.trash-storage/.trashed-9-a.jpg", emptyList()))
+    }
+
+    @Test
     fun visibilitySelectionUsesSegmentBoundaries() {
         val selection = FolderRules.visibilitySelection(
             dataColumn = "_data",

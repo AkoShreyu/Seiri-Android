@@ -159,19 +159,25 @@ class FileActionsTest {
             TagEntity(name = "stay", displayName = "stay", category = TagCategory.GENERAL, usageCount = 1),
         )
         database.library().insertItemTags(listOf(ItemTagEntity(item.id, tagId)))
-        val trashedPath = "${root.path}/.trashed-photo.jpg"
-        media.trashRows = listOf(StoredFile(item.id, trashedPath, ".trashed-photo.jpg", favorite = false, trashed = true))
+        val trashedPath = "${root.path}/.trash-storage/.trashed-9-photo.jpg"
+        media.trashRows = listOf(StoredFile(item.id, trashedPath, ".trashed-9-photo.jpg", favorite = false, trashed = true))
         val report = actions.trash(listOf(item.id), true)
         assertTrue(report.errors.isEmpty())
         val stored = database.library().item(item.id)!!
         assertTrue(stored.isTrashed)
         assertEquals(trashedPath, stored.path)
+        assertEquals(item.folderId, stored.folderId)
         assertEquals(SidecarFiles.fileFor(item.path).path, stored.sidecarPath)
         assertTrue(SidecarFiles.fileFor(item.path).exists())
         assertEquals(listOf(tagId), database.library().itemTagIds(item.id))
         media.trashRows = listOf(StoredFile(item.id, item.path, item.name, favorite = false, trashed = false))
         actions.trash(listOf(item.id), false)
-        assertFalse(database.library().item(item.id)!!.isTrashed)
+        val restored = database.library().item(item.id)!!
+        assertFalse(restored.isTrashed)
+        assertEquals(item.path, restored.path)
+        assertEquals(item.folderId, restored.folderId)
+        assertEquals(SidecarFiles.fileFor(item.path).path, restored.sidecarPath)
+        assertEquals(listOf(tagId), database.library().itemTagIds(item.id))
         assertTrue(SidecarFiles.fileFor(item.path).exists())
     }
 

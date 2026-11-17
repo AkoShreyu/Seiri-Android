@@ -22,6 +22,7 @@ class AlbumPagingSource(
     private val albumKey: String,
     private val hiddenFolders: Set<String>,
     private val sort: SearchSort = SearchSort.Newest,
+    private val pageSize: Int = PAGE_SIZE,
 ) : PagingSource<Int, MediaItem>() {
     override suspend fun load(params: LoadParams<Int>): LoadResult<Int, MediaItem> {
         val offset = params.key ?: 0
@@ -29,9 +30,7 @@ class AlbumPagingSource(
             val items = withContext(Dispatchers.IO) {
                 reader.page(albumKey, hiddenFolders, params.loadSize, offset, sort)
             }
-            val prev = if (offset == 0) null else (offset - params.loadSize).coerceAtLeast(0)
-            val next = if (items.size < params.loadSize) null else offset + items.size
-            LoadResult.Page(data = items, prevKey = prev, nextKey = next)
+            albumPage(offset, params.loadSize, pageSize, items, params.placeholdersEnabled)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {
@@ -39,10 +38,44 @@ class AlbumPagingSource(
         }
     }
 
+    /**
+     * Reloads the anchor's page and the page above it. [albumPage] reports [itemsBefore] as that
+     * start, so the anchor keeps its absolute index and the grid keeps its scroll offset.
+     */
     override fun getRefreshKey(state: PagingState<Int, MediaItem>): Int? {
         val anchor = state.anchorPosition ?: return null
-        val page = state.closestPageToPosition(anchor) ?: return null
-        return page.prevKey?.plus(state.config.pageSize)
-            ?: page.nextKey?.minus(state.config.pageSize)?.coerceAtLeast(0)
+        val size = state.config.pageSize
+        if (size <= 0) return 0
+        val aligned = anchor / size * size
+        return (aligned - size).coerceAtLeast(0)
     }
+
+    private companion object {
+        const val PAGE_SIZE = 60
+    }
+}
+
+/**
+ * Tiles on [pageSize], not on [loadSize]. A refresh may load two pages; the following prepend
+ * still asks for one [pageSize] page, so the previous key has to be one page back.
+ * [itemsBefore] is the absolute offset when placeholders are on, which keeps scroll indexes.
+ */
+internal fun albumPage(
+    offset: Int,
+    loadSize: Int,
+    pageSize: Int,
+    items: List<MediaItem>,
+    placeholders: Boolean,
+): PagingSource.LoadResult.Page<Int, MediaItem> {
+    val prev = if (offset == 0) null else (offset - pageSize).coerceAtLeast(0)
+    val next = if (items.size < loadSize) null else offset + items.size
+    val before = if (placeholders) offset else PagingSource.LoadResult.Page.COUNT_UNDEFINED
+    val after = if (next == null) 0 else PagingSource.LoadResult.Page.COUNT_UNDEFINED
+    return PagingSource.LoadResult.Page(
+        data = items,
+        prevKey = prev,
+        nextKey = next,
+        itemsBefore = before,
+        itemsAfter = after,
+    )
 }

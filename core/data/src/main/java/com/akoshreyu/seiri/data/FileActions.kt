@@ -192,7 +192,18 @@ class RoomActionIndex(
     }
 
     override suspend fun applyTrashed(row: StoredFile) {
-        dao.setTrashed(row.id, row.path, row.name, row.trashed)
+        if (row.trashed) {
+            // Sidecar stays beside the original file. Tags stay on this MediaStore id.
+            dao.setTrashed(row.id, row.path, row.name, true)
+            return
+        }
+        val parent = AlbumGrouping.parentFolderPath(row.path)
+        if (parent != null) {
+            dao.restorePlacement(row.id, row.path, row.name, ensureFolder(parent))
+        } else {
+            dao.setTrashed(row.id, row.path, row.name, false)
+        }
+        editor.reloadFromDisk(row.id, row.path)
     }
 
     override suspend fun applyDelete(id: Long) {
