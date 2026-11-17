@@ -1,0 +1,99 @@
+/*
+ * Copyright (C) 2026 AkoShreyu
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ */
+
+package com.akoshreyu.seiri.ui
+
+import java.time.LocalDate
+import java.time.ZoneOffset
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class GridSectionsTest {
+    private val utc = ZoneOffset.UTC
+    private val today = LocalDate.of(2026, 11, 17)
+
+    @Test
+    fun monthCollapsesDaysAndDayKeepsThem() {
+        val first = LocalDate.of(2026, 11, 17).atStartOfDay(utc).toInstant().toEpochMilli()
+        val second = LocalDate.of(2026, 11, 18).atStartOfDay(utc).toInstant().toEpochMilli()
+        val dayA = timeBucket(first, SectionGrain.Day, utc)
+        val dayB = timeBucket(second, SectionGrain.Day, utc)
+        val monthA = timeBucket(first, SectionGrain.Month, utc)
+        val monthB = timeBucket(second, SectionGrain.Month, utc)
+        assertTrue(dayA != dayB)
+        assertEquals(monthA, monthB)
+        assertEquals(SectionGrain.Month, sectionGrain(GridZoomLevel.Month))
+        assertEquals(SectionGrain.Day, sectionGrain(GridZoomLevel.Day))
+        assertEquals(SectionGrain.Day, sectionGrain(GridZoomLevel.Comfortable))
+    }
+
+    @Test
+    fun nullBucketsStickToTheNeighbourAndThenSplit() {
+        assertEquals(listOf<Long?>(5, 5, 5, 5, 5, 9), fillBuckets(listOf(null, 5, null, 5, null, 9)))
+        assertEquals(listOf(null, null), fillBuckets(listOf(null, null)))
+        val spans = sectionSpans(fillBuckets(listOf(5L, 5L, 9L)))
+        assertEquals(2, spans.size)
+        assertEquals(SectionSpan(5L, 0, 2), spans[0])
+        assertEquals(SectionSpan(9L, 2, 3), spans[1])
+    }
+
+    @Test
+    fun titlesUseTodayYesterdayAndTheMonthBucket() {
+        val todayBucket = today.toEpochDay()
+        assertEquals(SectionTitle.Today, sectionTitle(todayBucket, SectionGrain.Day, today))
+        assertEquals(SectionTitle.Yesterday, sectionTitle(todayBucket - 1, SectionGrain.Day, today))
+        assertEquals(SectionTitle.Day(2026, 11, 1), sectionTitle(todayBucket - 16, SectionGrain.Day, today))
+        val month = today.year * 12L + (today.monthValue - 1)
+        assertEquals(SectionTitle.Month(2026, 11), sectionTitle(month, SectionGrain.Month, today))
+    }
+
+    @Test
+    fun squareHeadersPushTheNextSectionDown() {
+        val spans = listOf(SectionSpan(1L, 0, 3), SectionSpan(2L, 3, 4))
+        val geometry = layoutSquareSections(spans, columns = 3, cellPx = 100f, gapPx = 3f, headerPx = 48f)
+        assertEquals(0f, geometry.headerTops[0], 0f)
+        assertEquals(51f, geometry.cellRects[0].top, 0f)
+        assertEquals(103f, geometry.cellRects[1].left, 0f)
+        assertEquals(154f, geometry.headerTops[1], 0f)
+        assertEquals(205f, geometry.cellRects[3].top, 0f)
+        assertEquals(5, geometry.mediaSlot[3])
+        assertTrue(geometry.slots[0] is GridSlot.Header)
+        assertTrue(geometry.slots[1] is GridSlot.Cell)
+    }
+
+    @Test
+    fun pillHidesNearItsHeaderAndWhileSelecting() {
+        val tops = listOf(0f, 200f, 500f)
+        assertEquals(0, activeSectionIndex(tops, scrollY = 0f))
+        assertEquals(0, activeSectionIndex(tops, scrollY = 199f))
+        assertEquals(1, activeSectionIndex(tops, scrollY = 200f))
+        assertFalse(datePillVisible(headerViewportY = 0f, thresholdPx = 150f, selectionActive = false))
+        assertFalse(datePillVisible(headerViewportY = -149f, thresholdPx = 150f, selectionActive = false))
+        assertTrue(datePillVisible(headerViewportY = -150f, thresholdPx = 150f, selectionActive = false))
+        assertFalse(datePillVisible(headerViewportY = -400f, thresholdPx = 150f, selectionActive = true))
+    }
+
+    @Test
+    fun scrubberMapsTheThumbOntoTheItemRange() {
+        val travel = scrubberTravelPx(trackPx = 800f, thumbPx = 69f, bottomInsetPx = 14f)
+        assertEquals(745f, travel, 0f)
+        assertEquals(0f, scrubberFraction(fingerY = 34.5f, stickyTop = 0f, thumbPx = 69f, travelPx = travel), 1e-3f)
+        assertEquals(1f, scrubberFraction(fingerY = 10_000f, stickyTop = 0f, thumbPx = 69f, travelPx = travel), 0f)
+        assertEquals(0, scrubberIndex(0f, count = 5))
+        assertEquals(4, scrubberIndex(1f, count = 5))
+        assertEquals(2, scrubberIndex(0.5f, count = 5))
+        assertEquals(0.25f, scrollFraction(scrollY = 100f, contentHeight = 800f, viewportHeight = 400f), 0f)
+        assertTrue(scrubberIgnoresMove(0.5f, slopPx = 1f))
+        assertFalse(scrubberIgnoresMove(1f, slopPx = 1f))
+        assertNull(cellAt(emptyList(), 0f, 0f))
+    }
+}

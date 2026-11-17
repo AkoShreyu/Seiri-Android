@@ -35,6 +35,7 @@ import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -163,9 +164,11 @@ fun MediaGridCell(
 fun rememberPagingRevealState(
     revealItemId: Long?,
     pages: LazyPagingItems<MediaItem>,
+    indexOf: (Int) -> Int = { it },
 ): LazyGridState {
     val gridState = rememberLazyGridState()
     val gate = remember { RevealGate() }
+    val indexOfState = rememberUpdatedState(indexOf)
     LaunchedEffect(revealItemId) {
         val id = revealItemId ?: return@LaunchedEffect
         if (!gate.allow(id)) return@LaunchedEffect
@@ -181,7 +184,7 @@ fun rememberPagingRevealState(
                 continue
             }
             if (append is LoadState.NotLoading && append.endOfPaginationReached) return@LaunchedEffect
-            gridState.scrollToItem(count - 1)
+            gridState.scrollToItem(indexOfState.value(count - 1).coerceAtLeast(0))
             snapshotFlow { pages.itemCount to pages.loadState.append }.first { (newCount, state) ->
                 newCount > count ||
                     pages.itemSnapshotList.any { it?.id == id } ||
@@ -191,7 +194,7 @@ fun rememberPagingRevealState(
         }
         val index = pages.itemSnapshotList.indexOfFirst { it?.id == id }
         if (index < 0) return@LaunchedEffect
-        gridState.revealLoaded(index)
+        gridState.revealLoaded(indexOfState.value(index).coerceAtLeast(0))
     }
     return gridState
 }

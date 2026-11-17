@@ -34,6 +34,9 @@
     <string name="action_unpin">Unpin</string>
     <string name="action_hide">Hide</string>
     <string name="cd_selected">Selected</string>
+    <string name="date_today">Today</string>
+    <string name="date_yesterday">Yesterday</string>
+    <string name="cd_select_date">Select all items for this date</string>
     <string name="action_more">More</string>
     <string name="rename_title">Rename</string>
     <string name="folder_picker_move">Move to</string>

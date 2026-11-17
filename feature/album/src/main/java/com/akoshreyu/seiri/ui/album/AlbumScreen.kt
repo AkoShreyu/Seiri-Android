@@ -12,6 +12,7 @@
 package com.akoshreyu.seiri.ui.album
 
 import androidx.compose.foundation.background
+import android.view.HapticFeedbackConstants
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Box
@@ -22,10 +23,16 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -52,6 +59,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -64,6 +72,8 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
@@ -97,7 +107,28 @@ import com.akoshreyu.seiri.ui.ClearSelectionOnBack
 import com.akoshreyu.seiri.ui.DeleteConfirmDialog
 import com.akoshreyu.seiri.ui.FileActionHost
 import com.akoshreyu.seiri.ui.TrashConfirmDialog
+import com.akoshreyu.seiri.ui.DatePill
+import com.akoshreyu.seiri.ui.DateScrubber
+import com.akoshreyu.seiri.ui.DateSectionHeader
+import com.akoshreyu.seiri.ui.GridHeaderMotion
 import com.akoshreyu.seiri.ui.GridLevelOverlay
+import com.akoshreyu.seiri.ui.GridSlot
+import com.akoshreyu.seiri.ui.SectionGeometry
+import com.akoshreyu.seiri.ui.SectionGrain
+import com.akoshreyu.seiri.ui.SectionSpan
+import com.akoshreyu.seiri.ui.activeSectionIndex
+import com.akoshreyu.seiri.ui.cellAt
+import com.akoshreyu.seiri.ui.datePillVisible
+import com.akoshreyu.seiri.ui.fillBuckets
+import com.akoshreyu.seiri.ui.layoutComfortableSections
+import com.akoshreyu.seiri.ui.layoutSquareSections
+import com.akoshreyu.seiri.ui.scrubberIndex
+import com.akoshreyu.seiri.ui.scrollFraction
+import com.akoshreyu.seiri.ui.sectionGrain
+import com.akoshreyu.seiri.ui.sectionSpans
+import com.akoshreyu.seiri.ui.sectionTitle
+import com.akoshreyu.seiri.ui.sectionTitleText
+import com.akoshreyu.seiri.ui.timeBucket
 import com.akoshreyu.seiri.ui.GridPinchFrame
 import com.akoshreyu.seiri.ui.GridZoomLevel
 import com.akoshreyu.seiri.ui.GridZoomMotion
@@ -117,8 +148,6 @@ import com.akoshreyu.seiri.ui.LocalSeiriGraph
 import com.akoshreyu.seiri.ui.MediaGridCell
 import com.akoshreyu.seiri.ui.MediaThumbnail
 import com.akoshreyu.seiri.ui.SelectionBar
-import com.akoshreyu.seiri.ui.justified.JustifiedLayout
-import com.akoshreyu.seiri.ui.justified.JustifiedPagingRows
 import com.akoshreyu.seiri.ui.justified.comfortableAspect
 import com.akoshreyu.seiri.ui.rememberPagingRevealState
 import com.akoshreyu.seiri.ui.R as UiR
@@ -130,6 +159,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlin.math.roundToInt
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
@@ -219,6 +250,21 @@ class AlbumViewModel(
 
     fun endDrag() {
         selectionState.update { it.endDrag() }
+    }
+
+    /** Header tap selects the loaded ids in that day or month, or clears them when they are all in. */
+    fun selectSection(ids: List<Long>) {
+        if (ids.isEmpty()) return
+        selectionState.update { state ->
+            val picked = ids.toSet()
+            val base = state.endDrag()
+            if (picked.all { it in base.ids }) {
+                val next = base.ids - picked
+                if (next.isEmpty()) ItemSelection() else base.copy(ids = next)
+            } else {
+                base.copy(active = true, ids = base.ids + picked)
+            }
+        }
     }
 
     fun toggleItem(id: Long) {
@@ -354,6 +400,7 @@ fun AlbumScreen(
         onLongPressItem = viewModel::longPressItem,
         onDrag = viewModel::dragTo,
         onDragEnd = viewModel::endDrag,
+        onSelectSection = viewModel::selectSection,
         onToggleItem = viewModel::toggleItem,
         onClearSelection = viewModel::clearSelection,
         onSelectUntagged = viewModel::selectUntagged,
@@ -401,6 +448,7 @@ private fun AlbumBrowseContent(
     onLongPressItem: (Long) -> Unit,
     onDrag: (List<Long>, Long) -> Unit,
     onDragEnd: () -> Unit,
+    onSelectSection: (List<Long>) -> Unit,
     onToggleItem: (Long) -> Unit,
     onClearSelection: () -> Unit,
     onSelectUntagged: () -> Unit,
@@ -517,6 +565,7 @@ private fun AlbumBrowseContent(
                 onLongPressItem = onLongPressItem,
                 onDrag = onDrag,
                 onDragEnd = onDragEnd,
+                onSelectSection = onSelectSection,
                 modifier = Modifier.fillMaxWidth().weight(1f),
             )
         }
@@ -537,6 +586,7 @@ private fun AlbumPagesGrid(
     onLongPressItem: (Long) -> Unit,
     onDrag: (List<Long>, Long) -> Unit,
     onDragEnd: () -> Unit,
+    onSelectSection: (List<Long>) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val config = LocalConfiguration.current
@@ -550,65 +600,80 @@ private fun AlbumPagesGrid(
     val comfortable = fixedColumns == null && shown == GridZoomLevel.Comfortable
     var frame by remember { mutableStateOf(GridPinchFrame()) }
     var anchor by remember { mutableStateOf<PinchAnchor?>(null) }
-    var layoutGeneration by remember { mutableIntStateOf(0) }
-    var laidOutGeneration by remember { mutableIntStateOf(0) }
-    val gridState = rememberPagingRevealState(revealItemId, pages)
-    val listState = rememberLazyListState()
-    var justified by remember { mutableStateOf(JustifiedLayout.Empty) }
+    var pinchGeneration by remember { mutableIntStateOf(0) }
     var viewportWidth by remember { mutableFloatStateOf(0f) }
     var viewportHeight by remember { mutableFloatStateOf(0f) }
     val gapPx = with(density) { GridZoomMotion.GUTTER_DP.dp.toPx() }
+    val zone = remember { java.time.ZoneId.systemDefault() }
+    val today = remember(zone) { java.time.LocalDate.now(zone) }
+    val headerPx = with(density) { GridHeaderMotion.HEIGHT_DP.dp.toPx() }
+    val snapshot = pages.itemSnapshotList
+    val pageCount = pages.itemCount
+    fun buckets(grain: SectionGrain): List<Long?> = fillBuckets(
+        List(pageCount) { index ->
+            snapshot.getOrNull(index)?.sortTimeMillis()?.let { timeBucket(it, grain, zone) }
+        },
+    )
+    val daySpans = remember(snapshot, zone) { sectionSpans(buckets(SectionGrain.Day)) }
+    val monthSpans = remember(snapshot, zone) { sectionSpans(buckets(SectionGrain.Month)) }
+    val spans = if (shown == GridZoomLevel.Month) monthSpans else daySpans
+    val aspects = remember(snapshot) {
+        List(pageCount) { index ->
+            val item = snapshot.getOrNull(index)
+            if (item == null) 1f else item.comfortableAspect()
+        }
+    }
+    val squareGeometry = if (comfortable) SectionGeometry.Empty else remember(spans, columns, viewportWidth, gapPx, headerPx) { layoutSquareSections(
+        spans,
+        columns.coerceAtLeast(1),
+        squareCellSize(viewportWidth, columns, gapPx),
+        gapPx,
+        headerPx,
+    ) }
+    val comfortableGap = with(density) { GridZoomMotion.COMFORTABLE_GUTTER_DP.dp.roundToPx() }
+    val comfortableGeometry = if (!comfortable) SectionGeometry.Empty else remember(spans, aspects, viewportWidth, comfortableGap, headerPx, density) { layoutComfortableSections(
+        spans,
+        aspects,
+        viewportWidth.toInt(),
+        comfortableGap,
+        headerPx,
+        with(density) { com.akoshreyu.seiri.ui.justified.ComfortableRows.TARGET_ROW_HEIGHT_DP.dp.roundToPx() },
+        with(density) { com.akoshreyu.seiri.ui.justified.ComfortableRows.MIN_ROW_HEIGHT_DP.dp.roundToPx() },
+        with(density) { com.akoshreyu.seiri.ui.justified.ComfortableRows.MAX_ROW_HEIGHT_DP.dp.roundToPx() },
+        with(density) { com.akoshreyu.seiri.ui.justified.ComfortableRows.MIN_HORIZONTAL_GAP_DP.dp.roundToPx() },
+    ) }
+    val geometry = if (comfortable) comfortableGeometry else squareGeometry
+    val gridState = rememberPagingRevealState(revealItemId, pages) { media ->
+        geometry.mediaSlot.getOrElse(media) { media }
+    }
+    val listState = rememberLazyListState()
+    val scope = rememberCoroutineScope()
     fun contentScrollY(): Float {
         if (comfortable) {
-            val row = justified.rows.getOrNull(listState.firstVisibleItemIndex)
-            return (row?.y ?: 0) + listState.firstVisibleItemScrollOffset.toFloat()
+            val first = listState.layoutInfo.visibleItemsInfo.minByOrNull { it.index } ?: return 0f
+            val top = geometry.slotTops.getOrNull(first.index) ?: return 0f
+            return top - first.offset
         }
-        val first = gridState.layoutInfo.visibleItemsInfo.minByOrNull { it.index }
-        if (first == null || columns <= 0 || viewportWidth <= 0f) return 0f
-        val cell = squareCellSize(viewportWidth, columns, gapPx)
-        val row = first.index / columns
-        return row * (cell + gapPx) - first.offset.y
+        val first = gridState.layoutInfo.visibleItemsInfo.minByOrNull { it.index } ?: return 0f
+        val top = geometry.slotTops.getOrNull(first.index) ?: return 0f
+        return top - first.offset.y
     }
     val trackingPinch = frame.active || frame.progress > 0f || anchor != null
     val scrollY = if (trackingPinch) contentScrollY() else 0f
-    val order = pages.itemSnapshotList.map { it?.id }
-    val aspects = pages.itemSnapshotList.map { item ->
-        if (item == null) 1f else item.comfortableAspect()
-    }
-    fun anchorIndex(): Int? {
-        val contentYOffset = contentScrollY()
-        val contentX = frame.centroid.x
-        val contentY = frame.centroid.y + contentYOffset
-        if (comfortable) {
-            val row = justified.rowAtY(contentY) ?: return null
-            val x = contentX.toInt()
-            return (row.firstItem..row.lastItem).firstOrNull { candidate ->
-                val place = justified.placements.getOrNull(candidate) ?: return@firstOrNull false
-                x >= place.x && x < place.x + place.width
-            }
-        }
-        val cell = squareCellSize(viewportWidth, columns, gapPx)
-        return squareIndexAt(contentX, contentY, columns, cell, gapPx, pages.itemCount)
-    }
+    val order = snapshot.map { it?.id }
+    fun anchorIndex(): Int? = cellAt(
+        geometry.cellRects,
+        frame.centroid.x,
+        frame.centroid.y + contentScrollY(),
+    )
     fun viewportTopOf(index: Int): Float {
-        val contentYOffset = contentScrollY()
-        if (comfortable) {
-            val top = justified.placements.getOrNull(index)?.y?.toFloat() ?: return 0f
-            return top - contentYOffset
-        }
-        val cell = squareCellSize(viewportWidth, columns, gapPx)
-        return squareCellRect(index, columns, cell, gapPx).top - contentYOffset
+        val rect = geometry.cellRects.getOrNull(index) ?: return 0f
+        return rect.top - contentScrollY()
     }
     fun itemAt(position: Offset): Long? {
         if (comfortable) {
-            val contentY = position.y + contentScrollY()
-            val row = justified.rowAtY(contentY) ?: return null
-            val x = position.x.toInt()
-            val index = (row.firstItem..row.lastItem).firstOrNull { candidate ->
-                val place = justified.placements.getOrNull(candidate) ?: return@firstOrNull false
-                x >= place.x && x < place.x + place.width
-            } ?: return null
-            return pages.itemSnapshotList.getOrNull(index)?.id
+            val index = cellAt(geometry.cellRects, position.x, position.y + contentScrollY()) ?: return null
+            return snapshot.getOrNull(index)?.id
         }
         val hit = gridState.layoutInfo.visibleItemsInfo.firstOrNull { info ->
             position.x >= info.offset.x &&
@@ -616,7 +681,8 @@ private fun AlbumPagesGrid(
                 position.y >= info.offset.y &&
                 position.y < info.offset.y + info.size.height
         } ?: return null
-        return pages.itemSnapshotList.getOrNull(hit.index)?.id
+        val slot = geometry.slots.getOrNull(hit.index) as? GridSlot.Cell ?: return null
+        return snapshot.getOrNull(slot.mediaIndex)?.id
     }
     val gridModifier = modifier
         .onSizeChanged {
@@ -632,7 +698,7 @@ private fun AlbumPagesGrid(
                 val next = gridLevelNeighbour(shown, larger) ?: return@gridLevelPinch
                 val index = anchorIndex()
                 if (index != null) {
-                    layoutGeneration += 1
+                    pinchGeneration += 1
                     anchor = PinchAnchor(
                         sourceLevel = shown,
                         level = next,
@@ -641,7 +707,7 @@ private fun AlbumPagesGrid(
                         scrollY = contentScrollY(),
                         towardLarger = larger,
                         centroid = frame.centroid,
-                        generation = layoutGeneration,
+                        generation = pinchGeneration,
                     )
                 }
                 onLevel(next)
@@ -675,17 +741,14 @@ private fun AlbumPagesGrid(
         if (pending.level != shown) return@LaunchedEffect
         try {
             val delta = scrollOffsetForViewportTop(pending.viewportTop).toFloat()
+            val slot = geometry.mediaSlot.getOrElse(pending.index) { pending.index }
             if (pending.level == GridZoomLevel.Comfortable && fixedColumns == null) {
-                snapshotFlow { laidOutGeneration to justified.placements.size }
-                    .first { (generation, size) ->
-                        generation == pending.generation && (pages.itemCount == 0 || size >= pages.itemCount)
-                    }
-                justified.rowOfItem(pending.index)?.let { row ->
-                    listState.scrollToItem(row.index)
-                    if (delta != 0f) listState.scrollBy(delta)
-                }
+                snapshotFlow { listState.layoutInfo.viewportSize.height }.first { it > 0 }
+                listState.scrollToItem(slot)
+                if (delta != 0f) listState.scrollBy(delta)
             } else if (pending.index < pages.itemCount) {
-                gridState.scrollToItem(pending.index)
+                snapshotFlow { gridState.layoutInfo.viewportSize.height }.first { it > 0 }
+                gridState.scrollToItem(slot)
                 if (delta != 0f) gridState.scrollBy(delta)
             }
         } finally {
@@ -708,18 +771,51 @@ private fun AlbumPagesGrid(
                     CircularProgressIndicator()
                 }
             } else if (comfortable) {
-                JustifiedPagingRows(
-                    pages = pages,
-                    aspectOf = { it.comfortableAspect() },
-                    modifier = Modifier.fillMaxSize(),
-                    gap = GridZoomMotion.COMFORTABLE_GUTTER_DP.dp,
+                LazyColumn(
                     state = listState,
-                    onLayout = { layout ->
-                        justified = layout
-                        laidOutGeneration = layoutGeneration
-                    },
-                ) { item, index ->
-                    PagingCell(item, index, badges, selection, onOpenItem, onToggleItem, square = false)
+                    modifier = Modifier.fillMaxSize(),
+                    verticalArrangement = Arrangement.spacedBy(GridZoomMotion.COMFORTABLE_GUTTER_DP.dp),
+                ) {
+                    items(count = geometry.slots.size, key = { slotKey(geometry.slots[it], snapshot) }) { index ->
+                        when (val slot = geometry.slots[index]) {
+                            is GridSlot.Header -> SectionHeaderSlot(
+                                span = spans[slot.section],
+                                snapshot = snapshot,
+                                today = today,
+                                grain = sectionGrain(shown),
+                                selection = selection,
+                                onSelectSection = onSelectSection,
+                            )
+                            is GridSlot.Row -> Box(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .height(with(density) { slot.height.toDp() }),
+                            ) {
+                                for (media in slot.media) {
+                                    val rect = geometry.cellRects.getOrNull(media) ?: continue
+                                    Box(
+                                        Modifier
+                                            .offset { IntOffset(rect.left.roundToInt(), 0) }
+                                            .size(
+                                                with(density) { rect.width.toDp() },
+                                                with(density) { rect.height.toDp() },
+                                            ),
+                                    ) {
+                                        PagingCell(
+                                            pages[media],
+                                            media,
+                                            badges,
+                                            selection,
+                                            onOpenItem,
+                                            onToggleItem,
+                                            square = false,
+                                        )
+                                    }
+                                }
+                            }
+                            is GridSlot.Cell -> Unit
+                        }
+                    }
                 }
             } else {
                 LazyVerticalGrid(
@@ -730,16 +826,37 @@ private fun AlbumPagesGrid(
                     horizontalArrangement = Arrangement.spacedBy(GridZoomMotion.GUTTER_DP.dp),
                     verticalArrangement = Arrangement.spacedBy(GridZoomMotion.GUTTER_DP.dp),
                 ) {
-                    items(count = pages.itemCount, key = pages.itemKey { it.id }) { index ->
-                        PagingCell(
-                            item = pages[index],
-                            index = index,
-                            badges = badges,
-                            selection = selection,
-                            onOpenItem = onOpenItem,
-                            onToggleItem = onToggleItem,
-                            square = true,
-                        )
+                    items(
+                        count = geometry.slots.size,
+                        key = { slotKey(geometry.slots[it], snapshot) },
+                        span = { index ->
+                            if (geometry.slots[index] is GridSlot.Header) {
+                                GridItemSpan(maxLineSpan)
+                            } else {
+                                GridItemSpan(1)
+                            }
+                        },
+                    ) { index ->
+                        when (val slot = geometry.slots[index]) {
+                            is GridSlot.Header -> SectionHeaderSlot(
+                                span = spans[slot.section],
+                                snapshot = snapshot,
+                                today = today,
+                                grain = sectionGrain(shown),
+                                selection = selection,
+                                onSelectSection = onSelectSection,
+                            )
+                            is GridSlot.Cell -> PagingCell(
+                                item = pages[slot.mediaIndex],
+                                index = slot.mediaIndex,
+                                badges = badges,
+                                selection = selection,
+                                onOpenItem = onOpenItem,
+                                onToggleItem = onToggleItem,
+                                square = true,
+                            )
+                            is GridSlot.Row -> Unit
+                        }
                     }
                 }
             }
@@ -756,6 +873,9 @@ private fun AlbumPagesGrid(
             scrollY = overlayScroll,
             count = pages.itemCount,
             aspects = aspects,
+            daySpans = daySpans,
+            monthSpans = monthSpans,
+            headerPx = headerPx,
         ) { index ->
             PagingCell(
                 item = pages.itemSnapshotList.getOrNull(index),
@@ -769,6 +889,129 @@ private fun AlbumPagesGrid(
                 clicksEnabled = false,
             )
         }
+        AlbumDateChrome(
+            geometry = geometry,
+            scrollY = { contentScrollY() },
+            selectionActive = selection.active,
+            scrolling = if (comfortable) listState.isScrollInProgress else gridState.isScrollInProgress,
+            viewportHeight = viewportHeight,
+            today = today,
+            grain = sectionGrain(shown),
+            onScrub = { media ->
+                val slot = geometry.mediaSlot.getOrElse(media) { media }
+                scope.launch {
+                    if (comfortable) listState.scrollToItem(slot) else gridState.scrollToItem(slot)
+                }
+            },
+        )
+    }
+}
+
+private fun slotKey(slot: GridSlot, snapshot: List<MediaItem?>): Any = when (slot) {
+    is GridSlot.Header -> "h${slot.section}"
+    is GridSlot.Cell -> snapshot.getOrNull(slot.mediaIndex)?.id ?: "c${slot.mediaIndex}"
+    is GridSlot.Row -> "r${slot.media.first}"
+}
+
+@Composable
+private fun SectionHeaderSlot(
+    span: SectionSpan,
+    snapshot: List<MediaItem?>,
+    today: java.time.LocalDate,
+    grain: SectionGrain,
+    selection: ItemSelection,
+    onSelectSection: (List<Long>) -> Unit,
+) {
+    val bucket = span.bucket ?: return
+    val ids = (span.start until span.endExclusive).mapNotNull { snapshot.getOrNull(it)?.id }
+    DateSectionHeader(
+        title = sectionTitleText(sectionTitle(bucket, grain, today)),
+        selectionActive = selection.active,
+        checked = ids.isNotEmpty() && ids.all { it in selection.ids },
+        onClick = { onSelectSection(ids) },
+    )
+}
+
+@Composable
+private fun AlbumDateChrome(
+    geometry: SectionGeometry,
+    scrollY: () -> Float,
+    selectionActive: Boolean,
+    scrolling: Boolean,
+    viewportHeight: Float,
+    today: java.time.LocalDate,
+    grain: SectionGrain,
+    onScrub: (Int) -> Unit,
+) {
+    val y = scrollY()
+    val section = activeSectionIndex(geometry.headerTops, y)
+    val headerY = if (section >= 0) geometry.headerTops[section] - y else 0f
+    val threshold = with(LocalDensity.current) { GridHeaderMotion.PILL_HIDE_DP.dp.toPx() }
+    val labels = geometry.spans.map { span ->
+        val bucket = span.bucket ?: return@map null
+        sectionTitleText(sectionTitle(bucket, grain, today))
+    }
+    val pill = if (section >= 0 && datePillVisible(headerY, threshold, selectionActive)) labels.getOrNull(section) else null
+    var visible by remember { mutableStateOf(false) }
+    var dragging by remember { mutableStateOf(false) }
+    var dragFraction by remember { mutableFloatStateOf(0f) }
+    var bubble by remember { mutableStateOf<String?>(null) }
+    val view = LocalView.current
+    LaunchedEffect(scrolling, dragging) {
+        if (dragging || scrolling) {
+            visible = true
+            return@LaunchedEffect
+        }
+        if (visible) {
+            delay(GridHeaderMotion.SCRUBBER_HIDE_MS.toLong())
+            visible = false
+        }
+    }
+    fun labelAt(fraction: Float): String? {
+        if (geometry.cellRects.isEmpty()) return null
+        val media = scrubberIndex(fraction, geometry.cellRects.size)
+        val index = geometry.spans.indexOfFirst { media in it.start until it.endExclusive }
+        return labels.getOrNull(index)
+    }
+    Box(Modifier.fillMaxSize()) {
+        if (pill != null) {
+            DatePill(
+                pill,
+                Modifier
+                    .align(Alignment.TopStart)
+                    .padding(GridHeaderMotion.PILL_MARGIN_DP.dp),
+            )
+        }
+        DateScrubber(
+            visible = visible,
+            dragging = dragging,
+            fraction = if (dragging) {
+                dragFraction
+            } else {
+                scrollFraction(y, geometry.contentHeight, viewportHeight)
+            },
+            bubble = bubble,
+            onDragStart = { fraction ->
+                dragging = true
+                dragFraction = fraction
+                val next = labelAt(fraction)
+                if (next != null && next != bubble) {
+                    view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                }
+                bubble = next
+                onScrub(scrubberIndex(fraction, geometry.cellRects.size))
+            },
+            onDrag = { fraction ->
+                dragFraction = fraction
+                val next = labelAt(fraction)
+                if (next != null && next != bubble) {
+                    view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                    bubble = next
+                }
+                onScrub(scrubberIndex(fraction, geometry.cellRects.size))
+            },
+            onDragEnd = { dragging = false },
+        )
     }
 }
 

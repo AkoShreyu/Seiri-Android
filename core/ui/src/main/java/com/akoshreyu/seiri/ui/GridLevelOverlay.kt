@@ -39,6 +39,9 @@ fun GridLevelOverlay(
     scrollY: Float,
     count: Int,
     aspects: List<Float>,
+    daySpans: List<SectionSpan>,
+    monthSpans: List<SectionSpan>,
+    headerPx: Float,
     cell: @Composable (index: Int) -> Unit,
 ) {
     if (frame.progress <= 0f || count <= 0 || viewportWidthPx <= 0f) return
@@ -57,10 +60,31 @@ fun GridLevelOverlay(
         }
     }
     fun rects(zoom: GridZoomLevel): List<GridRect> {
+        val spans = if (zoom == GridZoomLevel.Month) monthSpans else daySpans
+        val covered = spans.sumOf { (it.endExclusive - it.start).coerceAtLeast(0) }
+        val width = viewportWidthPx.toInt().coerceAtLeast(1)
+        if (covered == count && spans.isNotEmpty() && headerPx > 0f) {
+            if (zoom == GridZoomLevel.Comfortable) {
+                return layoutComfortableSections(
+                    spans,
+                    safeAspects,
+                    width,
+                    comfortableGapPx.roundToInt(),
+                    headerPx,
+                    targetPx,
+                    minPx,
+                    maxPx,
+                    slopPx,
+                ).cellRects
+            }
+            val columns = squareColumnCount(zoom, smallestWidthDp, widthPx, heightPx)
+            val cellPx = squareCellSize(viewportWidthPx, columns, gapPx)
+            return layoutSquareSections(spans, columns, cellPx, gapPx, headerPx).cellRects
+        }
         if (zoom == GridZoomLevel.Comfortable) {
             val layout = packJustifiedRows(
                 safeAspects,
-                viewportWidthPx.toInt().coerceAtLeast(1),
+                width,
                 comfortableGapPx.roundToInt(),
                 targetPx,
                 minPx,
