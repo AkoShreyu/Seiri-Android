@@ -319,7 +319,11 @@ class LibraryIndexer(
             val pinIndex = pinned.indexOf(path)
             val hiddenFolder = path in hidden
             val base = previous ?: emptyFolder(path, hidden)
-            if (!hiddenFolder && base.itemCount <= 0 && previous != null) continue
+            val backdropItemId = base.backdropItemId?.takeIf { it in seenItemIds }
+            // item_count ignores trashed rows, so trash-all looks empty. Dropping the row would
+            // forget columns and backdrop; a later restore inserts a new folder with neither.
+            val keepsLayout = base.columns != null || backdropItemId != null
+            if (!hiddenFolder && base.itemCount <= 0 && previous != null && !keepsLayout) continue
             if (!hiddenFolder && previous == null) continue
             val entity = base.copy(
                 path = path,
@@ -327,7 +331,7 @@ class LibraryIndexer(
                 hidden = hiddenFolder,
                 pinned = pinIndex >= 0 && !hiddenFolder,
                 pinOrder = if (pinIndex >= 0) pinIndex else 0,
-                backdropItemId = base.backdropItemId?.takeIf { it in seenItemIds },
+                backdropItemId = backdropItemId,
                 itemCount = if (hiddenFolder) 0 else base.itemCount,
                 totalSize = if (hiddenFolder) 0L else base.totalSize,
                 newestItemId = if (hiddenFolder) null else base.newestItemId,

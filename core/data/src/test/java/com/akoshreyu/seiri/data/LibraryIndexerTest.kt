@@ -125,6 +125,38 @@ class LibraryIndexerTest {
     }
 
     @Test
+    fun trashingTheLastItemKeepsColumnsAndBackdrop() = runBlocking {
+        val indexer = LibraryIndexer(database, store)
+        val original = "/storage/emulated/0/Pictures/Album/a.jpg"
+        val item = media(1, original, modified = 10, size = 100)
+        store.put(original, "rating: general\nstay\n", mtime = 5, size = 8)
+        indexer.index(listOf(item), FolderSync(emptySet(), emptyList()))
+        val dao = database.library()
+        val folder = dao.allFolders().single()
+        dao.updateFolder(folder.copy(columns = 4, backdropItemId = item.id))
+
+        val trashed = item.copy(
+            path = "/storage/emulated/0/.trash-storage/.trashed-9-a.jpg",
+            displayName = ".trashed-9-a.jpg",
+            isTrashed = true,
+        )
+        indexer.index(listOf(trashed), FolderSync(emptySet(), emptyList()))
+        val kept = dao.allFolders().single { it.path == folder.path }
+        assertEquals(folder.id, kept.id)
+        assertEquals(4, kept.columns)
+        assertEquals(item.id, kept.backdropItemId)
+        assertEquals(0, kept.itemCount)
+        assertTrue(dao.allFolders().none { ".trash-storage" in it.path })
+
+        indexer.index(listOf(item), FolderSync(emptySet(), emptyList()))
+        val restored = dao.allFolders().single { it.path == folder.path }
+        assertEquals(folder.id, restored.id)
+        assertEquals(4, restored.columns)
+        assertEquals(item.id, restored.backdropItemId)
+        assertEquals(1, restored.itemCount)
+    }
+
+    @Test
     fun progressAndCoversUpdateOnEveryBatch() = runBlocking {
         val indexer = LibraryIndexer(database, store)
         val total = 600
