@@ -208,14 +208,15 @@ fun TrashConfirmDialog(
     count: Int,
     onDismiss: () -> Unit,
     onConfirm: () -> Unit,
+    albums: Boolean = false,
 ) {
+    val one = if (albums) R.string.trash_album_one else R.string.trash_one
+    val body = if (albums) R.string.trash_album_body else R.string.trash_body
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.trash_title)) },
         text = {
-            Text(
-                if (count == 1) stringResource(R.string.trash_one) else stringResource(R.string.trash_body, count),
-            )
+            Text(if (count == 1) stringResource(one) else stringResource(body, count))
         },
         confirmButton = {
             TextButton(onClick = onConfirm) { Text(stringResource(R.string.trash_confirm)) }

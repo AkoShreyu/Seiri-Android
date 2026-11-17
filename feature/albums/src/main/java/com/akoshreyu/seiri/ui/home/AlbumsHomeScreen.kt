@@ -229,6 +229,7 @@ fun AlbumsHomeScreen(
     if (confirmTrashOpen) {
         TrashConfirmDialog(
             count = selection.paths.size.coerceAtLeast(1),
+            albums = true,
             onDismiss = { confirmTrashOpen = false },
             onConfirm = {
                 confirmTrashOpen = false

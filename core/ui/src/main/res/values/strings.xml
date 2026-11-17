@@ -43,6 +43,8 @@
     <string name="trash_title">Move to trash?</string>
     <string name="trash_one">Move this item to trash?</string>
     <string name="trash_body">Move %1$d items to trash?</string>
+    <string name="trash_album_one">Move this album to trash?</string>
+    <string name="trash_album_body">Move %1$d albums to trash?</string>
     <string name="trash_confirm">Move to trash</string>
     <string name="action_cancel">Cancel</string>
     <plurals name="selection_count">

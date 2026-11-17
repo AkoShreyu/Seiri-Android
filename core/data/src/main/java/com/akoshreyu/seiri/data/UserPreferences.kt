@@ -14,6 +14,7 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
@@ -60,6 +61,15 @@ class UserPreferences private constructor(
         dataStore.data.map { it[CONFIRM_TRASH] == true }.distinctUntilChanged()
     }
 
+    /** Media-cell minimum in dp. Missing means [GRID_CELL_DEFAULT_DP]. */
+    val gridCellDp: Flow<Int> by lazy {
+        dataStore.data
+            .map { prefs ->
+                (prefs[GRID_CELL_DP] ?: GRID_CELL_DEFAULT_DP).coerceIn(GRID_CELL_MIN_DP, GRID_CELL_MAX_DP)
+            }
+            .distinctUntilChanged()
+    }
+
     suspend fun currentLibraryPrefs(): LibraryPrefs = dataStore.data.first().toLibraryPrefs()
 
     suspend fun isInitialIndexComplete(): Boolean = dataStore.data.first()[INDEX_COMPLETE] == true
@@ -79,6 +89,13 @@ class UserPreferences private constructor(
     suspend fun setConfirmTrash(confirm: Boolean) {
         dataStore.edit { prefs ->
             if (confirm) prefs[CONFIRM_TRASH] = true else prefs.remove(CONFIRM_TRASH)
+        }
+    }
+
+    suspend fun setGridCellDp(dp: Int) {
+        val clamped = dp.coerceIn(GRID_CELL_MIN_DP, GRID_CELL_MAX_DP)
+        dataStore.edit { prefs ->
+            if (clamped == GRID_CELL_DEFAULT_DP) prefs.remove(GRID_CELL_DP) else prefs[GRID_CELL_DP] = clamped
         }
     }
 
@@ -153,13 +170,18 @@ class UserPreferences private constructor(
         if (paths.isEmpty()) prefs.remove(PINNED_KEY) else prefs[PINNED_KEY] = json.encodeToString(listSerializer, paths)
     }
 
-    private companion object {
-        val HIDDEN_KEY = stringSetPreferencesKey("hidden_folders")
-        val PINNED_KEY = stringPreferencesKey("pinned_albums")
-        val SHOW_UNTAGGED = booleanPreferencesKey("show_untagged_counts")
-        val CONFIRM_TRASH = booleanPreferencesKey("confirm_trash")
-        val HIDDEN_SHORTCUTS = stringSetPreferencesKey("hidden_shortcuts")
-        val INDEX_COMPLETE = booleanPreferencesKey("initial_index_complete")
-        val SHORTCUT_KEYS = setOf(AlbumSources.ALL, AlbumSources.FAVORITES, AlbumSources.TRASH)
+    companion object {
+        const val GRID_CELL_DEFAULT_DP = 100
+        const val GRID_CELL_MIN_DP = 72
+        const val GRID_CELL_MAX_DP = 220
+
+        private val HIDDEN_KEY = stringSetPreferencesKey("hidden_folders")
+        private val PINNED_KEY = stringPreferencesKey("pinned_albums")
+        private val SHOW_UNTAGGED = booleanPreferencesKey("show_untagged_counts")
+        private val CONFIRM_TRASH = booleanPreferencesKey("confirm_trash")
+        private val HIDDEN_SHORTCUTS = stringSetPreferencesKey("hidden_shortcuts")
+        private val GRID_CELL_DP = intPreferencesKey("grid_cell_dp")
+        private val INDEX_COMPLETE = booleanPreferencesKey("initial_index_complete")
+        private val SHORTCUT_KEYS = setOf(AlbumSources.ALL, AlbumSources.FAVORITES, AlbumSources.TRASH)
     }
 }

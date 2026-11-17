@@ -97,9 +97,13 @@ import com.akoshreyu.seiri.tags.search.SearchState
 import com.akoshreyu.seiri.tags.search.withPolarity
 import com.akoshreyu.seiri.ui.LocalSeiriGraph
 import com.akoshreyu.seiri.ui.ClearSelectionOnBack
+import com.akoshreyu.seiri.data.UserPreferences
 import com.akoshreyu.seiri.ui.DeleteConfirmDialog
 import com.akoshreyu.seiri.ui.FileActionHost
 import com.akoshreyu.seiri.ui.TrashConfirmDialog
+import com.akoshreyu.seiri.ui.cellDpAfterPinch
+import com.akoshreyu.seiri.ui.gridCellPinch
+import com.akoshreyu.seiri.ui.rememberGridCellDp
 import com.akoshreyu.seiri.ui.trashNeedsConfirm
 import com.akoshreyu.seiri.ui.MediaGridCell
 import com.akoshreyu.seiri.ui.SelectionBar
@@ -141,6 +145,7 @@ fun SearchScreen(
     var confirmDelete by remember { mutableStateOf(false) }
     var confirmTrashOpen by remember { mutableStateOf(false) }
     val confirmTrash by graph.preferences.confirmTrash.collectAsStateWithLifecycle(false)
+    val cellDp = rememberGridCellDp(graph.preferences)
     FileActionHost(
         prompts = viewModel.actionPrompts,
         snackbarHostState = snackbarHostState,
@@ -227,6 +232,8 @@ fun SearchScreen(
         },
         onDelete = { confirmDelete = true },
         onShare = viewModel::shareSelection,
+        cellDp = cellDp.intValue,
+        onGridZoom = { zoom -> cellDp.intValue = cellDpAfterPinch(cellDp.intValue, zoom) },
         onOpenItem = { indexInGrid ->
             onOpenItem(indexInGrid, SearchScope.keyOf(scope), viewModel.canonicalQuery(), SearchSort.keyOf(sort))
         },
@@ -284,6 +291,8 @@ internal fun SearchContent(
     onTrash: () -> Unit = {},
     onDelete: () -> Unit = {},
     onShare: () -> Unit = {},
+    cellDp: Int = UserPreferences.GRID_CELL_DEFAULT_DP,
+    onGridZoom: ((Float) -> Unit)? = null,
 ) {
     var filtersOpen by remember { mutableStateOf(false) }
     val albumScope = albumScopeOf(albumKey)
@@ -425,10 +434,15 @@ internal fun SearchContent(
                 }
                 else -> {
                     val gridState = rememberPagingRevealState(revealItemId, pages)
+                    val gridModifier = if (onGridZoom == null) {
+                        Modifier.fillMaxWidth().weight(1f).testTag("search-grid")
+                    } else {
+                        Modifier.fillMaxWidth().weight(1f).testTag("search-grid").gridCellPinch(onGridZoom)
+                    }
                     LazyVerticalGrid(
-                        columns = GridCells.Adaptive(100.dp),
+                        columns = GridCells.Adaptive(cellDp.dp),
                         state = gridState,
-                        modifier = Modifier.fillMaxWidth().weight(1f).testTag("search-grid"),
+                        modifier = gridModifier,
                         contentPadding = PaddingValues(4.dp),
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp),

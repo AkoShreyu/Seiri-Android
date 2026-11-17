@@ -73,12 +73,16 @@ import com.akoshreyu.seiri.data.ItemSelection
 import com.akoshreyu.seiri.data.LibraryBrowse
 import com.akoshreyu.seiri.data.MediaItem
 import com.akoshreyu.seiri.data.MediaRepository
+import com.akoshreyu.seiri.data.UserPreferences
 import com.akoshreyu.seiri.data.TagBadge
 import com.akoshreyu.seiri.tags.search.SearchScope
 import com.akoshreyu.seiri.ui.ClearSelectionOnBack
 import com.akoshreyu.seiri.ui.DeleteConfirmDialog
 import com.akoshreyu.seiri.ui.FileActionHost
 import com.akoshreyu.seiri.ui.TrashConfirmDialog
+import com.akoshreyu.seiri.ui.cellDpAfterPinch
+import com.akoshreyu.seiri.ui.gridCellPinch
+import com.akoshreyu.seiri.ui.rememberGridCellDp
 import com.akoshreyu.seiri.ui.trashNeedsConfirm
 import com.akoshreyu.seiri.ui.LocalSeiriGraph
 import com.akoshreyu.seiri.ui.MediaGridCell
@@ -233,6 +237,7 @@ fun AlbumScreen(
     var confirmDelete by remember { mutableStateOf(false) }
     var confirmTrashOpen by remember { mutableStateOf(false) }
     val confirmTrash by graph.preferences.confirmTrash.collectAsStateWithLifecycle(false)
+    val cellDp = rememberGridCellDp(graph.preferences)
     FileActionHost(
         prompts = viewModel.actionPrompts,
         snackbarHostState = snackbarHostState,
@@ -289,6 +294,8 @@ fun AlbumScreen(
         },
         onDelete = { confirmDelete = true },
         onShare = viewModel::shareSelection,
+        cellDp = cellDp.intValue,
+        onGridZoom = { zoom -> cellDp.intValue = cellDpAfterPinch(cellDp.intValue, zoom) },
     )
 }
 
@@ -316,6 +323,8 @@ private fun AlbumBrowseContent(
     onTrash: () -> Unit,
     onDelete: () -> Unit,
     onShare: () -> Unit,
+    cellDp: Int,
+    onGridZoom: (Float) -> Unit,
 ) {
     ClearSelectionOnBack(selection.active, onClearSelection)
     val cover = header.cover
@@ -410,11 +419,12 @@ private fun AlbumBrowseContent(
                 }
             } else {
                 LazyVerticalGrid(
-                    columns = GridCells.Adaptive(100.dp),
+                    columns = GridCells.Adaptive(cellDp.dp),
                     state = gridState,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .weight(1f),
+                        .weight(1f)
+                        .gridCellPinch(onGridZoom),
                     contentPadding = PaddingValues(4.dp),
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -464,6 +474,8 @@ fun AlbumContent(
     onOpenItem: (Int) -> Unit,
     onSearch: () -> Unit = {},
     modifier: Modifier = Modifier,
+    cellDp: Int = UserPreferences.GRID_CELL_DEFAULT_DP,
+    onGridZoom: ((Float) -> Unit)? = null,
     thumbnail: @Composable (MediaItem, Modifier) -> Unit = { item, itemModifier ->
         MediaThumbnail(item, itemModifier)
     },
@@ -520,11 +532,14 @@ fun AlbumContent(
                 thumbnail = thumbnail,
                 shareKey = null,
             )
+            val gridModifier = if (onGridZoom == null) {
+                Modifier.fillMaxWidth().weight(1f)
+            } else {
+                Modifier.fillMaxWidth().weight(1f).gridCellPinch(onGridZoom)
+            }
             LazyVerticalGrid(
-                columns = GridCells.Adaptive(100.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f),
+                columns = GridCells.Adaptive(cellDp.dp),
+                modifier = gridModifier,
                 contentPadding = PaddingValues(4.dp),
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
