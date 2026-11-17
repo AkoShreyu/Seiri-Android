@@ -86,6 +86,73 @@ class AlbumsHomeMappingTest {
         assertEquals(SeiriShare.album(AlbumSources.folder(other.path)), folderCardShareKey(other.path, shortcutKeys))
     }
 
+    @Test
+    fun collectionsLayoutPinsFavouritesScreenshotsAndTrashThenUserPins() {
+        val shots = Album(
+            path = "/storage/emulated/0/Pictures/Screenshots",
+            name = "Screenshots",
+            count = 4,
+            cover = item(2, "/storage/emulated/0/Pictures/Screenshots/a.jpg"),
+        )
+        val vacation = Album(
+            path = "/storage/emulated/0/Pictures/Vacation",
+            name = "Vacation",
+            count = 3,
+            cover = item(3, "/storage/emulated/0/Pictures/Vacation/a.jpg"),
+        )
+        val camera = Album(
+            path = "/storage/emulated/0/DCIM/Camera",
+            name = "Camera",
+            count = 8,
+            cover = item(4, "/storage/emulated/0/DCIM/Camera/a.jpg"),
+        )
+        val browse = LibraryBrowse(
+            loading = false,
+            allCount = 15,
+            favoritesCount = 2,
+            trashCount = 1,
+            albums = listOf(vacation, shots, camera),
+            pinnedPaths = listOf(vacation.path),
+        )
+        val layout = collectionsLayout(mapLibrary(browse))
+        assertEquals(
+            listOf(
+                AlbumSources.FAVORITES,
+                AlbumSources.folder(shots.path),
+                AlbumSources.TRASH,
+                AlbumSources.folder(vacation.path),
+            ),
+            layout.pinned.map { it.id },
+        )
+        assertEquals(listOf(vacation.path, camera.path), layout.deviceAlbums.map { it.path })
+        assertEquals(
+            listOf(
+                OtherKind.All,
+                OtherKind.Favorites,
+                OtherKind.Trash,
+                OtherKind.Videos,
+                OtherKind.Untagged,
+                OtherKind.HiddenFolders,
+            ),
+            layout.others.map { it.kind },
+        )
+        assertEquals(VIDEOS_QUERY, layout.others.first { it.kind == OtherKind.Videos }.key)
+        assertEquals(UNTAGGED_QUERY, layout.others.first { it.kind == OtherKind.Untagged }.key)
+        assertTrue(PinnedEntry.Folder(shots).removablePin(setOf(shots.path)).not())
+        assertTrue(PinnedEntry.Folder(vacation).removablePin(setOf(vacation.path)))
+
+        val hidden = collectionsLayout(mapLibrary(browse, hiddenShortcuts = setOf(AlbumSources.FAVORITES)))
+        assertTrue(hidden.pinned.none { it.id == AlbumSources.FAVORITES })
+        assertTrue(hidden.others.none { it.kind == OtherKind.Favorites })
+    }
+
+    @Test
+    fun screenshotsNameMatchesTheFolderIgnoringCase() {
+        assertTrue(isScreenshotsFolder("screenshots"))
+        assertTrue(isScreenshotsFolder("SCREENSHOTS"))
+        assertTrue(!isScreenshotsFolder("Screenshot"))
+    }
+
     private fun item(id: Long, path: String) = MediaItem(
         id = id,
         path = path,

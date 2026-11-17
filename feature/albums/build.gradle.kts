@@ -15,5 +15,7 @@ android {
 
 dependencies {
     implementation(project(":core:ui"))
+    implementation(libs.androidx.activity.compose)
+    implementation(libs.androidx.compose.material.icons.extended)
     testImplementation(libs.junit)
 }

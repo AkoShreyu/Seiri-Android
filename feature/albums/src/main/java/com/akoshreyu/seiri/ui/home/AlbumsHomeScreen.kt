@@ -11,27 +11,47 @@
 
 package com.akoshreyu.seiri.ui.home
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material3.Card
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.automirrored.outlined.LabelOff
+import androidx.compose.material.icons.outlined.Photo
+import androidx.compose.material.icons.outlined.PlayCircle
+import androidx.compose.material.icons.outlined.Screenshot
+import androidx.compose.material.icons.outlined.Star
+import androidx.compose.material.icons.outlined.VisibilityOff
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -43,21 +63,36 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -89,8 +124,8 @@ import com.akoshreyu.seiri.ui.text
 import com.akoshreyu.seiri.ui.trashNeedsConfirm
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
-import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -188,6 +223,18 @@ class AlbumsViewModel(
         paths.forEach { repository.hideAlbum(it) }
     }
 
+    fun pinFolder(path: String) {
+        if (path !in uiState.value.pinnedPaths) repository.togglePin(path)
+    }
+
+    fun unpinFolder(path: String) {
+        if (path in uiState.value.pinnedPaths) repository.togglePin(path)
+    }
+
+    fun hideShortcut(key: String) {
+        viewModelScope.launch { preferences.setShortcutHidden(key, hidden = true) }
+    }
+
     fun refresh() {
         viewModelScope.launch { repository.refresh() }
     }
@@ -207,7 +254,9 @@ fun AlbumsHomeScreen(
     onOpenSettings: () -> Unit,
     overflowExpanded: Boolean,
     onOverflowExpandedChange: (Boolean) -> Unit,
-    onSearch: () -> Unit,
+    onOpenQuery: (String) -> Unit = {},
+    onSelectionActiveChange: (Boolean) -> Unit = {},
+    contentBottomPadding: Dp = 0.dp,
 ) {
     val graph = LocalSeiriGraph.current
     val viewModel: AlbumsViewModel = viewModel(
@@ -218,6 +267,10 @@ fun AlbumsHomeScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     var confirmTrashOpen by remember { mutableStateOf(false) }
     val confirmTrash by graph.preferences.confirmTrash.collectAsStateWithLifecycle(false)
+    LaunchedEffect(selection.active) { onSelectionActiveChange(selection.active) }
+    DisposableEffect(Unit) {
+        onDispose { onSelectionActiveChange(false) }
+    }
     FileActionHost(
         prompts = viewModel.actionPrompts,
         snackbarHostState = snackbarHostState,
@@ -262,7 +315,11 @@ fun AlbumsHomeScreen(
         onOpenHiddenFolders = onOpenHiddenFolders,
         onOpenSettings = onOpenSettings,
         onRefresh = viewModel::refresh,
-        onSearch = onSearch,
+        onOpenQuery = onOpenQuery,
+        onPinFolder = viewModel::pinFolder,
+        onUnpinFolder = viewModel::unpinFolder,
+        onHideShortcut = viewModel::hideShortcut,
+        contentBottomPadding = contentBottomPadding,
         snackbarHostState = snackbarHostState,
     )
 }
@@ -277,7 +334,6 @@ fun AlbumsHomeContent(
     onOpenHiddenFolders: () -> Unit,
     onOpenSettings: () -> Unit,
     onRefresh: () -> Unit,
-    onSearch: () -> Unit = {},
     selection: AlbumSelection = AlbumSelection(),
     onLongPressAlbum: (String) -> Unit = {},
     onToggleAlbum: (String) -> Unit = {},
@@ -288,18 +344,67 @@ fun AlbumsHomeContent(
     onTrash: () -> Unit = {},
     onPin: () -> Unit = {},
     onHide: () -> Unit = {},
+    onOpenQuery: (String) -> Unit = {},
+    onPinFolder: (String) -> Unit = {},
+    onUnpinFolder: (String) -> Unit = {},
+    onHideShortcut: (String) -> Unit = {},
+    contentBottomPadding: Dp = 0.dp,
     snackbarHostState: SnackbarHostState? = null,
     modifier: Modifier = Modifier,
     thumbnail: @Composable (MediaItem, Modifier) -> Unit = { item, itemModifier ->
         MediaThumbnail(item, itemModifier)
     },
 ) {
+    val layout = collectionsLayout(state)
     val noMedia = state.shortcuts.all { it.count == 0 } && state.albums.isEmpty()
     val allPinned = selection.paths.isNotEmpty() && selection.paths.all { it in state.pinnedPaths }
+    var editing by remember { mutableStateOf(false) }
+    var showAll by remember { mutableStateOf(false) }
+    var addOpen by remember { mutableStateOf(false) }
+    LaunchedEffect(selection.active) {
+        if (selection.active) editing = false
+    }
     ClearSelectionOnBack(selection.active, onClearSelection)
+    BackHandler(enabled = showAll && !selection.active) { showAll = false }
+    if (addOpen) {
+        val candidates = state.albums.filter { it.path !in state.pinnedPaths }
+        AlertDialog(
+            onDismissRequest = { addOpen = false },
+            title = { Text(stringResource(R.string.pin_add)) },
+            text = {
+                if (candidates.isEmpty()) {
+                    Text(stringResource(R.string.pin_none))
+                } else {
+                    Column(Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState())) {
+                        candidates.forEach { album ->
+                            TextButton(
+                                onClick = {
+                                    addOpen = false
+                                    onPinFolder(album.path)
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Text(album.name, modifier = Modifier.fillMaxWidth())
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { addOpen = false }) {
+                    Text(stringResource(UiR.string.action_cancel))
+                }
+            },
+        )
+    }
+    val shortcutKeys = state.shortcuts.mapTo(HashSet()) { it.key }
     Scaffold(
         modifier = modifier.fillMaxSize(),
-        snackbarHost = { if (snackbarHostState != null) SnackbarHost(snackbarHostState) },
+        snackbarHost = {
+            if (snackbarHostState != null) {
+                SnackbarHost(snackbarHostState, Modifier.padding(bottom = contentBottomPadding))
+            }
+        },
         topBar = {
             if (selection.active) {
                 AlbumSelectionBar(
@@ -313,44 +418,40 @@ fun AlbumsHomeContent(
                     onPin = onPin,
                     onHide = onHide,
                 )
+            } else if (showAll) {
+                TopAppBar(
+                    title = { Text(stringResource(R.string.on_this_device)) },
+                    navigationIcon = {
+                        IconButton(onClick = { showAll = false }) {
+                            Icon(
+                                Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = stringResource(UiR.string.back),
+                            )
+                        }
+                    },
+                    actions = {
+                        LibraryMenu(
+                            overflowExpanded = overflowExpanded,
+                            onOverflowExpandedChange = onOverflowExpandedChange,
+                            onRefresh = onRefresh,
+                            onOpenHiddenFolders = onOpenHiddenFolders,
+                            onOpenSettings = onOpenSettings,
+                        )
+                    },
+                )
             } else {
-            TopAppBar(
-                title = { Text(stringResource(UiR.string.gallery_title)) },
-                actions = {
-                    IconButton(onClick = onSearch) {
-                        Icon(Icons.Filled.Search, contentDescription = stringResource(UiR.string.search))
-                    }
-                    IconButton(onClick = { onOverflowExpandedChange(true) }) {
-                        Icon(Icons.Filled.MoreVert, contentDescription = stringResource(R.string.more))
-                    }
-                    DropdownMenu(
-                        expanded = overflowExpanded,
-                        onDismissRequest = { onOverflowExpandedChange(false) },
-                    ) {
-                        DropdownMenuItem(
-                            text = { Text(stringResource(R.string.menu_refresh)) },
-                            onClick = {
-                                onOverflowExpandedChange(false)
-                                onRefresh()
-                            },
+                TopAppBar(
+                    title = { Text(stringResource(UiR.string.gallery_title)) },
+                    actions = {
+                        LibraryMenu(
+                            overflowExpanded = overflowExpanded,
+                            onOverflowExpandedChange = onOverflowExpandedChange,
+                            onRefresh = onRefresh,
+                            onOpenHiddenFolders = onOpenHiddenFolders,
+                            onOpenSettings = onOpenSettings,
                         )
-                        DropdownMenuItem(
-                            text = { Text(stringResource(R.string.menu_hidden_folders)) },
-                            onClick = {
-                                onOverflowExpandedChange(false)
-                                onOpenHiddenFolders()
-                            },
-                        )
-                        DropdownMenuItem(
-                            text = { Text(stringResource(R.string.menu_settings)) },
-                            onClick = {
-                                onOverflowExpandedChange(false)
-                                onOpenSettings()
-                            },
-                        )
-                    }
-                },
-            )
+                    },
+                )
             }
         },
     ) { innerPadding ->
@@ -361,165 +462,451 @@ fun AlbumsHomeContent(
                 .fillMaxSize()
                 .padding(innerPadding),
         ) {
-            Column(Modifier.fillMaxSize()) {
-                if (state.indexStatus.showLine) {
-                    Text(
-                        text = stringResource(
-                            R.string.index_progress,
-                            FileSize.grouped(state.indexStatus.indexed),
-                            FileSize.grouped(state.indexStatus.total),
+            if (showAll) {
+                Column(Modifier.fillMaxSize()) {
+                    IndexLine(state)
+                    LazyVerticalGrid(
+                        columns = GridCells.Adaptive(148.dp),
+                        modifier = Modifier.weight(1f).fillMaxWidth(),
+                        contentPadding = PaddingValues(
+                            start = 16.dp,
+                            end = 16.dp,
+                            top = 8.dp,
+                            bottom = 16.dp + contentBottomPadding,
                         ),
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        items(state.albums, key = { it.path }) { album ->
+                            DeviceAlbumCard(
+                                album = album,
+                                showUntagged = state.showUntaggedCounts,
+                                selected = selection.active && album.path in selection.paths,
+                                onClick = {
+                                    if (selection.active) onToggleAlbum(album.path) else onOpenAlbum(album.path)
+                                },
+                                onLongClick = { onLongPressAlbum(album.path) },
+                                thumbnail = thumbnail,
+                                shareKey = SeiriShare.album(AlbumSources.folder(album.path)),
+                                width = null,
+                            )
+                        }
+                    }
                 }
-                val shortcutKeys = state.shortcuts.mapTo(HashSet()) { it.key }
-                LazyRow(
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+            } else {
+                Column(
+                    Modifier
+                        .verticalScroll(rememberScrollState())
+                        .padding(bottom = 16.dp + contentBottomPadding),
                 ) {
-                    items(state.shortcuts, key = { it.key }) { shortcut ->
-                        ShortcutCard(
-                            shortcut = shortcut,
-                            onClick = { onOpenShortcut(shortcut.key) },
-                            thumbnail = thumbnail,
-                        )
-                    }
-                }
-                when {
-                    state.loading && state.albums.isEmpty() -> {
-                        val loadingDescription = stringResource(UiR.string.loading)
-                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                            CircularProgressIndicator(
-                                Modifier.semantics { contentDescription = loadingDescription },
+                    IndexLine(state)
+                    SectionHeader(
+                        title = stringResource(R.string.pinned),
+                        action = stringResource(if (editing) R.string.pinned_done else R.string.pinned_edit),
+                        onAction = { editing = !editing },
+                    )
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        items(layout.pinned, key = { it.id }) { entry ->
+                            PinnedCard(
+                                entry = entry,
+                                showUntagged = state.showUntaggedCounts,
+                                editing = editing,
+                                removable = entry.removablePin(state.pinnedPaths),
+                                selected = entry is PinnedEntry.Folder &&
+                                    selection.active && entry.album.path in selection.paths,
+                                onClick = {
+                                    val remove = editing && entry.removablePin(state.pinnedPaths)
+                                    when (entry) {
+                                        is PinnedEntry.Library ->
+                                            if (remove) onHideShortcut(entry.shortcut.key) else onOpenShortcut(entry.shortcut.key)
+                                        is PinnedEntry.Folder ->
+                                            if (remove) onUnpinFolder(entry.album.path) else onOpenAlbum(entry.album.path)
+                                    }
+                                },
+                                onLongClick = (entry as? PinnedEntry.Folder)?.let { folder ->
+                                    { onLongPressAlbum(folder.album.path) }
+                                },
                             )
                         }
-                    }
-                    state.albums.isEmpty() -> {
-                        Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
-                            Text(
-                                text = stringResource(if (noMedia) R.string.empty_library else R.string.empty_albums),
-                                style = MaterialTheme.typography.bodyLarge,
-                            )
+                        item(key = "pin-add") {
+                            AddPinCard(onClick = { addOpen = true })
                         }
                     }
-                    else -> {
-                        LazyVerticalGrid(
-                            columns = GridCells.Adaptive(148.dp),
-                            modifier = Modifier.fillMaxSize(),
-                            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 16.dp),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp),
-                        ) {
-                            items(state.albums, key = { it.path }) { album ->
-                                AlbumCard(
-                                    album = album,
-                                    showUntagged = state.showUntaggedCounts,
-                                    selected = selection.active && album.path in selection.paths,
-                                    onClick = {
-                                        if (selection.active) onToggleAlbum(album.path) else onOpenAlbum(album.path)
-                                    },
-                                    onLongClick = { onLongPressAlbum(album.path) },
-                                    thumbnail = thumbnail,
-                                    shareKey = folderCardShareKey(album.path, shortcutKeys),
+                    SectionHeader(
+                        title = stringResource(R.string.on_this_device),
+                        action = stringResource(R.string.view_all),
+                        onAction = { showAll = true },
+                    )
+                    when {
+                        state.loading && state.albums.isEmpty() -> {
+                            val loadingDescription = stringResource(UiR.string.loading)
+                            Box(Modifier.fillMaxWidth().height(160.dp), contentAlignment = Alignment.Center) {
+                                CircularProgressIndicator(
+                                    Modifier.semantics { contentDescription = loadingDescription },
                                 )
                             }
                         }
+                        layout.deviceAlbums.isEmpty() -> {
+                            Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
+                                Text(
+                                    text = stringResource(if (noMedia) R.string.empty_library else R.string.empty_albums),
+                                    style = MaterialTheme.typography.bodyLarge,
+                                )
+                            }
+                        }
+                        else -> {
+                            LazyRow(
+                                contentPadding = PaddingValues(horizontal = 16.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                items(layout.deviceAlbums, key = { it.path }) { album ->
+                                    DeviceAlbumCard(
+                                        album = album,
+                                        showUntagged = state.showUntaggedCounts,
+                                        selected = selection.active && album.path in selection.paths,
+                                        onClick = {
+                                            if (selection.active) onToggleAlbum(album.path) else onOpenAlbum(album.path)
+                                        },
+                                        onLongClick = { onLongPressAlbum(album.path) },
+                                        thumbnail = thumbnail,
+                                        shareKey = folderCardShareKey(album.path, shortcutKeys),
+                                        width = 148.dp,
+                                    )
+                                }
+                                item(key = "view-all") {
+                                    Box(
+                                        Modifier
+                                            .width(72.dp)
+                                            .height(DeviceCardHeight),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Box(
+                                            Modifier
+                                                .size(56.dp)
+                                                .clip(CircleShape)
+                                                .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                                                .combinedClickable(
+                                                    onClick = { showAll = true },
+                                                    onClickLabel = stringResource(R.string.cd_view_all_albums),
+                                                ),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            Icon(
+                                                Icons.AutoMirrored.Filled.ArrowForward,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.primary,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
+                    Text(
+                        text = stringResource(R.string.other_collections),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 16.dp, end = 16.dp, top = 28.dp, bottom = 12.dp),
+                        textAlign = TextAlign.Center,
+                        style = MaterialTheme.typography.titleMedium,
+                    )
+                    OtherCollectionsGrid(
+                        items = layout.others,
+                        onOpen = { collection ->
+                            when (collection.kind) {
+                                OtherKind.All, OtherKind.Favorites, OtherKind.Trash -> onOpenShortcut(collection.key)
+                                OtherKind.Videos, OtherKind.Untagged -> onOpenQuery(collection.key)
+                                OtherKind.HiddenFolders -> onOpenHiddenFolders()
+                            }
+                        },
+                    )
                 }
             }
         }
     }
 }
 
+private val PinnedCorner = 28.dp
+private val CoverCorner = 16.dp
+private val DeviceCardHeight = 196.dp
+
 @Composable
-private fun ShortcutCard(
-    shortcut: ShortcutUi,
-    onClick: () -> Unit,
-    thumbnail: @Composable (MediaItem, Modifier) -> Unit,
+private fun IndexLine(state: AlbumsHomeUiState) {
+    if (!state.indexStatus.showLine) return
+    Text(
+        text = stringResource(
+            R.string.index_progress,
+            FileSize.grouped(state.indexStatus.indexed),
+            FileSize.grouped(state.indexStatus.total),
+        ),
+        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+        style = MaterialTheme.typography.labelLarge,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+}
+
+@Composable
+private fun SectionHeader(title: String, action: String, onAction: () -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(start = 16.dp, end = 4.dp, top = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+        TextButton(onClick = onAction) {
+            Text(action, color = MaterialTheme.colorScheme.primary)
+        }
+    }
+}
+
+@Composable
+private fun LibraryMenu(
+    overflowExpanded: Boolean,
+    onOverflowExpandedChange: (Boolean) -> Unit,
+    onRefresh: () -> Unit,
+    onOpenHiddenFolders: () -> Unit,
+    onOpenSettings: () -> Unit,
 ) {
-    val title = shortcut.title.text()
-    Card(
+    IconButton(onClick = { onOverflowExpandedChange(true) }) {
+        Icon(Icons.Filled.MoreVert, contentDescription = stringResource(R.string.more))
+    }
+    DropdownMenu(
+        expanded = overflowExpanded,
+        onDismissRequest = { onOverflowExpandedChange(false) },
+    ) {
+        DropdownMenuItem(
+            text = { Text(stringResource(R.string.menu_refresh)) },
+            onClick = {
+                onOverflowExpandedChange(false)
+                onRefresh()
+            },
+        )
+        DropdownMenuItem(
+            text = { Text(stringResource(R.string.menu_hidden_folders)) },
+            onClick = {
+                onOverflowExpandedChange(false)
+                onOpenHiddenFolders()
+            },
+        )
+        DropdownMenuItem(
+            text = { Text(stringResource(R.string.menu_settings)) },
+            onClick = {
+                onOverflowExpandedChange(false)
+                onOpenSettings()
+            },
+        )
+    }
+}
+
+@Composable
+private fun PinnedCard(
+    entry: PinnedEntry,
+    showUntagged: Boolean,
+    editing: Boolean,
+    removable: Boolean,
+    selected: Boolean,
+    onClick: () -> Unit,
+    onLongClick: (() -> Unit)?,
+) {
+    val title = when (entry) {
+        is PinnedEntry.Library -> entry.shortcut.title.text()
+        is PinnedEntry.Folder -> entry.album.name
+    }
+    val count = when (entry) {
+        is PinnedEntry.Library -> entry.shortcut.count
+        is PinnedEntry.Folder -> entry.album.count
+    }
+    val untagged = (entry as? PinnedEntry.Folder)?.album?.untaggedCount
+    val icon = when (entry) {
+        is PinnedEntry.Library -> when (entry.shortcut.key) {
+            AlbumSources.FAVORITES -> Icons.Outlined.Star
+            AlbumSources.TRASH -> Icons.Outlined.Delete
+            else -> Icons.Outlined.Folder
+        }
+        is PinnedEntry.Folder -> if (isScreenshotsFolder(entry.album.name)) {
+            Icons.Outlined.Screenshot
+        } else {
+            Icons.Outlined.Folder
+        }
+    }
+    val clickLabel = if (editing && removable) {
+        stringResource(if (entry is PinnedEntry.Folder) UiR.string.action_unpin else UiR.string.action_hide)
+    } else {
+        stringResource(R.string.cd_open, title)
+    }
+    Column(
         modifier = Modifier
-            .width(148.dp)
+            .width(108.dp)
+            .heightIn(min = 148.dp)
+            .clip(RoundedCornerShape(PinnedCorner))
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
             .combinedClickable(
                 onClick = onClick,
-                onClickLabel = stringResource(R.string.cd_open, title),
-            ),
-    ) {
-        val cover = shortcut.cover
-        if (cover != null) {
-            thumbnail(
-                cover,
-                Modifier.fillMaxWidth().height(84.dp).sharedTransitionKey(SeiriShare.album(shortcut.key)),
+                onLongClick = onLongClick,
+                onClickLabel = clickLabel,
+                onLongClickLabel = stringResource(R.string.cd_album_actions),
             )
-        } else {
+            .padding(horizontal = 8.dp, vertical = 12.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.TopEnd) {
             Box(
                 Modifier
-                    .fillMaxWidth()
-                    .height(84.dp)
-                    .background(MaterialTheme.colorScheme.surfaceVariant),
-            )
+                    .size(72.dp)
+                    .align(Alignment.Center)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.surfaceContainerLowest),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            if (editing && removable) {
+                Icon(
+                    Icons.Filled.Close,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            if (selected) {
+                Icon(
+                    Icons.Filled.Check,
+                    contentDescription = stringResource(UiR.string.cd_selected),
+                    modifier = Modifier.size(18.dp),
+                    tint = MaterialTheme.colorScheme.primary,
+                )
+            }
         }
-        Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+        Spacer(Modifier.height(10.dp))
+        Text(
+            text = title,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.Medium,
+            lineHeight = 20.sp,
+            textAlign = TextAlign.Center,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Text(
+            text = pluralStringResource(UiR.plurals.item_count, count, count),
+            fontSize = 12.sp,
+            lineHeight = 16.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+        )
+        if (showUntagged && untagged != null && untagged >= 0) {
             Text(
-                text = title,
-                style = MaterialTheme.typography.titleSmall,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                text = pluralStringResource(UiR.plurals.item_count, shortcut.count, shortcut.count),
-                style = MaterialTheme.typography.labelMedium,
+                text = pluralStringResource(R.plurals.untagged_count, untagged, untagged),
+                fontSize = 12.sp,
+                lineHeight = 16.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+                maxLines = 2,
             )
         }
     }
 }
 
 @Composable
-private fun AlbumCard(
+private fun AddPinCard(onClick: () -> Unit) {
+    val outline = MaterialTheme.colorScheme.outline
+    val description = stringResource(R.string.cd_pin_album)
+    Column(
+        modifier = Modifier
+            .width(108.dp)
+            .heightIn(min = 148.dp)
+            .drawBehind {
+                val stroke = Stroke(
+                    width = 1.5.dp.toPx(),
+                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(8.dp.toPx(), 6.dp.toPx())),
+                )
+                drawRoundRect(
+                    color = outline,
+                    style = stroke,
+                    cornerRadius = CornerRadius(PinnedCorner.toPx(), PinnedCorner.toPx()),
+                )
+            }
+            .combinedClickable(onClick = onClick, onClickLabel = description)
+            .padding(12.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        Icon(Icons.Filled.Add, contentDescription = description, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+@Composable
+private fun DeviceAlbumCard(
     album: Album,
     showUntagged: Boolean,
     selected: Boolean,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
     thumbnail: @Composable (MediaItem, Modifier) -> Unit,
-    shareKey: String? = null,
+    shareKey: String?,
+    width: Dp?,
 ) {
-    Box {
-        Card(
-            modifier = Modifier.combinedClickable(
+    val shape = RoundedCornerShape(CoverCorner)
+    Box(
+        modifier = Modifier
+            .then(if (width != null) Modifier.width(width) else Modifier.fillMaxWidth())
+            .height(DeviceCardHeight)
+            .clip(shape)
+            .combinedClickable(
                 onClick = onClick,
                 onLongClick = onLongClick,
                 onClickLabel = stringResource(R.string.cd_open, album.name),
                 onLongClickLabel = stringResource(R.string.cd_album_actions),
             ),
+    ) {
+        thumbnail(
+            album.backdrop ?: album.cover,
+            Modifier.fillMaxSize().sharedTransitionKey(shareKey),
+        )
+        Box(
+            Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .height(96.dp)
+                .background(
+                    Brush.verticalGradient(
+                        listOf(Color.Transparent, Color.Black.copy(alpha = 0.72f)),
+                    ),
+                ),
+        )
+        Column(
+            Modifier
+                .align(Alignment.BottomStart)
+                .padding(horizontal = 12.dp, vertical = 8.dp),
         ) {
-            thumbnail(
-                album.backdrop ?: album.cover,
-                Modifier.fillMaxWidth().height(120.dp).sharedTransitionKey(shareKey),
+            Text(
+                text = album.name,
+                color = Color.White,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Medium,
+                lineHeight = 20.sp,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
             )
-            Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+            Text(
+                text = pluralStringResource(UiR.plurals.item_count, album.count, album.count),
+                color = Color.White.copy(alpha = 0.85f),
+                fontSize = 12.sp,
+                lineHeight = 16.sp,
+                maxLines = 1,
+            )
+            if (showUntagged && album.untaggedCount >= 0) {
                 Text(
-                    text = album.name,
-                    style = MaterialTheme.typography.titleSmall,
+                    text = pluralStringResource(R.plurals.untagged_count, album.untaggedCount, album.untaggedCount),
+                    color = Color.White.copy(alpha = 0.85f),
+                    fontSize = 12.sp,
+                    lineHeight = 16.sp,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
                 )
-                Text(
-                    text = pluralStringResource(UiR.plurals.item_count, album.count, album.count),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                if (showUntagged && album.untaggedCount >= 0) {
-                    Text(
-                        text = pluralStringResource(R.plurals.untagged_count, album.untaggedCount, album.untaggedCount),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
             }
         }
         if (selected) {
@@ -527,8 +914,70 @@ private fun AlbumCard(
                 Icons.Filled.Check,
                 contentDescription = stringResource(UiR.string.cd_selected),
                 modifier = Modifier.align(Alignment.TopEnd).padding(8.dp),
-                tint = MaterialTheme.colorScheme.primary,
+                tint = Color.White,
             )
         }
+    }
+}
+
+@Composable
+private fun OtherCollectionsGrid(
+    items: List<OtherCollection>,
+    onOpen: (OtherCollection) -> Unit,
+) {
+    Column(
+        Modifier.padding(horizontal = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        items.chunked(2).forEach { row ->
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                row.forEach { collection ->
+                    OtherPill(collection, Modifier.weight(1f), onClick = { onOpen(collection) })
+                }
+                if (row.size == 1) Spacer(Modifier.weight(1f))
+            }
+        }
+    }
+}
+
+@Composable
+private fun OtherPill(
+    collection: OtherCollection,
+    modifier: Modifier,
+    onClick: () -> Unit,
+) {
+    val label = when (collection.kind) {
+        OtherKind.All -> stringResource(UiR.string.shortcut_all)
+        OtherKind.Favorites -> stringResource(UiR.string.shortcut_favorites)
+        OtherKind.Trash -> stringResource(UiR.string.shortcut_trash)
+        OtherKind.Videos -> stringResource(R.string.collection_videos)
+        OtherKind.Untagged -> stringResource(R.string.collection_untagged)
+        OtherKind.HiddenFolders -> stringResource(R.string.menu_hidden_folders)
+    }
+    val icon: ImageVector = when (collection.kind) {
+        OtherKind.All -> Icons.Outlined.Photo
+        OtherKind.Favorites -> Icons.Outlined.Star
+        OtherKind.Trash -> Icons.Outlined.Delete
+        OtherKind.Videos -> Icons.Outlined.PlayCircle
+        OtherKind.Untagged -> Icons.AutoMirrored.Outlined.LabelOff
+        OtherKind.HiddenFolders -> Icons.Outlined.VisibilityOff
+    }
+    Row(
+        modifier
+            .height(56.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+            .combinedClickable(onClick = onClick, onClickLabel = stringResource(R.string.cd_open, label))
+            .padding(horizontal = 16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(
+            text = label,
+            modifier = Modifier.padding(start = 12.dp),
+            style = MaterialTheme.typography.bodyLarge,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }

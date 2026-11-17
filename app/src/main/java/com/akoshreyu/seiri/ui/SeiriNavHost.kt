@@ -25,8 +25,11 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -36,6 +39,7 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
+import com.akoshreyu.seiri.data.AlbumSources
 import com.akoshreyu.seiri.tags.search.SearchGrammar
 import com.akoshreyu.seiri.tags.search.SearchScope
 import com.akoshreyu.seiri.ui.album.AlbumScreen
@@ -47,8 +51,20 @@ import com.akoshreyu.seiri.ui.search.SearchScreen
 import com.akoshreyu.seiri.ui.settings.SettingsScreen
 import com.akoshreyu.seiri.ui.viewer.ViewerScreen
 
+/**
+ * [tagsTab] is the Tags destination. Null uses the existing search screen so tag
+ * browsing stays one entry point until a dedicated Tags screen replaces it.
+ * The lambda receives open-item, selection-active, and the floating-bar inset.
+ */
 @Composable
-fun SeiriNavHost(modifier: Modifier = Modifier) {
+fun SeiriNavHost(
+    modifier: Modifier = Modifier,
+    tagsTab: (@Composable (
+        onOpenItem: (index: Int, scopeKey: String, query: String, sortKey: String) -> Unit,
+        onSelectionActiveChange: (Boolean) -> Unit,
+        bottomContentPadding: Dp,
+    ) -> Unit)? = null,
+) {
     val context = LocalContext.current
     val permissionsViewModel = permissionsViewModel()
     val access by permissionsViewModel.state.collectAsStateWithLifecycle()
@@ -58,6 +74,10 @@ fun SeiriNavHost(modifier: Modifier = Modifier) {
     val navController = rememberNavController()
     val overflowExpanded = remember { mutableStateOf(false) }
     var revealed by remember { mutableStateOf<Pair<String, Long>?>(null) }
+    var homeTabName by rememberSaveable { mutableStateOf(SeiriTab.Photos.name) }
+    var homeSelectionActive by remember { mutableStateOf(false) }
+    val homeTab = SeiriTab.valueOf(homeTabName)
+    val shellInset = FloatingTabMetrics.ContentInsetDp.dp
 
     LifecycleResumeEffect(context) {
         permissionsViewModel.refresh(context)
@@ -116,17 +136,75 @@ fun SeiriNavHost(modifier: Modifier = Modifier) {
                 }
                 composable<AlbumsRoute> {
                     ProvideTransition {
-                        AlbumsHomeScreen(
-                            onOpenAlbum = { key ->
-                                revealed = null
-                                navController.navigate(AlbumRoute(key))
+                        HomeShell(
+                            tab = homeTab,
+                            onTab = { next ->
+                                homeTabName = next.name
+                                homeSelectionActive = false
+                                overflowExpanded.value = false
                             },
-                            onOpenHiddenFolders = { navController.navigate(HiddenFoldersRoute) },
-                            onOpenSettings = { navController.navigate(SettingsRoute) },
-                            overflowExpanded = overflowExpanded.value,
-                            onOverflowExpandedChange = { overflowExpanded.value = it },
+                            selectionActive = homeSelectionActive,
                             onSearch = { navController.navigate(searchRoute()) },
-                        )
+                        ) {
+                            when (homeTab) {
+                                SeiriTab.Photos -> AlbumScreen(
+                                    albumKey = AlbumSources.ALL,
+                                    onBack = {},
+                                    showBack = false,
+                                    showCoverHeader = false,
+                                    onSelectionActiveChange = { homeSelectionActive = it },
+                                    bottomContentPadding = shellInset,
+                                    revealItemId = revealed?.takeIf { it.first == AlbumSources.ALL }?.second,
+                                    onSearch = { navController.navigate(searchRoute()) },
+                                    onOpenItem = { index ->
+                                        navController.navigate(ViewerRoute(AlbumSources.ALL, index))
+                                    },
+                                )
+                                SeiriTab.Collections -> AlbumsHomeScreen(
+                                    onOpenAlbum = { key ->
+                                        revealed = null
+                                        navController.navigate(AlbumRoute(key))
+                                    },
+                                    onOpenHiddenFolders = { navController.navigate(HiddenFoldersRoute) },
+                                    onOpenSettings = { navController.navigate(SettingsRoute) },
+                                    overflowExpanded = overflowExpanded.value,
+                                    onOverflowExpandedChange = { overflowExpanded.value = it },
+                                    onOpenQuery = { query -> navController.navigate(searchRoute(query = query)) },
+                                    onSelectionActiveChange = { homeSelectionActive = it },
+                                    contentBottomPadding = shellInset,
+                                )
+                                SeiriTab.Tags -> {
+                                    val openItem = { index: Int, scopeKey: String, query: String, sortKey: String ->
+                                        navController.navigate(
+                                            ViewerRoute(
+                                                albumKey = scopeKey,
+                                                index = index,
+                                                fromSearch = true,
+                                                query = query,
+                                                sort = sortKey,
+                                            ),
+                                        )
+                                    }
+                                    if (tagsTab != null) {
+                                        tagsTab(openItem, { homeSelectionActive = it }, shellInset)
+                                    } else {
+                                        SearchScreen(
+                                            initialScope = SearchScope.GLOBAL_KEY,
+                                            albumKey = "",
+                                            initialQuery = "",
+                                            initialSort = "newest",
+                                            revealed = revealed,
+                                            onBack = {},
+                                            showBack = false,
+                                            focusOnStart = false,
+                                            onSelectionActiveChange = { homeSelectionActive = it },
+                                            bottomContentPadding = shellInset,
+                                            onOpenItem = openItem,
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
                 composable<HiddenFoldersRoute> {

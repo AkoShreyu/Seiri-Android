@@ -43,6 +43,8 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -57,6 +59,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
@@ -254,6 +257,10 @@ fun AlbumScreen(
     onOpenItem: (Int) -> Unit,
     onSearch: () -> Unit,
     revealItemId: Long? = null,
+    showBack: Boolean = true,
+    showCoverHeader: Boolean = true,
+    onSelectionActiveChange: (Boolean) -> Unit = {},
+    bottomContentPadding: Dp = 0.dp,
 ) {
     val graph = LocalSeiriGraph.current
     val viewModel: AlbumViewModel = viewModel(
@@ -264,6 +271,10 @@ fun AlbumScreen(
     val pages = viewModel.pages.collectAsLazyPagingItems()
     val badges by viewModel.badges.collectAsStateWithLifecycle()
     val selection by viewModel.selection.collectAsStateWithLifecycle()
+    LaunchedEffect(selection.active) { onSelectionActiveChange(selection.active) }
+    DisposableEffect(Unit) {
+        onDispose { onSelectionActiveChange(false) }
+    }
     val snackbarHostState = remember { SnackbarHostState() }
     var confirmDelete by remember { mutableStateOf(false) }
     var confirmTrashOpen by remember { mutableStateOf(false) }
@@ -334,6 +345,9 @@ fun AlbumScreen(
         onClearBackdrop = if (header.folderPath != null && header.backdropItemId != null) viewModel::clearBackdrop else null,
         cellDp = cellDp.intValue,
         onGridZoom = { zoom -> cellDp.intValue = cellDpAfterPinch(cellDp.intValue, zoom) },
+        showBack = showBack,
+        showCoverHeader = showCoverHeader,
+        bottomContentPadding = bottomContentPadding,
     )
 }
 
@@ -366,6 +380,9 @@ private fun AlbumBrowseContent(
     onClearBackdrop: (() -> Unit)?,
     cellDp: Int,
     onGridZoom: (Float) -> Unit,
+    showBack: Boolean = true,
+    showCoverHeader: Boolean = true,
+    bottomContentPadding: Dp = 0.dp,
 ) {
     ClearSelectionOnBack(selection.active, onClearSelection)
     val cover = header.cover
@@ -374,12 +391,14 @@ private fun AlbumBrowseContent(
     if (!selection.active && cover == null && pages.itemCount == 0 && (waiting || empty || pages.loadState.refresh is LoadState.Loading)) {
         val loadingDescription = stringResource(UiR.string.loading)
         Scaffold(modifier = Modifier.fillMaxSize()) { innerPadding ->
-            Column(Modifier.fillMaxSize().padding(innerPadding)) {
+            Column(Modifier.fillMaxSize().padding(innerPadding).padding(bottom = bottomContentPadding)) {
                 TopAppBar(
                     title = { Text(header.title.text()) },
                     navigationIcon = {
-                        IconButton(onClick = onBack) {
-                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(UiR.string.back))
+                        if (showBack) {
+                            IconButton(onClick = onBack) {
+                                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(UiR.string.back))
+                            }
                         }
                     },
                     actions = {
@@ -407,12 +426,13 @@ private fun AlbumBrowseContent(
     val summary = stringResource(R.string.album_summary, FileSize.format(header.totalSizeBytes), countLabel)
     Scaffold(
         modifier = Modifier.fillMaxSize(),
-        snackbarHost = { SnackbarHost(snackbarHostState) },
+        snackbarHost = { SnackbarHost(snackbarHostState, Modifier.padding(bottom = bottomContentPadding)) },
     ) { innerPadding ->
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(innerPadding),
+                .padding(innerPadding)
+                .padding(bottom = bottomContentPadding),
         ) {
             if (selection.active) {
                 SelectionBar(
@@ -429,12 +449,13 @@ private fun AlbumBrowseContent(
                     inTrash = inTrash,
                     onSetBackdrop = onSetBackdrop,
                 )
-            } else if (cover != null) {
+            } else if (showCoverHeader && cover != null) {
                 AlbumHeader(
                     title = header.title.text(),
                     summary = summary,
                     cover = cover,
                     onBack = onBack,
+                    showBack = showBack,
                     onSearch = onSearch,
                     thumbnail = { item, itemModifier -> MediaThumbnail(item, itemModifier) },
                     shareKey = SeiriShare.album(albumKey),
@@ -445,8 +466,10 @@ private fun AlbumBrowseContent(
                 TopAppBar(
                     title = { Text(header.title.text()) },
                     navigationIcon = {
-                        IconButton(onClick = onBack) {
-                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(UiR.string.back))
+                        if (showBack) {
+                            IconButton(onClick = onBack) {
+                                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(UiR.string.back))
+                            }
                         }
                     },
                     actions = {
@@ -657,6 +680,7 @@ private fun AlbumHeader(
     summary: String,
     cover: MediaItem,
     onBack: () -> Unit,
+    showBack: Boolean = true,
     onSearch: () -> Unit,
     thumbnail: @Composable (MediaItem, Modifier) -> Unit,
     shareKey: String? = null,
@@ -678,12 +702,14 @@ private fun AlbumHeader(
                     ),
                 ),
         )
-        IconButton(onClick = onBack, modifier = Modifier.align(Alignment.TopStart)) {
-            Icon(
-                Icons.AutoMirrored.Filled.ArrowBack,
-                contentDescription = stringResource(UiR.string.back),
-                tint = Color.White,
-            )
+        if (showBack) {
+            IconButton(onClick = onBack, modifier = Modifier.align(Alignment.TopStart)) {
+                Icon(
+                    Icons.AutoMirrored.Filled.ArrowBack,
+                    contentDescription = stringResource(UiR.string.back),
+                    tint = Color.White,
+                )
+            }
         }
         Row(Modifier.align(Alignment.TopEnd), verticalAlignment = Alignment.CenterVertically) {
             AlbumLayoutMenu(onColumns, onClearBackdrop, iconTint = Color.White)

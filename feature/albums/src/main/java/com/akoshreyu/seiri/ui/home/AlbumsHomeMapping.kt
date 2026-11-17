@@ -53,6 +53,85 @@ internal fun folderCardShareKey(path: String, shortcutKeys: Set<String>): String
     return if (key in shortcutKeys) null else SeiriShare.album(key)
 }
 
+/** Device folder whose display name is the Photos Screenshots collection. */
+internal const val SCREENSHOTS_FOLDER_NAME = "Screenshots"
+
+internal const val VIDEOS_QUERY = "type:video"
+internal const val UNTAGGED_QUERY = "tag_status:untagged"
+
+internal fun isScreenshotsFolder(name: String): Boolean =
+    name.equals(SCREENSHOTS_FOLDER_NAME, ignoreCase = true)
+
+internal sealed interface PinnedEntry {
+    val id: String
+
+    data class Library(val shortcut: ShortcutUi) : PinnedEntry {
+        override val id: String get() = shortcut.key
+    }
+
+    data class Folder(val album: Album) : PinnedEntry {
+        override val id: String get() = AlbumSources.folder(album.path)
+    }
+}
+
+internal enum class OtherKind { All, Favorites, Trash, Videos, Untagged, HiddenFolders }
+
+internal data class OtherCollection(val kind: OtherKind, val key: String)
+
+internal data class CollectionsLayout(
+    val pinned: List<PinnedEntry>,
+    val deviceAlbums: List<Album>,
+    val others: List<OtherCollection>,
+)
+
+/**
+ * Pinned row matches the Photos home: Favourites, the Screenshots folder when one exists,
+ * Bin (trash), then folders the user pinned. The Screenshots folder is omitted from the
+ * device carousel so its name is not shown twice; View all still lists every folder.
+ * Other collections keep All, Favourites, and Trash when those shortcuts are not hidden,
+ * plus videos, untagged, and hidden folders.
+ */
+internal fun collectionsLayout(state: AlbumsHomeUiState): CollectionsLayout {
+    val screenshots = state.albums.firstOrNull { isScreenshotsFolder(it.name) }
+    val favorites = state.shortcuts.find { it.key == AlbumSources.FAVORITES }
+    val trash = state.shortcuts.find { it.key == AlbumSources.TRASH }
+    val pinned = buildList {
+        if (favorites != null) add(PinnedEntry.Library(favorites))
+        if (screenshots != null) add(PinnedEntry.Folder(screenshots))
+        if (trash != null) add(PinnedEntry.Library(trash))
+        for (path in state.pinnedPaths) {
+            if (screenshots != null && path == screenshots.path) continue
+            val album = state.albums.find { it.path == path } ?: continue
+            add(PinnedEntry.Folder(album))
+        }
+    }
+    val device = if (screenshots == null) {
+        state.albums
+    } else {
+        state.albums.filter { it.path != screenshots.path }
+    }
+    return CollectionsLayout(
+        pinned = pinned,
+        deviceAlbums = device,
+        others = otherCollections(state.shortcuts),
+    )
+}
+
+internal fun otherCollections(shortcuts: List<ShortcutUi>): List<OtherCollection> = buildList {
+    fun has(key: String) = shortcuts.any { it.key == key }
+    if (has(AlbumSources.ALL)) add(OtherCollection(OtherKind.All, AlbumSources.ALL))
+    if (has(AlbumSources.FAVORITES)) add(OtherCollection(OtherKind.Favorites, AlbumSources.FAVORITES))
+    if (has(AlbumSources.TRASH)) add(OtherCollection(OtherKind.Trash, AlbumSources.TRASH))
+    add(OtherCollection(OtherKind.Videos, VIDEOS_QUERY))
+    add(OtherCollection(OtherKind.Untagged, UNTAGGED_QUERY))
+    add(OtherCollection(OtherKind.HiddenFolders, "hidden"))
+}
+
+internal fun PinnedEntry.removablePin(pinnedPaths: Set<String>): Boolean = when (this) {
+    is PinnedEntry.Library -> true
+    is PinnedEntry.Folder -> album.path in pinnedPaths && !isScreenshotsFolder(album.name)
+}
+
 internal fun applyUntagged(albums: List<Album>, untagged: Map<String, Int>): List<Album> {
     if (untagged.isEmpty()) return albums
     var changed = false
