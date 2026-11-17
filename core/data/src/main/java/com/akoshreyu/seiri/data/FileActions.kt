@@ -28,6 +28,14 @@ data class ActionReport(
     val changed: Boolean = false,
     val launch: IntentSender? = null,
     val affected: List<Long> = emptyList(),
+    val movedFolders: List<Pair<String, String>> = emptyList(),
+)
+
+/** One indexed file after its folder directory has been renamed. */
+data class FolderPlacement(
+    val previous: ItemEntity,
+    val stored: StoredFile,
+    val sidecar: SidecarStat,
 )
 
 /** Room rows the engine updates. The caller holds the library write lock. */
@@ -54,6 +62,14 @@ interface ActionIndex {
     suspend fun applyTrashed(row: StoredFile)
 
     suspend fun applyDelete(id: Long)
+
+    suspend fun itemsUnder(path: String): List<ItemEntity>
+
+    suspend fun foldersUnder(path: String): List<FolderEntity>
+
+    suspend fun directItemIds(path: String): List<Long>
+
+    suspend fun applyFolderRename(folders: List<FolderEntity>, placements: List<FolderPlacement>)
 }
 
 class RoomActionIndex(
@@ -190,6 +206,60 @@ class RoomActionIndex(
             dao.deleteItems(listOf(id))
         }
     }
+
+    override suspend fun itemsUnder(path: String): List<ItemEntity> {
+        val folder = FolderRules.normalizeFolderPath(path)
+        return dao.itemsUnder(FolderRules.likePrefix(folder))
+    }
+
+    override suspend fun foldersUnder(path: String): List<FolderEntity> {
+        val folder = FolderRules.normalizeFolderPath(path)
+        return dao.foldersUnder(folder, FolderRules.likePrefix(folder))
+    }
+
+    override suspend fun directItemIds(path: String): List<Long> {
+        val like = FolderRules.likePrefix(FolderRules.normalizeFolderPath(path))
+        return dao.directItemIds(like, "$like/%")
+    }
+
+    override suspend fun applyFolderRename(folders: List<FolderEntity>, placements: List<FolderPlacement>) {
+        database.withTransaction {
+            for (folder in folders) dao.updateFolder(folder)
+            for (place in placements) {
+                val previous = place.previous
+                val stored = place.stored
+                val sidecar = place.sidecar
+                val updated = previous.copy(
+                    id = stored.id,
+                    path = stored.path,
+                    name = stored.name,
+                    sidecarPath = sidecar.path,
+                    sidecarMtime = if (sidecar.exists) sidecar.mtimeMillis else 0L,
+                    sidecarSize = if (sidecar.exists) sidecar.sizeBytes else 0L,
+                    isFavorite = previous.isFavorite,
+                    isTrashed = previous.isTrashed,
+                )
+                if (stored.id == previous.id) {
+                    dao.updateMoved(
+                        id = updated.id,
+                        path = updated.path,
+                        name = updated.name,
+                        folderId = updated.folderId,
+                        sidecarPath = updated.sidecarPath,
+                        sidecarMtime = updated.sidecarMtime,
+                        sidecarSize = updated.sidecarSize,
+                    )
+                } else {
+                    if (dao.item(stored.id) != null) {
+                        throw IOException("Media id ${stored.id} is already in the library")
+                    }
+                    dao.upsertItems(listOf(updated))
+                    dao.moveItemTags(previous.id, stored.id)
+                    dao.deleteItems(listOf(previous.id))
+                }
+            }
+        }
+    }
 }
 
 /**
@@ -282,6 +352,104 @@ class FileActions(
 
     fun cleanTemps(directory: String) {
         files.deleteTemps(directory)
+    }
+
+    /**
+     * Renames the album directory only after every indexed pair can move.
+     * A failure puts the directory name back. Nested folders move with it.
+     */
+    suspend fun renameFolder(path: String, newName: String): ActionReport {
+        val folder = FolderRules.normalizeFolderPath(path)
+        val label = folder.substringAfterLast('/')
+        val clean = newName.trim()
+        if (clean.isEmpty() || clean == "." || clean == ".." || '/' in clean || '\\' in clean) {
+            return ActionReport(listOf(FileActionError(label, EMPTY_NAME)))
+        }
+        val parent = parentOf(folder) ?: return ActionReport(listOf(FileActionError(label, NO_FOLDER)))
+        val dest = FolderRules.normalizeFolderPath("$parent/$clean")
+        if (dest == folder) return ActionReport()
+        if (files.exists(dest)) return ActionReport(listOf(FileActionError(clean, COLLISION)))
+        val items = index.itemsUnder(folder)
+        val errors = ArrayList<FileActionError>()
+        val reloaded = ArrayList<Long>()
+        for (item in items) {
+            if (item.isTrashed) {
+                errors += FileActionError(item.name, TRASHED)
+                continue
+            }
+            val before = files.sidecarStat(item.path)
+            if (!stampMatches(item, before)) {
+                index.reloadSidecar(item.id, item.path)
+                reloaded += item.id
+                errors += FileActionError(item.name, OUTSIDE)
+            }
+        }
+        if (errors.isNotEmpty()) {
+            return ActionReport(errors, changed = reloaded.isNotEmpty(), affected = reloaded)
+        }
+        try {
+            files.moveDirectory(folder, dest)
+        } catch (_: IOException) {
+            return ActionReport(listOf(FileActionError(clean, MEDIA_MOVE)))
+        }
+        val placements = ArrayList<FolderPlacement>(items.size)
+        for (item in items) {
+            val newPath = FolderRules.rewriteRoot(item.path, folder, dest)
+            val scanned = media.scan(newPath)
+            if (scanned == null) {
+                restoreDirectory(dest, folder)
+                return ActionReport(listOf(FileActionError(item.name, MEDIA_MOVE)))
+            }
+            placements += FolderPlacement(
+                previous = item,
+                stored = StoredFile(
+                    id = scanned.id,
+                    path = newPath,
+                    name = newPath.substringAfterLast('/'),
+                    favorite = item.isFavorite,
+                    trashed = item.isTrashed,
+                ),
+                sidecar = files.sidecarStat(newPath),
+            )
+        }
+        val folders = index.foldersUnder(folder).map { row ->
+            val rowPath = FolderRules.normalizeFolderPath(row.path)
+            if (rowPath == folder) {
+                row.copy(path = dest, name = clean)
+            } else {
+                row.copy(path = FolderRules.rewriteRoot(row.path, folder, dest))
+            }
+        }
+        try {
+            index.applyFolderRename(folders, placements)
+        } catch (error: Exception) {
+            restoreDirectory(dest, folder)
+            if (error is kotlinx.coroutines.CancellationException) throw error
+            return ActionReport(listOf(FileActionError(clean, ROOM_ROLLBACK)))
+        }
+        val affected = placements.flatMap { listOf(it.previous.id, it.stored.id) }.distinct()
+        return ActionReport(changed = true, affected = affected, movedFolders = listOf(folder to dest))
+    }
+
+    /** Trashes each album's own files. Directories stay. Nested albums are separate. */
+    suspend fun trashFolders(paths: Collection<String>): ActionReport {
+        val ids = paths.flatMap { path -> index.directItemIds(path) }.distinct()
+        if (ids.isEmpty()) {
+            val label = paths.singleOrNull()
+                ?.let { FolderRules.normalizeFolderPath(it).substringAfterLast('/') }
+                .orEmpty()
+            return ActionReport(listOf(FileActionError(label, EMPTY_FOLDER)))
+        }
+        return trash(ids, true)
+    }
+
+    private fun restoreDirectory(from: String, to: String) {
+        if (from == to || !files.exists(from)) return
+        try {
+            files.moveDirectory(from, to)
+        } catch (_: IOException) {
+            // The original error is the one the user sees.
+        }
     }
 
     private suspend fun runEach(
@@ -639,6 +807,7 @@ class FileActions(
         const val MEDIA_COPY = "The photo could not be copied."
         const val SIDECAR_COPY = "The tag file could not be copied, so the copy was removed."
         const val ROOM_COPY = "The library could not be updated, so the copy was removed."
+        const val EMPTY_FOLDER = "This album has no files."
 
         /** `Pictures/Album/` under the primary volume, or null when the folder is not on shared storage. */
         fun relativePathOf(folder: String): String? {

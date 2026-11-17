@@ -86,6 +86,19 @@ class UserPreferences private constructor(
         }
     }
 
+    /** Keeps hide and pin attached when a folder path changes, including nested paths. */
+    suspend fun rewriteFolder(from: String, to: String) {
+        val source = FolderRules.normalizeFolderPath(from)
+        val dest = FolderRules.normalizeFolderPath(to)
+        if (source.isEmpty() || dest.isEmpty() || source == dest) return
+        dataStore.edit { prefs ->
+            val hidden = prefs[HIDDEN_KEY].orEmpty().map { FolderRules.rewriteRoot(it, source, dest) }.toSet()
+            if (hidden.isEmpty()) prefs.remove(HIDDEN_KEY) else prefs[HIDDEN_KEY] = hidden
+            val pinned = decodePinned(prefs[PINNED_KEY]).map { FolderRules.rewriteRoot(it, source, dest) }.distinct()
+            writePinned(prefs, pinned)
+        }
+    }
+
     suspend fun setPinned(path: String, pinned: Boolean) {
         val folder = FolderRules.normalizeFolderPath(path)
         if (folder.isEmpty()) return

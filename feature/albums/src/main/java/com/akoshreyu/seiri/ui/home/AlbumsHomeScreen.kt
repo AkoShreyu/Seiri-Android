@@ -28,6 +28,7 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Card
@@ -39,11 +40,14 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.pluralStringResource
@@ -61,14 +65,18 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.akoshreyu.seiri.albums.R
 import com.akoshreyu.seiri.data.Album
+import com.akoshreyu.seiri.data.AlbumSelection
 import com.akoshreyu.seiri.data.AlbumSources
 import com.akoshreyu.seiri.data.AlbumTitle
 import com.akoshreyu.seiri.data.FileSize
 import com.akoshreyu.seiri.data.IndexStatus
+import com.akoshreyu.seiri.data.ItemActionController
 import com.akoshreyu.seiri.data.MediaItem
-import com.akoshreyu.seiri.data.LibraryBrowse
 import com.akoshreyu.seiri.data.MediaRepository
 import com.akoshreyu.seiri.data.UserPreferences
+import com.akoshreyu.seiri.ui.AlbumSelectionBar
+import com.akoshreyu.seiri.ui.ClearSelectionOnBack
+import com.akoshreyu.seiri.ui.FileActionHost
 import com.akoshreyu.seiri.ui.LocalSeiriGraph
 import com.akoshreyu.seiri.ui.MediaThumbnail
 import com.akoshreyu.seiri.ui.R as UiR
@@ -77,9 +85,11 @@ import com.akoshreyu.seiri.ui.sharedTransitionKey
 import com.akoshreyu.seiri.ui.text
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 data class ShortcutUi(
@@ -94,7 +104,6 @@ data class AlbumsHomeUiState(
     val shortcuts: List<ShortcutUi>,
     val albums: List<Album>,
     val pinnedPaths: Set<String>,
-    val menuAlbumPath: String?,
     val indexStatus: IndexStatus = IndexStatus.Idle,
     val showUntaggedCounts: Boolean = false,
     val refreshing: Boolean = false,
@@ -104,46 +113,72 @@ class AlbumsViewModel(
     private val repository: MediaRepository,
     private val preferences: UserPreferences,
 ) : ViewModel() {
-    private val menuPath = MutableStateFlow<String?>(null)
+    private val selectionState = MutableStateFlow(AlbumSelection())
+    val selection: StateFlow<AlbumSelection> = selectionState.asStateFlow()
+    private val actions = ItemActionController(repository, viewModelScope, onChanged = ::clearSelection)
+    val actionPrompts = actions.prompts
 
     val uiState: StateFlow<AlbumsHomeUiState> = combine(
-        combine(
-            repository.browse,
-            repository.indexStatus,
-            repository.untaggedCounts,
-            repository.refreshing,
-        ) { browse, status, untagged, refreshing ->
-            HomeInputs(browse, status, untagged, refreshing)
-        },
-        menuPath,
+        repository.browse,
+        repository.indexStatus,
+        repository.untaggedCounts,
+        repository.refreshing,
         preferences.showUntaggedCounts,
-    ) { inputs, menu, showUntagged ->
-        mapLibrary(inputs.browse, menu, inputs.status, inputs.untagged).copy(
+    ) { browse, status, untagged, refreshing, showUntagged ->
+        mapLibrary(browse, status, untagged).copy(
             showUntaggedCounts = showUntagged,
-            refreshing = inputs.refreshing,
+            refreshing = refreshing,
         )
     }.stateIn(
         viewModelScope,
         SharingStarted.WhileSubscribed(5_000),
-        mapLibrary(repository.browse.value, null, repository.indexStatus.value, repository.untaggedCounts.value),
+        mapLibrary(repository.browse.value, repository.indexStatus.value, repository.untaggedCounts.value),
     )
 
-    fun openMenu(path: String) {
-        menuPath.value = path
+    fun longPress(path: String) {
+        selectionState.update { it.longPress(path) }
     }
 
-    fun dismissMenu() {
-        menuPath.value = null
+    fun toggle(path: String) {
+        selectionState.update { it.tap(path) }
     }
 
-    fun hide(path: String) {
-        menuPath.value = null
-        repository.hideAlbum(path)
+    fun clearSelection() {
+        selectionState.value = AlbumSelection()
     }
 
-    fun togglePin(path: String) {
-        menuPath.value = null
-        repository.togglePin(path)
+    fun requestMove() = actions.requestMoveFolders(selectionState.value.paths)
+
+    fun requestCopy() = actions.requestCopyFolders(selectionState.value.paths)
+
+    fun requestRename() {
+        val path = selectionState.value.paths.singleOrNull() ?: return
+        val name = uiState.value.albums.find { it.path == path }?.name ?: path.substringAfterLast('/')
+        actions.requestAlbumRename(path, name)
+    }
+
+    fun renameAlbum(path: String, name: String) = actions.renameAlbum(path, name)
+
+    fun relocate(copy: Boolean, ids: List<Long>, dest: String) = actions.relocate(ids, dest, copy)
+
+    fun trashSelection() = actions.trashFolders(selectionState.value.paths)
+
+    fun onLaunchFinished(ok: Boolean) = actions.onLaunchFinished(ok)
+
+    fun pinSelection() {
+        val paths = selectionState.value.paths
+        if (paths.isEmpty()) return
+        val pinned = uiState.value.pinnedPaths
+        val allPinned = paths.all { it in pinned }
+        for (path in paths) {
+            if (allPinned || path !in pinned) repository.togglePin(path)
+        }
+    }
+
+    fun hideSelection() {
+        val paths = selectionState.value.paths.toList()
+        clearSelection()
+        paths.forEach { repository.hideAlbum(it) }
     }
 
     fun refresh() {
@@ -157,13 +192,6 @@ class AlbumsViewModel(
             }
     }
 }
-
-private data class HomeInputs(
-    val browse: LibraryBrowse,
-    val status: IndexStatus,
-    val untagged: Map<String, Int>,
-    val refreshing: Boolean,
-)
 
 @Composable
 fun AlbumsHomeScreen(
@@ -179,20 +207,37 @@ fun AlbumsHomeScreen(
         factory = AlbumsViewModel.factory(graph.repository, graph.preferences),
     )
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val selection by viewModel.selection.collectAsStateWithLifecycle()
+    val snackbarHostState = remember { SnackbarHostState() }
+    FileActionHost(
+        prompts = viewModel.actionPrompts,
+        snackbarHostState = snackbarHostState,
+        onLaunchFinished = viewModel::onLaunchFinished,
+        onRename = { _, _ -> },
+        onRelocate = viewModel::relocate,
+        onAlbumRename = viewModel::renameAlbum,
+    )
     AlbumsHomeContent(
         state = state,
+        selection = selection,
         overflowExpanded = overflowExpanded,
         onOverflowExpandedChange = onOverflowExpandedChange,
         onOpenShortcut = onOpenAlbum,
         onOpenAlbum = { path -> onOpenAlbum(AlbumSources.folder(path)) },
-        onOpenMenu = viewModel::openMenu,
-        onDismissMenu = viewModel::dismissMenu,
-        onTogglePin = viewModel::togglePin,
-        onHide = viewModel::hide,
+        onLongPressAlbum = viewModel::longPress,
+        onToggleAlbum = viewModel::toggle,
+        onClearSelection = viewModel::clearSelection,
+        onMove = viewModel::requestMove,
+        onCopy = viewModel::requestCopy,
+        onRename = if (selection.paths.size == 1) viewModel::requestRename else null,
+        onTrash = viewModel::trashSelection,
+        onPin = viewModel::pinSelection,
+        onHide = viewModel::hideSelection,
         onOpenHiddenFolders = onOpenHiddenFolders,
         onOpenSettings = onOpenSettings,
         onRefresh = viewModel::refresh,
         onSearch = onSearch,
+        snackbarHostState = snackbarHostState,
     )
 }
 
@@ -203,23 +248,46 @@ fun AlbumsHomeContent(
     onOverflowExpandedChange: (Boolean) -> Unit,
     onOpenShortcut: (String) -> Unit,
     onOpenAlbum: (String) -> Unit,
-    onOpenMenu: (String) -> Unit,
-    onDismissMenu: () -> Unit,
-    onTogglePin: (String) -> Unit,
-    onHide: (String) -> Unit,
     onOpenHiddenFolders: () -> Unit,
     onOpenSettings: () -> Unit,
     onRefresh: () -> Unit,
     onSearch: () -> Unit = {},
+    selection: AlbumSelection = AlbumSelection(),
+    onLongPressAlbum: (String) -> Unit = {},
+    onToggleAlbum: (String) -> Unit = {},
+    onClearSelection: () -> Unit = {},
+    onMove: () -> Unit = {},
+    onCopy: () -> Unit = {},
+    onRename: (() -> Unit)? = null,
+    onTrash: () -> Unit = {},
+    onPin: () -> Unit = {},
+    onHide: () -> Unit = {},
+    snackbarHostState: SnackbarHostState? = null,
     modifier: Modifier = Modifier,
     thumbnail: @Composable (MediaItem, Modifier) -> Unit = { item, itemModifier ->
         MediaThumbnail(item, itemModifier)
     },
 ) {
     val noMedia = state.shortcuts.all { it.count == 0 } && state.albums.isEmpty()
+    val allPinned = selection.paths.isNotEmpty() && selection.paths.all { it in state.pinnedPaths }
+    ClearSelectionOnBack(selection.active, onClearSelection)
     Scaffold(
         modifier = modifier.fillMaxSize(),
+        snackbarHost = { if (snackbarHostState != null) SnackbarHost(snackbarHostState) },
         topBar = {
+            if (selection.active) {
+                AlbumSelectionBar(
+                    count = selection.paths.size,
+                    allPinned = allPinned,
+                    onClear = onClearSelection,
+                    onMove = onMove,
+                    onCopy = onCopy,
+                    onRename = onRename,
+                    onTrash = onTrash,
+                    onPin = onPin,
+                    onHide = onHide,
+                )
+            } else {
             TopAppBar(
                 title = { Text(stringResource(UiR.string.gallery_title)) },
                 actions = {
@@ -257,6 +325,7 @@ fun AlbumsHomeContent(
                     }
                 },
             )
+            }
         },
     ) { innerPadding ->
         PullToRefreshBox(
@@ -320,14 +389,12 @@ fun AlbumsHomeContent(
                             items(state.albums, key = { it.path }) { album ->
                                 AlbumCard(
                                     album = album,
-                                    pinned = album.path in state.pinnedPaths,
-                                    menuOpen = state.menuAlbumPath == album.path,
                                     showUntagged = state.showUntaggedCounts,
-                                    onClick = { onOpenAlbum(album.path) },
-                                    onLongClick = { onOpenMenu(album.path) },
-                                    onDismissMenu = onDismissMenu,
-                                    onTogglePin = { onTogglePin(album.path) },
-                                    onHide = { onHide(album.path) },
+                                    selected = selection.active && album.path in selection.paths,
+                                    onClick = {
+                                        if (selection.active) onToggleAlbum(album.path) else onOpenAlbum(album.path)
+                                    },
+                                    onLongClick = { onLongPressAlbum(album.path) },
                                     thumbnail = thumbnail,
                                     shareKey = folderCardShareKey(album.path, shortcutKeys),
                                 )
@@ -388,14 +455,10 @@ private fun ShortcutCard(
 @Composable
 private fun AlbumCard(
     album: Album,
-    pinned: Boolean,
-    menuOpen: Boolean,
     showUntagged: Boolean,
+    selected: Boolean,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
-    onDismissMenu: () -> Unit,
-    onTogglePin: () -> Unit,
-    onHide: () -> Unit,
     thumbnail: @Composable (MediaItem, Modifier) -> Unit,
     shareKey: String? = null,
 ) {
@@ -433,14 +496,12 @@ private fun AlbumCard(
                 }
             }
         }
-        DropdownMenu(expanded = menuOpen, onDismissRequest = onDismissMenu) {
-            DropdownMenuItem(
-                text = { Text(stringResource(if (pinned) R.string.action_unpin else R.string.action_pin)) },
-                onClick = onTogglePin,
-            )
-            DropdownMenuItem(
-                text = { Text(stringResource(R.string.action_hide)) },
-                onClick = onHide,
+        if (selected) {
+            Icon(
+                Icons.Filled.Check,
+                contentDescription = stringResource(UiR.string.cd_selected),
+                modifier = Modifier.align(Alignment.TopEnd).padding(8.dp),
+                tint = MaterialTheme.colorScheme.primary,
             )
         }
     }

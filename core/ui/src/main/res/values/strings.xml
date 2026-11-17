@@ -26,6 +26,10 @@
     <string name="action_restore">Restore</string>
     <string name="action_delete">Delete</string>
     <string name="action_share">Share</string>
+    <string name="action_pin">Pin</string>
+    <string name="action_unpin">Unpin</string>
+    <string name="action_hide">Hide</string>
+    <string name="cd_selected">Selected</string>
     <string name="action_more">More</string>
     <string name="rename_title">Rename</string>
     <string name="folder_picker_move">Move to</string>

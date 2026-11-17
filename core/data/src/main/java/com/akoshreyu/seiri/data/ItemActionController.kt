@@ -23,6 +23,7 @@ sealed interface ActionPrompt {
     data class Share(val intent: Intent) : ActionPrompt
     data class Message(val text: String) : ActionPrompt
     data class AskRename(val id: Long, val base: String) : ActionPrompt
+    data class AskAlbumRename(val path: String, val name: String) : ActionPrompt
     data class AskFolder(val copy: Boolean, val ids: List<Long>, val folders: List<LibraryFolder>) : ActionPrompt
     data object RequestNotifications : ActionPrompt
 }
@@ -53,6 +54,21 @@ class ItemActionController(
 
     fun rename(id: Long, baseName: String) = run { repository.beginRename(id, baseName) }
 
+    fun requestAlbumRename(path: String, name: String) {
+        scope.launch { channel.send(ActionPrompt.AskAlbumRename(path, name)) }
+    }
+
+    fun renameAlbum(path: String, name: String) = run { repository.beginRenameFolder(path, name) }
+
+    fun requestMoveFolders(paths: Collection<String>) = requestFolderRelocate(paths, copy = false)
+
+    fun requestCopyFolders(paths: Collection<String>) = requestFolderRelocate(paths, copy = true)
+
+    fun trashFolders(paths: Collection<String>) {
+        if (paths.isEmpty()) return
+        scope.launch { deliver(repository.beginTrashFolders(paths)) }
+    }
+
     fun requestMove(ids: Collection<Long>) = askFolder(ids, copy = false)
 
     fun requestCopy(ids: Collection<Long>) = askFolder(ids, copy = true)
@@ -68,6 +84,18 @@ class ItemActionController(
                 repository.enqueueRelocate(ids, destination, copy)
                 onChanged()
             }
+        }
+    }
+
+    private fun requestFolderRelocate(paths: Collection<String>, copy: Boolean) {
+        if (paths.isEmpty()) return
+        scope.launch {
+            val ids = repository.itemIdsIn(paths)
+            if (ids.isEmpty()) {
+                channel.send(ActionPrompt.Message(FileActions.EMPTY_FOLDER))
+                return@launch
+            }
+            channel.send(ActionPrompt.AskFolder(copy, ids, repository.destinationFolders()))
         }
     }
 
@@ -96,13 +124,14 @@ class ItemActionController(
     fun onLaunchFinished(ok: Boolean) = run { repository.finishPending(ok) }
 
     private fun run(block: suspend () -> ActionReport) {
-        scope.launch {
-            val report = block()
-            val launch = report.launch
-            if (launch != null) channel.send(ActionPrompt.Launch(launch))
-            if (report.errors.isNotEmpty()) channel.send(ActionPrompt.Message(report.text()))
-            if (report.changed && launch == null) onChanged()
-        }
+        scope.launch { deliver(block()) }
+    }
+
+    private suspend fun deliver(report: ActionReport) {
+        val launch = report.launch
+        if (launch != null) channel.send(ActionPrompt.Launch(launch))
+        if (report.errors.isNotEmpty()) channel.send(ActionPrompt.Message(report.text()))
+        if (report.changed && launch == null) onChanged()
     }
 }
 

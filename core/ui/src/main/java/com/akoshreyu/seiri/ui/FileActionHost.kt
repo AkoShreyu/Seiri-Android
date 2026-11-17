@@ -47,9 +47,11 @@ fun FileActionHost(
     onLaunchFinished: (Boolean) -> Unit,
     onRename: (id: Long, baseName: String) -> Unit,
     onRelocate: (copy: Boolean, ids: List<Long>, dest: String) -> Unit = { _, _, _ -> },
+    onAlbumRename: (path: String, name: String) -> Unit = { _, _ -> },
 ) {
     val context = LocalContext.current
     var rename by remember { mutableStateOf<ActionPrompt.AskRename?>(null) }
+    var albumRename by remember { mutableStateOf<ActionPrompt.AskAlbumRename?>(null) }
     var folder by remember { mutableStateOf<ActionPrompt.AskFolder?>(null) }
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { result ->
         onLaunchFinished(result.resultCode == Activity.RESULT_OK)
@@ -62,6 +64,7 @@ fun FileActionHost(
                 is ActionPrompt.Share -> launchIntent(context, prompt.intent)
                 is ActionPrompt.Message -> snackbarHostState.showSnackbar(prompt.text)
                 is ActionPrompt.AskRename -> rename = prompt
+                is ActionPrompt.AskAlbumRename -> albumRename = prompt
                 is ActionPrompt.AskFolder -> folder = prompt
                 ActionPrompt.RequestNotifications -> {
                     val granted = ContextCompat.checkSelfPermission(
@@ -81,6 +84,18 @@ fun FileActionHost(
             onConfirm = { name ->
                 rename = null
                 onRename(asked.id, name)
+            },
+        )
+    }
+    val album = albumRename
+    if (album != null) {
+        RenameDialog(
+            initial = album.name,
+            onDismiss = { albumRename = null },
+            onConfirm = { name ->
+                val request = album
+                albumRename = null
+                onAlbumRename(request.path, name)
             },
         )
     }

@@ -18,7 +18,6 @@ import com.akoshreyu.seiri.ui.SeiriShare
 
 internal fun mapLibrary(
     browse: LibraryBrowse,
-    menuPath: String?,
     indexStatus: IndexStatus = IndexStatus.Idle,
     untagged: Map<String, Int> = emptyMap(),
 ): AlbumsHomeUiState {
@@ -32,13 +31,11 @@ internal fun mapLibrary(
             add(ShortcutUi(AlbumSources.folder(album.path), AlbumTitle.Folder(album.name), album.count, album.cover))
         }
     }
-    val openMenu = menuPath?.takeIf { path -> albums.any { it.path == path } }
     return AlbumsHomeUiState(
         loading = browse.loading,
         shortcuts = shortcuts,
         albums = albums,
         pinnedPaths = browse.pinnedPaths.toSet(),
-        menuAlbumPath = openMenu,
         indexStatus = indexStatus,
     )
 }

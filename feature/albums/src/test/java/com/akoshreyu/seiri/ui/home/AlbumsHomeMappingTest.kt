@@ -37,7 +37,6 @@ class AlbumsHomeMappingTest {
                 allCover = cover,
                 albums = listOf(album),
             ),
-            menuPath = null,
             indexStatus = IndexStatus(indexed = 500, total = 9372, running = true, firstScan = true),
             untagged = mapOf(album.path to 4),
         )

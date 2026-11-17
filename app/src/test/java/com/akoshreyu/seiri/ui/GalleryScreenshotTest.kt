@@ -24,6 +24,7 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import com.akoshreyu.seiri.data.Album
+import com.akoshreyu.seiri.data.AlbumSelection
 import com.akoshreyu.seiri.data.AlbumSources
 import com.akoshreyu.seiri.data.AlbumTitle
 import com.akoshreyu.seiri.data.IndexStatus
@@ -92,20 +93,22 @@ class GalleryScreenshotTest {
     fun albumCardMenuHidesAndPins() {
         var hidden: String? = null
         var pinned: String? = null
-        var menuPath by mutableStateOf<String?>(null)
+        var selection by mutableStateOf(AlbumSelection())
         rule.setContent {
-            val openMenu = menuPath
+            val chosen = selection
             SeiriTheme(darkTheme = false) {
                 AlbumsHomeContent(
-                    state = homeState().copy(menuAlbumPath = openMenu),
+                    state = homeState(),
                     overflowExpanded = false,
                     onOverflowExpandedChange = {},
                     onOpenShortcut = {},
                     onOpenAlbum = {},
-                    onOpenMenu = { menuPath = it },
-                    onDismissMenu = { menuPath = null },
-                    onTogglePin = { pinned = it },
-                    onHide = { hidden = it },
+                    selection = chosen,
+                    onLongPressAlbum = { selection = selection.longPress(it) },
+                    onToggleAlbum = { selection = selection.tap(it) },
+                    onClearSelection = { selection = selection.clear() },
+                    onPin = { pinned = chosen.paths.single() },
+                    onHide = { hidden = chosen.paths.single() },
                     onOpenHiddenFolders = {},
                     onOpenSettings = {},
                     onRefresh = {},
@@ -114,14 +117,14 @@ class GalleryScreenshotTest {
             }
         }
         rule.onNodeWithText("Screenshots").performTouchInput { longClick() }
-        rule.onNodeWithText("Hide").assertIsDisplayed()
-        rule.onNodeWithText("Pin").assertIsDisplayed()
-        rule.onNodeWithText("Hide").performClick()
+        rule.onNodeWithContentDescription("Hide").assertIsDisplayed()
+        rule.onNodeWithContentDescription("Pin").assertIsDisplayed()
+        rule.onNodeWithContentDescription("Hide").performClick()
         assertEquals("/storage/emulated/0/Pictures/Screenshots", hidden)
 
-        menuPath = "/storage/emulated/0/Pictures/Vacation"
+        selection = AlbumSelection().longPress("/storage/emulated/0/Pictures/Vacation")
         rule.waitForIdle()
-        rule.onNodeWithText("Unpin").performClick()
+        rule.onNodeWithContentDescription("Unpin").performClick()
         assertEquals("/storage/emulated/0/Pictures/Vacation", pinned)
     }
 
@@ -134,10 +137,6 @@ class GalleryScreenshotTest {
                     onOverflowExpandedChange = {},
                     onOpenShortcut = {},
                     onOpenAlbum = {},
-                    onOpenMenu = {},
-                    onDismissMenu = {},
-                    onTogglePin = {},
-                    onHide = {},
                     onOpenHiddenFolders = {},
                     onOpenSettings = {},
                     onRefresh = {},
@@ -246,7 +245,6 @@ class GalleryScreenshotTest {
             ),
             albums = listOf(vacation, camera, cats, screenshots),
             pinnedPaths = setOf(vacation.path),
-            menuAlbumPath = null,
         )
     }
 
@@ -316,10 +314,6 @@ class GalleryScreenshotTest {
                     onOverflowExpandedChange = {},
                     onOpenShortcut = {},
                     onOpenAlbum = {},
-                    onOpenMenu = {},
-                    onDismissMenu = {},
-                    onTogglePin = {},
-                    onHide = {},
                     onOpenHiddenFolders = {},
                     onOpenSettings = {},
                     onRefresh = {},

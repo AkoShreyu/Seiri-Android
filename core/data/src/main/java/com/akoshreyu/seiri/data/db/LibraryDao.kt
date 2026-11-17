@@ -208,6 +208,22 @@ interface LibraryDao {
     @Query("DELETE FROM folders WHERE path = :path OR path LIKE :like ESCAPE '\\'")
     suspend fun deleteFoldersUnder(path: String, like: String)
 
+    @Query("SELECT * FROM items WHERE path LIKE :like ESCAPE '\\'")
+    suspend fun itemsUnder(like: String): List<ItemEntity>
+
+    @Query(
+        """
+        SELECT id FROM items
+        WHERE is_trashed = 0
+          AND path LIKE :like ESCAPE '\'
+          AND path NOT LIKE :nested ESCAPE '\'
+        """,
+    )
+    suspend fun directItemIds(like: String, nested: String): List<Long>
+
+    @Query("SELECT * FROM folders WHERE path = :path OR path LIKE :like ESCAPE '\\'")
+    suspend fun foldersUnder(path: String, like: String): List<FolderEntity>
+
     @Query(
         """
         SELECT sidecar_path, sidecar_mtime, sidecar_size

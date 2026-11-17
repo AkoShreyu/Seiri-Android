@@ -68,4 +68,15 @@ class FolderRulesTest {
         assertTrue(selection.args.contains("/storage/emulated/0/Pictures/Twit\\_x/%"))
         assertFalse(selection.args.contains("/storage/emulated/0/Pictures/Twit%"))
     }
+
+    @Test
+    fun rewriteRootMovesAFolderAndItsChildrenButNotAPrefixSibling() {
+        val from = "/storage/emulated/0/Pictures/Twit"
+        val to = "/storage/emulated/0/Pictures/Renamed"
+        assertEquals(to, FolderRules.rewriteRoot(from, from, to))
+        assertEquals("$to/nested", FolderRules.rewriteRoot("$from/nested", from, to))
+        assertEquals("/storage/emulated/0/Pictures/Twitter", FolderRules.rewriteRoot("/storage/emulated/0/Pictures/Twitter", from, to))
+        assertEquals("/storage/emulated/0/Pictures/TwitExtra", FolderRules.rewriteRoot("/storage/emulated/0/Pictures/TwitExtra", from, to))
+        assertEquals("/storage/emulated/0/DCIM", FolderRules.rewriteRoot("/storage/emulated/0/DCIM", from, to))
+    }
 }

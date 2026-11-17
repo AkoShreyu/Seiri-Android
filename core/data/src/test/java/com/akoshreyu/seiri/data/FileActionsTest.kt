@@ -331,6 +331,80 @@ class FileActionsTest {
     }
 
     @Test
+    fun albumRenameUpdatesFolderPathAndCarriesNestedPairs() = runBlocking {
+        val album = File(root, "Vacation")
+        val direct = seed(21, "photo.jpg", "smile\n", directory = album)
+        val nested = seed(22, "inner.jpg", "nest\n", directory = File(album, "nested"))
+        media.scanIds = { path ->
+            when {
+                path.endsWith("/photo.jpg") -> direct.id
+                path.endsWith("/inner.jpg") -> nested.id
+                else -> error(path)
+            }
+        }
+        val holiday = File(root, "Holiday")
+        val report = actions.renameFolder(album.path, "Holiday")
+        assertTrue(report.errors.toString(), report.errors.isEmpty())
+        assertEquals(listOf(album.path to holiday.path), report.movedFolders)
+        assertFalse(album.exists())
+        assertTrue(holiday.isDirectory)
+        val moved = database.library().item(direct.id)!!
+        assertEquals(File(holiday, "photo.jpg").path, moved.path)
+        assertEquals(direct.folderId, moved.folderId)
+        assertEquals("smile\n", SidecarFiles.fileFor(moved.path).readText())
+        assertFalse(SidecarFiles.fileFor(direct.path).exists())
+        val movedNested = database.library().item(nested.id)!!
+        assertEquals(File(holiday, "nested/inner.jpg").path, movedNested.path)
+        assertEquals("nest\n", SidecarFiles.fileFor(movedNested.path).readText())
+        val folders = database.library().allFolders()
+        val renamed = folders.single { it.id == direct.folderId }
+        assertEquals(holiday.path, renamed.path)
+        assertEquals("Holiday", renamed.name)
+        val renamedNested = folders.single { it.id == nested.folderId }
+        assertEquals(File(holiday, "nested").path, renamedNested.path)
+        assertEquals("nested", renamedNested.name)
+    }
+
+    @Test
+    fun albumRenameRestoresTheDirectoryWhenTheLibraryUpdateFails() = runBlocking {
+        val album = File(root, "Vacation")
+        val item = seed(23, "photo.jpg", "keep\n", directory = album)
+        val real = RoomActionIndex(database, SidecarEditor(database, FileSidecarStore))
+        actions = FileActions(ThrowingFolderRename(real), files, media)
+        media.scanId = item.id
+        val report = actions.renameFolder(album.path, "Holiday")
+        assertEquals(FileActions.ROOM_ROLLBACK, report.errors.single().reason)
+        assertFalse(report.changed)
+        assertTrue(report.movedFolders.isEmpty())
+        assertTrue(album.isDirectory)
+        assertFalse(File(root, "Holiday").exists())
+        assertEquals("bytes-23", File(album, "photo.jpg").readText())
+        assertEquals("keep\n", SidecarFiles.fileFor(item.path).readText())
+        assertEquals(item.path, database.library().item(item.id)!!.path)
+        assertEquals(album.path, database.library().allFolders().single { it.id == item.folderId }.path)
+    }
+
+    @Test
+    fun albumDeleteTrashesDirectItemsAndLeavesTheDirectory() = runBlocking {
+        val album = File(root, "Vacation")
+        val direct = seed(30, "photo.jpg", "stay\n", directory = album)
+        val nested = seed(31, "inner.jpg", "nest\n", directory = File(album, "nested"))
+        media.trashRows = listOf(
+            StoredFile(direct.id, direct.path, direct.name, favorite = false, trashed = true),
+        )
+        val report = actions.trashFolders(listOf(album.path))
+        assertTrue(report.errors.toString(), report.errors.isEmpty())
+        assertEquals(listOf(direct.id), media.lastTrashIds)
+        val trashed = database.library().item(direct.id)!!
+        assertTrue(trashed.isTrashed)
+        assertFalse(database.library().item(nested.id)!!.isTrashed)
+        assertTrue(album.isDirectory)
+        assertEquals("bytes-30", File(direct.path).readText())
+        assertEquals("stay\n", SidecarFiles.fileFor(direct.path).readText())
+        assertTrue(File(album, "nested/inner.jpg").exists())
+    }
+
+    @Test
     fun destinationTempsAreDeleted() {
         val dest = File(root, "dest").apply { mkdirs() }
         File(dest, "photo.jpg${JavaPairIo.TEMP_SUFFIX}").writeText("partial")
@@ -355,8 +429,10 @@ class FileActionsTest {
         indexedMtime: Long? = null,
         favorite: Boolean = false,
         trashed: Boolean = false,
+        directory: File = root,
     ): ItemEntity {
-        val mediaFile = File(root, name)
+        directory.mkdirs()
+        val mediaFile = File(directory, name)
         mediaFile.writeText("bytes-$id")
         val side = sidecar?.let {
             val file = SidecarFiles.fileFor(mediaFile.path)
@@ -364,10 +440,10 @@ class FileActionsTest {
             file
         }
         val dao = database.library()
-        val folderId = dao.folderId(root.path) ?: dao.insertFolder(
+        val folderId = dao.folderId(directory.path) ?: dao.insertFolder(
             FolderEntity(
-                path = root.path,
-                name = root.name,
+                path = directory.path,
+                name = directory.name,
                 hidden = false,
                 pinned = false,
                 pinOrder = 0,
@@ -425,7 +501,12 @@ class FileActionsTest {
             ids.map { StoredFile(it, "", "", favorite, false) },
         )
 
-        override fun trash(ids: List<Long>, trash: Boolean): MediaStep = MediaStep.Applied(trashRows)
+        var lastTrashIds: List<Long> = emptyList()
+
+        override fun trash(ids: List<Long>, trash: Boolean): MediaStep {
+            lastTrashIds = ids
+            return MediaStep.Applied(trashRows)
+        }
 
         override fun delete(ids: List<Long>): MediaStep = MediaStep.Applied(emptyList())
     }
@@ -453,6 +534,8 @@ class FileActionsTest {
             real.copy(from, to)
         }
 
+        override fun moveDirectory(from: String, to: String) = real.moveDirectory(from, to)
+
         override fun deleteTemps(directory: String) = real.deleteTemps(directory)
 
         override fun delete(path: String) = real.delete(path)
@@ -461,5 +544,12 @@ class FileActionsTest {
     private class ThrowingRename(private val real: ActionIndex) : ActionIndex by real {
         override suspend fun applyRename(previous: ItemEntity, stored: StoredFile, sidecar: SidecarStat): Unit =
             throw IOException("room")
+    }
+
+    private class ThrowingFolderRename(private val real: ActionIndex) : ActionIndex by real {
+        override suspend fun applyFolderRename(
+            folders: List<FolderEntity>,
+            placements: List<FolderPlacement>,
+        ): Unit = throw IOException("room")
     }
 }

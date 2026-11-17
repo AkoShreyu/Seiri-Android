@@ -68,6 +68,21 @@ object FolderRules {
     /** LIKE pattern matching everything under [folder], with `%`, `_`, and `\` escaped. */
     fun likePrefix(folder: String): String = escapeLike(normalizeFolderPath(folder)) + "/%"
 
+    /**
+     * Rewrites [path] when it is [from] or a child of it. Other paths stay put, so
+     * `/Pictures/Twit` does not rewrite `/Pictures/Twitter`.
+     */
+    fun rewriteRoot(path: String, from: String, to: String): String {
+        val normal = normalizeFolderPath(path)
+        val source = normalizeFolderPath(from)
+        val dest = normalizeFolderPath(to)
+        if (source.isEmpty() || dest.isEmpty()) return normal
+        if (normal == source) return dest
+        val prefix = "$source/"
+        if (normal.startsWith(prefix)) return dest + normal.removePrefix(source)
+        return normal
+    }
+
     private fun escapeLike(literal: String): String = buildString(literal.length) {
         for (character in literal) {
             if (character == '\\' || character == '%' || character == '_') append('\\')

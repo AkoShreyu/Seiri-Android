@@ -286,6 +286,15 @@ class MediaRepository(
             .toList()
     }
 
+    /** Direct files in each album. Nested albums are not included. */
+    suspend fun itemIdsIn(paths: Collection<String>): List<Long> = kotlinx.coroutines.withContext(Dispatchers.IO) {
+        val dao = database.library()
+        paths.flatMap { path ->
+            val like = FolderRules.likePrefix(path)
+            dao.directItemIds(like, "$like/%")
+        }.distinct()
+    }
+
     /** One pair on [Dispatchers.IO], under the library write lock. The same function the worker calls per file. */
     suspend fun relocateOne(id: Long, destination: String, copy: Boolean): ActionReport = withLibrary {
         val report = if (copy) fileActions.copy(id, destination) else fileActions.move(id, destination)
@@ -332,6 +341,19 @@ class MediaRepository(
         val report = fileActions.rename(id, baseName)
         if (report.changed) publishActions(report.affected)
         report
+    }
+
+    suspend fun beginRenameFolder(path: String, name: String): ActionReport = withLibrary {
+        val report = fileActions.renameFolder(path, name)
+        if (report.changed) {
+            for ((from, to) in report.movedFolders) followFolderPath(from, to)
+            publishActions(report.affected)
+        }
+        report
+    }
+
+    suspend fun beginTrashFolders(paths: Collection<String>): ActionReport = beginBatch(PendingKind.Trash, emptyList()) {
+        fileActions.trashFolders(paths)
     }
 
     suspend fun beginFavorite(ids: List<Long>): ActionReport = beginBatch(PendingKind.Favorite, ids) {
@@ -638,6 +660,39 @@ class MediaRepository(
         dao.deleteFoldersUnder(folder, like)
         dao.recomputeUsage()
         dao.deleteUnusedTags()
+    }
+
+    private suspend fun followFolderPath(from: String, to: String) {
+        val source = FolderRules.normalizeFolderPath(from)
+        val dest = FolderRules.normalizeFolderPath(to)
+        val renamed = dest.substringAfterLast('/')
+        update { current ->
+            val albums = current.catalog.albums.map { album ->
+                val next = FolderRules.rewriteRoot(album.path, source, dest)
+                val currentPath = FolderRules.normalizeFolderPath(album.path)
+                when {
+                    next == currentPath -> album
+                    currentPath == source -> album.copy(path = next, name = renamed)
+                    else -> album.copy(path = next)
+                }
+            }
+            current.copy(
+                catalog = current.catalog.copy(albums = albums),
+                hidden = current.hidden.map { FolderRules.rewriteRoot(it, source, dest) }.toSet(),
+                pinned = current.pinned.map { FolderRules.rewriteRoot(it, source, dest) }.distinct(),
+                stashed = current.stashed.entries.associate { (path, album) ->
+                    val next = FolderRules.rewriteRoot(path, source, dest)
+                    val currentPath = FolderRules.normalizeFolderPath(path)
+                    val updated = when {
+                        next == currentPath -> album
+                        currentPath == source -> album.copy(path = next, name = renamed)
+                        else -> album.copy(path = next)
+                    }
+                    next to updated
+                },
+            )
+        }
+        preferences.rewriteFolder(source, dest)
     }
 
     private fun update(block: (Inputs) -> Inputs) {

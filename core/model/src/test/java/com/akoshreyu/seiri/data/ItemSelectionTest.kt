@@ -46,4 +46,29 @@ class ItemSelectionTest {
         assertEquals(setOf(1L, 8L, 9L), selected.ids)
         assertEquals(selected, selected.select(emptySet()))
     }
+
+    @Test
+    fun albumLongPressStartsSelectionAndTapToggles() {
+        val started = AlbumSelection().longPress("/albums/a")
+        assertTrue(started.active)
+        assertEquals(setOf("/albums/a"), started.paths)
+        val added = started.tap("/albums/b")
+        assertEquals(setOf("/albums/a", "/albums/b"), added.paths)
+        val removed = added.tap("/albums/a")
+        assertEquals(setOf("/albums/b"), removed.paths)
+        assertTrue(removed.active)
+    }
+
+    @Test
+    fun albumTapDoesNothingUntilLongPress() {
+        val idle = AlbumSelection().tap("/albums/a")
+        assertFalse(idle.active)
+        assertTrue(idle.paths.isEmpty())
+    }
+
+    @Test
+    fun albumClearDropsTheModeAndThePaths() {
+        val cleared = AlbumSelection().longPress("/albums/a").tap("/albums/b").clear()
+        assertEquals(AlbumSelection(), cleared)
+    }
 }

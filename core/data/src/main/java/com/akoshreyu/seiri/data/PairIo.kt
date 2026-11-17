@@ -27,6 +27,9 @@ interface PairIo {
     /** Moves one file onto [to]. Fails when [to] already exists. */
     fun rename(from: String, to: String)
 
+    /** Moves a directory onto [to]. Fails when [to] already exists. */
+    fun moveDirectory(from: String, to: String)
+
     /**
      * Streams [from] to a temp file in the destination folder, fsyncs, then atomically renames.
      * Fails when [to] already exists. Does not load the file into a byte array.
@@ -57,6 +60,18 @@ class JavaPairIo : PairIo {
         if (parent != null && !parent.isDirectory && !parent.mkdirs()) {
             throw IOException("Could not create ${parent.path}")
         }
+        try {
+            Files.move(source.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE)
+        } catch (error: AtomicMoveNotSupportedException) {
+            if (!source.renameTo(target)) throw IOException("Could not rename $from", error)
+        }
+    }
+
+    override fun moveDirectory(from: String, to: String) {
+        val source = File(from)
+        val target = File(to)
+        if (!source.isDirectory) throw IOException("Missing $from")
+        if (target.exists()) throw IOException("Already exists: $to")
         try {
             Files.move(source.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE)
         } catch (error: AtomicMoveNotSupportedException) {

@@ -1,0 +1,43 @@
+/*
+ * Copyright (C) 2026 AkoShreyu
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ */
+
+package com.akoshreyu.seiri.data
+
+import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Test
+import java.nio.file.Files
+
+class UserPreferencesTest {
+    @Test
+    fun rewriteFolderMovesHiddenAndPinnedPathsIncludingChildren() = runBlocking {
+        val directory = Files.createTempDirectory("seiri-prefs")
+        try {
+            val file = directory.resolve("seiri.preferences_pb").toFile()
+            val preferences = UserPreferences(
+                PreferenceDataStoreFactory.create(scope = CoroutineScope(Dispatchers.Unconfined)) { file },
+            )
+            val album = "/storage/emulated/0/Pictures/Twit"
+            val renamed = "/storage/emulated/0/Pictures/Renamed"
+            preferences.hideFolder(album)
+            preferences.hideFolder("$album/nested")
+            preferences.setPinned("$album/kept", true)
+            preferences.setPinned("/storage/emulated/0/Pictures/Twitter", true)
+            preferences.rewriteFolder(album, renamed)
+            val stored = preferences.currentLibraryPrefs()
+            assertEquals(setOf(renamed, "$renamed/nested"), stored.hiddenFolders)
+            assertEquals(listOf("$renamed/kept", "/storage/emulated/0/Pictures/Twitter"), stored.pinnedPaths)
+        } finally {
+            directory.toFile().deleteRecursively()
+        }
+    }
+}

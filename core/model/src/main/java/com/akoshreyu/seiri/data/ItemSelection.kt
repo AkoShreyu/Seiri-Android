@@ -34,3 +34,19 @@ data class ItemSelection(
         return copy(ids = ids + more)
     }
 }
+
+/** Album paths chosen on the home grid. Same gestures as [ItemSelection]. */
+data class AlbumSelection(
+    val active: Boolean = false,
+    val paths: Set<String> = emptySet(),
+) {
+    fun longPress(path: String): AlbumSelection = copy(active = true, paths = paths + path)
+
+    fun tap(path: String): AlbumSelection {
+        if (!active) return this
+        val next = if (path in paths) paths - path else paths + path
+        return copy(paths = next)
+    }
+
+    fun clear(): AlbumSelection = AlbumSelection()
+}

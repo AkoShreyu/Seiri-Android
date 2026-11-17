@@ -18,6 +18,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.automirrored.filled.DriveFileMove
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.PushPin
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.DriveFileRenameOutline
 import androidx.compose.material.icons.filled.Favorite
@@ -99,6 +101,58 @@ fun SelectionBar(
             }
             IconButton(onClick = onShare) {
                 Icon(Icons.Filled.Share, contentDescription = stringResource(R.string.action_share))
+            }
+        }
+    }
+}
+
+/** Home album selection: move, copy, rename, trash, pin, and hide. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun AlbumSelectionBar(
+    count: Int,
+    allPinned: Boolean,
+    onClear: () -> Unit,
+    onMove: () -> Unit,
+    onCopy: () -> Unit,
+    onTrash: () -> Unit,
+    onPin: () -> Unit,
+    onHide: () -> Unit,
+    modifier: Modifier = Modifier,
+    onRename: (() -> Unit)? = null,
+) {
+    Column(modifier) {
+        TopAppBar(
+            title = { Text(pluralStringResource(R.plurals.selection_count, count, count)) },
+            navigationIcon = {
+                IconButton(onClick = onClear) {
+                    Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.selection_clear))
+                }
+            },
+        )
+        Row(Modifier.horizontalScroll(rememberScrollState())) {
+            if (onRename != null) {
+                IconButton(onClick = onRename) {
+                    Icon(Icons.Filled.DriveFileRenameOutline, contentDescription = stringResource(R.string.action_rename))
+                }
+            }
+            IconButton(onClick = onMove) {
+                Icon(Icons.AutoMirrored.Filled.DriveFileMove, contentDescription = stringResource(R.string.action_move))
+            }
+            IconButton(onClick = onCopy) {
+                Icon(Icons.Filled.FileCopy, contentDescription = stringResource(R.string.action_copy))
+            }
+            IconButton(onClick = onTrash) {
+                Icon(Icons.Filled.Delete, contentDescription = stringResource(R.string.action_trash))
+            }
+            IconButton(onClick = onPin) {
+                Icon(
+                    Icons.Filled.PushPin,
+                    contentDescription = stringResource(if (allPinned) R.string.action_unpin else R.string.action_pin),
+                )
+            }
+            IconButton(onClick = onHide) {
+                Icon(Icons.Filled.VisibilityOff, contentDescription = stringResource(R.string.action_hide))
             }
         }
     }
