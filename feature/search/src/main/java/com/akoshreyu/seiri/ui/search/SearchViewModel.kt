@@ -135,6 +135,14 @@ class SearchViewModel(
             }
         }
         viewModelScope.launch {
+            repository.browse.collect {
+                val checked = selectionState.value.ids
+                if (checked.isEmpty()) return@collect
+                val present = repository.idsPresent(checked, scope.value is SearchScope.Trash)
+                selectionState.update { state -> state.pruneAbsent(checked, present) }
+            }
+        }
+        viewModelScope.launch {
             combine(
                 state.map { it.draft }.distinctUntilChanged(),
                 scope,

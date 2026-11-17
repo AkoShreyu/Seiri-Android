@@ -118,11 +118,14 @@ import com.akoshreyu.seiri.ui.SectionGrain
 import com.akoshreyu.seiri.ui.SectionSpan
 import com.akoshreyu.seiri.ui.activeSectionIndex
 import com.akoshreyu.seiri.ui.cellAt
+import com.akoshreyu.seiri.ui.cellMediaAt
+import com.akoshreyu.seiri.ui.rowMediaAt
+import com.akoshreyu.seiri.ui.scrubMediaIndex
+import com.akoshreyu.seiri.ui.sectionTitleLabel
 import com.akoshreyu.seiri.ui.datePillVisible
 import com.akoshreyu.seiri.ui.fillBuckets
 import com.akoshreyu.seiri.ui.layoutComfortableSections
 import com.akoshreyu.seiri.ui.layoutSquareSections
-import com.akoshreyu.seiri.ui.scrubberIndex
 import com.akoshreyu.seiri.ui.scrollFraction
 import com.akoshreyu.seiri.ui.sectionGrain
 import com.akoshreyu.seiri.ui.sectionSpans
@@ -236,7 +239,20 @@ class AlbumViewModel(
 
     private val selectionState = MutableStateFlow(ItemSelection())
     val selection: StateFlow<ItemSelection> = selectionState.asStateFlow()
+    val scrubTimes: StateFlow<LongArray> = repository.albumSortTimes(albumKey)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), LongArray(0))
     private val actions = ItemActionController(repository, viewModelScope, onChanged = ::clearSelection)
+
+    init {
+        viewModelScope.launch {
+            repository.browse.collect {
+                val checked = selectionState.value.ids
+                if (checked.isEmpty()) return@collect
+                val present = repository.idsInAlbum(albumKey, checked)
+                selectionState.update { state -> state.pruneAbsent(checked, present) }
+            }
+        }
+    }
     val actionPrompts = actions.prompts
     val inTrash: Boolean = albumKey == AlbumSources.TRASH
 
@@ -351,6 +367,7 @@ fun AlbumScreen(
     val pages = viewModel.pages.collectAsLazyPagingItems()
     val badges by viewModel.badges.collectAsStateWithLifecycle()
     val selection by viewModel.selection.collectAsStateWithLifecycle()
+    val scrubTimes by viewModel.scrubTimes.collectAsStateWithLifecycle()
     LaunchedEffect(selection.active) { onSelectionActiveChange(selection.active) }
     DisposableEffect(Unit) {
         onDispose { onSelectionActiveChange(false) }
@@ -394,6 +411,7 @@ fun AlbumScreen(
         badges = badges,
         revealItemId = revealItemId,
         selection = selection,
+        scrubTimes = scrubTimes,
         onBack = onBack,
         onOpenItem = onOpenItem,
         onSearch = onSearch,
@@ -442,6 +460,7 @@ private fun AlbumBrowseContent(
     badges: Map<Long, TagBadge>,
     revealItemId: Long?,
     selection: ItemSelection,
+    scrubTimes: LongArray,
     onBack: () -> Unit,
     onOpenItem: (Int) -> Unit,
     onSearch: () -> Unit,
@@ -557,6 +576,7 @@ private fun AlbumBrowseContent(
                 badges = badges,
                 revealItemId = revealItemId,
                 selection = selection,
+                scrubTimes = scrubTimes,
                 level = level,
                 fixedColumns = header.columns,
                 onLevel = onLevel,
@@ -578,6 +598,7 @@ private fun AlbumPagesGrid(
     badges: Map<Long, TagBadge>,
     revealItemId: Long?,
     selection: ItemSelection,
+    scrubTimes: LongArray,
     level: GridZoomLevel,
     fixedColumns: Int?,
     onLevel: (GridZoomLevel) -> Unit,
@@ -609,13 +630,18 @@ private fun AlbumPagesGrid(
     val headerPx = with(density) { GridHeaderMotion.HEIGHT_DP.dp.toPx() }
     val snapshot = pages.itemSnapshotList
     val pageCount = pages.itemCount
-    fun buckets(grain: SectionGrain): List<Long?> = fillBuckets(
-        List(pageCount) { index ->
-            snapshot.getOrNull(index)?.sortTimeMillis()?.let { timeBucket(it, grain, zone) }
-        },
-    )
-    val daySpans = remember(snapshot, zone) { sectionSpans(buckets(SectionGrain.Day)) }
-    val monthSpans = remember(snapshot, zone) { sectionSpans(buckets(SectionGrain.Month)) }
+    fun buckets(grain: SectionGrain): List<Long?> {
+        if (scrubTimes.size == pageCount && pageCount > 0) {
+            return List(pageCount) { index -> timeBucket(scrubTimes[index], grain, zone) }
+        }
+        return fillBuckets(
+            List(pageCount) { index ->
+                snapshot.getOrNull(index)?.sortTimeMillis()?.let { timeBucket(it, grain, zone) }
+            },
+        )
+    }
+    val daySpans = remember(snapshot, scrubTimes, zone, pageCount) { sectionSpans(buckets(SectionGrain.Day)) }
+    val monthSpans = remember(snapshot, scrubTimes, zone, pageCount) { sectionSpans(buckets(SectionGrain.Month)) }
     val spans = if (shown == GridZoomLevel.Month) monthSpans else daySpans
     val aspects = remember(snapshot) {
         List(pageCount) { index ->
@@ -660,7 +686,6 @@ private fun AlbumPagesGrid(
     }
     val trackingPinch = frame.active || frame.progress > 0f || anchor != null
     val scrollY = if (trackingPinch) contentScrollY() else 0f
-    val order = snapshot.map { it?.id }
     fun anchorIndex(): Int? = cellAt(
         geometry.cellRects,
         frame.centroid.x,
@@ -670,20 +695,42 @@ private fun AlbumPagesGrid(
         val rect = geometry.cellRects.getOrNull(index) ?: return 0f
         return rect.top - contentScrollY()
     }
+    fun mediaId(index: Int): Long? = pages.peek(index)?.id
     fun itemAt(position: Offset): Long? {
         if (comfortable) {
-            val index = cellAt(geometry.cellRects, position.x, position.y + contentScrollY()) ?: return null
-            return snapshot.getOrNull(index)?.id
+            val hit = listState.layoutInfo.visibleItemsInfo.firstOrNull { info ->
+                position.y >= info.offset && position.y < info.offset + info.size
+            } ?: return null
+            val slot = geometry.slots.getOrNull(hit.index) as? GridSlot.Row ?: return null
+            val media = rowMediaAt(
+                geometry.cellRects,
+                slot.media,
+                position.x,
+                position.y - hit.offset,
+            ) ?: return null
+            return mediaId(media)
         }
         val hit = gridState.layoutInfo.visibleItemsInfo.firstOrNull { info ->
             position.x >= info.offset.x &&
                 position.x < info.offset.x + info.size.width &&
                 position.y >= info.offset.y &&
                 position.y < info.offset.y + info.size.height
-        } ?: return null
-        val slot = geometry.slots.getOrNull(hit.index) as? GridSlot.Cell ?: return null
-        return snapshot.getOrNull(slot.mediaIndex)?.id
+        }
+        val fromSlot = hit?.let { cellMediaAt(geometry.slots, it.index) }?.let { mediaId(it) }
+        if (fromSlot != null) return fromSlot
+        val media = cellAt(geometry.cellRects, position.x, position.y + contentScrollY()) ?: return null
+        return mediaId(media)
     }
+    val dragModifier = Modifier.photoDragSelect(
+        itemAt = ::itemAt,
+        viewportHeightPx = { viewportHeight },
+        scrollBy = { delta ->
+            if (comfortable) listState.scrollBy(delta) else gridState.scrollBy(delta)
+        },
+        onLongPress = onLongPressItem,
+        onMove = { id -> onDrag(pages.itemSnapshotList.mapNotNull { it?.id }, id) },
+        onEnd = onDragEnd,
+    )
     val gridModifier = modifier
         .onSizeChanged {
             viewportWidth = it.width.toFloat()
@@ -712,16 +759,6 @@ private fun AlbumPagesGrid(
                 }
                 onLevel(next)
             },
-        )
-        .photoDragSelect(
-            itemAt = ::itemAt,
-            viewportHeightPx = { viewportHeight },
-            scrollBy = { delta ->
-                if (comfortable) listState.scrollBy(delta) else gridState.scrollBy(delta)
-            },
-            onLongPress = onLongPressItem,
-            onMove = { id -> onDrag(order.mapNotNull { it }, id) },
-            onEnd = onDragEnd,
         )
     val hold = anchor
     val drawn = if (hold != null && frame.progress <= 0.001f) {
@@ -773,7 +810,7 @@ private fun AlbumPagesGrid(
             } else if (comfortable) {
                 LazyColumn(
                     state = listState,
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier.fillMaxSize().then(dragModifier),
                     verticalArrangement = Arrangement.spacedBy(GridZoomMotion.COMFORTABLE_GUTTER_DP.dp),
                 ) {
                     items(count = geometry.slots.size, key = { slotKey(geometry.slots[it], snapshot) }) { index ->
@@ -821,7 +858,7 @@ private fun AlbumPagesGrid(
                 LazyVerticalGrid(
                     columns = GridCells.Fixed(columns.coerceAtLeast(1)),
                     state = gridState,
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier.fillMaxSize().then(dragModifier),
                     contentPadding = PaddingValues(0.dp),
                     horizontalArrangement = Arrangement.spacedBy(GridZoomMotion.GUTTER_DP.dp),
                     verticalArrangement = Arrangement.spacedBy(GridZoomMotion.GUTTER_DP.dp),
@@ -897,6 +934,8 @@ private fun AlbumPagesGrid(
             viewportHeight = viewportHeight,
             today = today,
             grain = sectionGrain(shown),
+            scrubTimes = scrubTimes,
+            zone = zone,
             onScrub = { media ->
                 val slot = geometry.mediaSlot.getOrElse(media) { media }
                 scope.launch {
@@ -941,6 +980,8 @@ private fun AlbumDateChrome(
     viewportHeight: Float,
     today: java.time.LocalDate,
     grain: SectionGrain,
+    scrubTimes: LongArray,
+    zone: java.time.ZoneId,
     onScrub: (Int) -> Unit,
 ) {
     val y = scrollY()
@@ -957,6 +998,9 @@ private fun AlbumDateChrome(
     var dragFraction by remember { mutableFloatStateOf(0f) }
     var bubble by remember { mutableStateOf<String?>(null) }
     val view = LocalView.current
+    val todayText = stringResource(com.akoshreyu.seiri.ui.R.string.date_today)
+    val yesterdayText = stringResource(com.akoshreyu.seiri.ui.R.string.date_yesterday)
+    val totalMedia = maxOf(scrubTimes.size, geometry.cellRects.size)
     LaunchedEffect(scrolling, dragging) {
         if (dragging || scrolling) {
             visible = true
@@ -968,11 +1012,20 @@ private fun AlbumDateChrome(
         }
     }
     fun labelAt(fraction: Float): String? {
-        if (geometry.cellRects.isEmpty()) return null
-        val media = scrubberIndex(fraction, geometry.cellRects.size)
+        if (totalMedia <= 0) return null
+        val media = scrubMediaIndex(fraction, geometry.cellRects.size, scrubTimes.size)
+        val time = scrubTimes.getOrNull(media)
+        if (time != null) {
+            return sectionTitleLabel(
+                sectionTitle(timeBucket(time, grain, zone), grain, today),
+                todayText,
+                yesterdayText,
+            )
+        }
         val index = geometry.spans.indexOfFirst { media in it.start until it.endExclusive }
         return labels.getOrNull(index)
     }
+    fun scrubMedia(fraction: Float): Int = scrubMediaIndex(fraction, geometry.cellRects.size, scrubTimes.size)
     Box(Modifier.fillMaxSize()) {
         if (pill != null) {
             DatePill(
@@ -999,7 +1052,7 @@ private fun AlbumDateChrome(
                     view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
                 }
                 bubble = next
-                onScrub(scrubberIndex(fraction, geometry.cellRects.size))
+                onScrub(scrubMedia(fraction))
             },
             onDrag = { fraction ->
                 dragFraction = fraction
@@ -1008,7 +1061,7 @@ private fun AlbumDateChrome(
                     view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
                     bubble = next
                 }
-                onScrub(scrubberIndex(fraction, geometry.cellRects.size))
+                onScrub(scrubMedia(fraction))
             },
             onDragEnd = { dragging = false },
         )

@@ -66,6 +66,23 @@ data class ItemSelection(
         if (anchorId == null && gestureAdded.isEmpty()) return this
         return copy(anchorId = null, gestureAdded = emptySet())
     }
+
+    /**
+     * Drops ids from [checked] that are no longer in [stillPresent].
+     * Ids selected after [checked] was captured are left alone.
+     */
+    fun pruneAbsent(checked: Set<Long>, stillPresent: Set<Long>): ItemSelection {
+        if (!active || checked.isEmpty()) return this
+        val gone = checked - stillPresent
+        if (gone.isEmpty()) return this
+        val next = ids - gone
+        if (next.isEmpty()) return ItemSelection()
+        return copy(
+            ids = next,
+            anchorId = anchorId?.takeIf { it in next },
+            gestureAdded = gestureAdded - gone,
+        )
+    }
 }
 
 /** Album paths chosen on the home grid. Same gestures as [ItemSelection]. */

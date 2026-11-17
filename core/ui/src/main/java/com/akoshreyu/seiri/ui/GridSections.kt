@@ -349,3 +349,25 @@ fun scrollFraction(scrollY: Float, contentHeight: Float, viewportHeight: Float):
 }
 
 fun scrubberIgnoresMove(distancePx: Float, slopPx: Float): Boolean = distancePx < slopPx
+
+/**
+ * Scrubber fraction across the whole album, not only the pages loaded so far.
+ * [indexedCount] is the date index length. [loadedCount] is the grid's media count.
+ */
+fun scrubMediaIndex(fraction: Float, loadedCount: Int, indexedCount: Int): Int {
+    val total = maxOf(loadedCount, indexedCount)
+    return scrubberIndex(fraction, total)
+}
+
+/** Media index of the cell in [media] whose rect contains the point in that row. */
+fun rowMediaAt(rects: List<GridRect>, media: IntRange, localX: Float, localY: Float): Int? {
+    for (index in media) {
+        val rect = rects.getOrNull(index) ?: continue
+        if (localX >= rect.left && localX < rect.right && localY >= 0f && localY < rect.height) return index
+    }
+    return null
+}
+
+/** Media index when [slotIndex] is a square cell. Headers and rows have no single media index. */
+fun cellMediaAt(slots: List<GridSlot>, slotIndex: Int): Int? =
+    (slots.getOrNull(slotIndex) as? GridSlot.Cell)?.mediaIndex

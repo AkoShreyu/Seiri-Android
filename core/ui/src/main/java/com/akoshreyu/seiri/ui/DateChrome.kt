@@ -40,6 +40,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
@@ -66,15 +67,21 @@ import java.time.format.DateTimeFormatter
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-@Composable
-fun sectionTitleText(title: SectionTitle): String = when (title) {
-    SectionTitle.Today -> stringResource(R.string.date_today)
-    SectionTitle.Yesterday -> stringResource(R.string.date_yesterday)
+fun sectionTitleLabel(title: SectionTitle, today: String, yesterday: String): String = when (title) {
+    SectionTitle.Today -> today
+    SectionTitle.Yesterday -> yesterday
     is SectionTitle.Day -> DateTimeFormatter.ofLocalizedDate(java.time.format.FormatStyle.MEDIUM)
         .format(LocalDate.of(title.year, title.month, title.day))
     is SectionTitle.Month -> DateTimeFormatter.ofPattern("MMMM yyyy")
         .format(LocalDate.of(title.year, title.month, 1))
 }
+
+@Composable
+fun sectionTitleText(title: SectionTitle): String = sectionTitleLabel(
+    title,
+    stringResource(R.string.date_today),
+    stringResource(R.string.date_yesterday),
+)
 
 @Composable
 fun dateHeaderColor(): Color =
@@ -210,18 +217,19 @@ fun DateScrubber(
     modifier: Modifier = Modifier,
 ) {
     val density = LocalDensity.current
-    val fractionState = rememberUpdatedState(fraction)
     val visibleState = rememberUpdatedState(visible)
     val startState = rememberUpdatedState(onDragStart)
     val dragState = rememberUpdatedState(onDrag)
     val endState = rememberUpdatedState(onDragEnd)
     var trackHeight by remember { mutableFloatStateOf(0f) }
+    var frozenThumbTop by remember { mutableStateOf<Float?>(null) }
     val thumbHeight = with(density) { GridHeaderMotion.SCRUBBER_THUMB_HEIGHT_DP.dp.toPx() }
     val thumbWidth = with(density) { GridHeaderMotion.SCRUBBER_THUMB_WIDTH_DP.dp.toPx() }
     val inset = with(density) { GridHeaderMotion.SCRUBBER_BOTTOM_INSET_DP.dp.toPx() }
     val inboard = with(density) { GridHeaderMotion.SCRUBBER_BUBBLE_INBOARD_DP.dp.toPx() }
     val travel = scrubberTravelPx(trackHeight, thumbHeight, inset)
     val thumbTop = fraction.coerceIn(0f, 1f) * travel
+    val hitTop = frozenThumbTop ?: thumbTop
     val slide by animateDpAsState(
         targetValue = if (visible) 0.dp else GridHeaderMotion.SCRUBBER_THUMB_WIDTH_DP.dp,
         animationSpec = tween(GridHeaderMotion.SCRUBBER_SLIDE_MS, easing = LinearEasing),
@@ -267,46 +275,62 @@ fun DateScrubber(
                 ),
             )
         }
+        val anchorState = rememberUpdatedState(hitTop)
+        val trackState = rememberUpdatedState(trackHeight)
+        val freezeState = rememberUpdatedState<(Float?) -> Unit> { frozenThumbTop = it }
+        if (visible || frozenThumbTop != null) {
+            Box(
+                Modifier
+                    .align(Alignment.TopEnd)
+                    .offset { IntOffset(slide.roundToPx(), hitTop.roundToInt()) }
+                    .size(
+                        GridHeaderMotion.SCRUBBER_THUMB_WIDTH_DP.dp,
+                        GridHeaderMotion.SCRUBBER_THUMB_HEIGHT_DP.dp,
+                    )
+                    .pointerInput(Unit) {
+                        val slop = GridHeaderMotion.SCRUBBER_SLOP_DP.dp.toPx()
+                        val thumb = GridHeaderMotion.SCRUBBER_THUMB_HEIGHT_DP.dp.toPx()
+                        val insetPx = GridHeaderMotion.SCRUBBER_BOTTOM_INSET_DP.dp.toPx()
+                        awaitEachGesture {
+                            val first = awaitPointerEvent(PointerEventPass.Initial)
+                            val down = first.changes.firstOrNull { it.pressed && !it.previousPressed }
+                                ?: return@awaitEachGesture
+                            if (!visibleState.value) return@awaitEachGesture
+                            val anchorTop = anchorState.value
+                            val travelPx = scrubberTravelPx(trackState.value, thumb, insetPx)
+                            // Keep this box put so local y stays in the track space captured at down.
+                            freezeState.value(anchorTop)
+                            var armed = false
+                            val originY = down.position.y
+                            try {
+                                while (true) {
+                                    val event = awaitPointerEvent()
+                                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                    if (!change.pressed) {
+                                        if (armed) endState.value()
+                                        break
+                                    }
+                                    val trackY = anchorTop + change.position.y
+                                    if (!armed) {
+                                        if (scrubberIgnoresMove(abs(change.position.y - originY), slop)) continue
+                                        armed = true
+                                        startState.value(scrubberFraction(trackY, 0f, thumb, travelPx))
+                                    }
+                                    change.consume()
+                                    dragState.value(scrubberFraction(trackY, 0f, thumb, travelPx))
+                                }
+                            } finally {
+                                freezeState.value(null)
+                            }
+                        }
+                    },
+            )
+        }
         Box(
             Modifier
                 .align(Alignment.CenterEnd)
                 .fillMaxHeight()
-                .width(GridHeaderMotion.SCRUBBER_THUMB_WIDTH_DP.dp)
-                .pointerInput(Unit) {
-                    val slop = GridHeaderMotion.SCRUBBER_SLOP_DP.dp.toPx()
-                    val thumb = GridHeaderMotion.SCRUBBER_THUMB_HEIGHT_DP.dp.toPx()
-                    awaitEachGesture {
-                        val first = awaitPointerEvent(PointerEventPass.Initial)
-                        val down = first.changes.firstOrNull { it.pressed && !it.previousPressed } ?: return@awaitEachGesture
-                        if (!visibleState.value) return@awaitEachGesture
-                        val heightPx = size.height.toFloat()
-                        val travelPx = scrubberTravelPx(
-                            heightPx,
-                            thumb,
-                            GridHeaderMotion.SCRUBBER_BOTTOM_INSET_DP.dp.toPx(),
-                        )
-                        val top = fractionState.value.coerceIn(0f, 1f) * travelPx
-                        if (down.position.y < top || down.position.y > top + thumb) return@awaitEachGesture
-                        down.consume()
-                        var armed = false
-                        val originY = down.position.y
-                        while (true) {
-                            val event = awaitPointerEvent()
-                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                            if (!change.pressed) {
-                                if (armed) endState.value()
-                                break
-                            }
-                            if (!armed) {
-                                if (scrubberIgnoresMove(abs(change.position.y - originY), slop)) continue
-                                armed = true
-                                startState.value(scrubberFraction(change.position.y, 0f, thumb, travelPx))
-                            }
-                            change.consume()
-                            dragState.value(scrubberFraction(change.position.y, 0f, thumb, travelPx))
-                        }
-                    }
-                },
+                .width(GridHeaderMotion.SCRUBBER_THUMB_WIDTH_DP.dp),
         ) {
             Box(
                 Modifier

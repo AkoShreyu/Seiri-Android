@@ -15,10 +15,13 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.withFrameNanos
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import kotlin.math.abs
@@ -48,7 +51,14 @@ fun Modifier.photoDragSelect(
     val pressSink = rememberUpdatedState(onLongPress)
     val moveSink = rememberUpdatedState(onMove)
     val endSink = rememberUpdatedState(onEnd)
-    return pointerInput(Unit) {
+    // Layout position of this node. A toolbar that pushes the grid down changes it
+    // while the finger stays still; that shift must not become a drag delta.
+    val layoutInRoot = remember { floatArrayOf(0f, 0f) }
+    return onGloballyPositioned { coordinates ->
+        val root = coordinates.positionInRoot()
+        layoutInRoot[0] = root.x
+        layoutInRoot[1] = root.y
+    }.pointerInput(Unit) {
         val zone = GridZoomMotion.SCROLL_ZONE_DP.dp.toPx()
         val maxSpeed = GridZoomMotion.SCROLL_MAX_DP_PER_SEC.dp.toPx()
         val slop = viewConfiguration.touchSlop
@@ -81,6 +91,12 @@ fun Modifier.photoDragSelect(
                 input.awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
                     val origin = down.position
+                    val originRoot = Offset(layoutInRoot[0], layoutInRoot[1])
+                    fun adjusted(local: Offset): Offset = pointerAdjustedForLayoutShift(
+                        local,
+                        Offset(layoutInRoot[0], layoutInRoot[1]),
+                        originRoot,
+                    )
                     var armed = false
                     var held = origin
                     var heldAt = down.uptimeMillis
@@ -102,7 +118,7 @@ fun Modifier.photoDragSelect(
                             withTimeoutOrNull(left) { awaitPointerEvent(PointerEventPass.Initial) }
                         }
                         if (event == null) {
-                            if (!arm(held)) break
+                            if (!arm(adjusted(held))) break
                             continue
                         }
                         if (event.changes.count { it.pressed } >= 2) break
@@ -111,17 +127,19 @@ fun Modifier.photoDragSelect(
                             if (armed) change.consume()
                             break
                         }
-                        val distance = (change.position - origin).getDistance()
+                        val point = adjusted(change.position)
+                        // Window movement. A layout shift moves local and root by opposite amounts.
+                        val distance = (point - origin).getDistance()
                         if (!armed) {
                             if (distance > slop) break
                             held = change.position
                             heldAt = change.uptimeMillis
                             if (heldAt - down.uptimeMillis < timeout) continue
-                            if (!arm(change.position)) break
+                            if (!arm(point)) break
                         }
                         change.consume()
-                        last = change.position
-                        itemSink.value(change.position)?.let { moveSink.value(it) }
+                        last = point
+                        itemSink.value(point)?.let { moveSink.value(it) }
                     }
                     if (armed) {
                         dragging = false
@@ -136,3 +154,10 @@ fun Modifier.photoDragSelect(
 }
 
 internal fun loadedIdOrder(ids: List<Long?>): List<Long> = ids.mapNotNull { it }
+
+/**
+ * Pointer position with the node's movement since the gesture began added back.
+ * A stationary finger keeps the same result when a toolbar pushes the grid down.
+ */
+fun pointerAdjustedForLayoutShift(local: Offset, layoutInRoot: Offset, originInRoot: Offset): Offset =
+    local + (layoutInRoot - originInRoot)

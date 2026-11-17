@@ -119,14 +119,82 @@ class MediaStoreReader(context: Context) {
         sort: SearchSort = SearchSort.Newest,
     ): List<MediaItem> = loadAlbum(albumKey, hiddenFolders, limit = null, offset = null, sort)
 
-    private fun loadAlbum(
+    /** Rows in [albumKey], same order as [page]. Empty when [albumKey] is not an album. */
+    fun sortTimes(
         albumKey: String,
         hiddenFolders: Set<String>,
-        limit: Int?,
-        offset: Int?,
-        sort: SearchSort,
-    ): List<MediaItem> {
-        val selection = AlbumQueries.pageSelection(
+        sort: SearchSort = SearchSort.Newest,
+    ): LongArray {
+        val selection = albumSelection(albumKey, hiddenFolders) ?: return LongArray(0)
+        val cursor = queryCursor(
+            selection,
+            mediaStoreOrder(sort),
+            limit = null,
+            offset = null,
+            projection = TIME_PROJECTION,
+        ) ?: return LongArray(0)
+        cursor.use { rows ->
+            val taken = rows.getColumnIndexOrThrow(MediaStore.MediaColumns.DATE_TAKEN)
+            val modified = rows.getColumnIndexOrThrow(MediaStore.MediaColumns.DATE_MODIFIED)
+            val times = ArrayList<Long>(rows.count.coerceAtLeast(0))
+            while (rows.moveToNext()) {
+                val shot = if (rows.isNull(taken)) 0L else rows.getLong(taken)
+                val changed = if (rows.isNull(modified)) 0L else rows.getLong(modified) * 1000L
+                times += if (shot > 0L) shot else changed
+            }
+            return times.toLongArray()
+        }
+    }
+
+    fun countAlbum(albumKey: String, hiddenFolders: Set<String>): Int {
+        val selection = albumSelection(albumKey, hiddenFolders) ?: return 0
+        val cursor = queryCursor(selection, sort = null, limit = null, offset = null, projection = ID_PROJECTION)
+            ?: return 0
+        cursor.use { return it.count }
+    }
+
+    /** Ids from [ids] that this album still contains. Chunked to stay under the SQL variable cap. */
+    fun idsInAlbum(albumKey: String, hiddenFolders: Set<String>, ids: Collection<Long>): Set<Long> {
+        if (ids.isEmpty()) return emptySet()
+        val base = albumSelection(albumKey, hiddenFolders) ?: return emptySet()
+        return idsMatching(base, ids)
+    }
+
+    /** Ids from [ids] that still exist with the requested trash flag. */
+    fun idsPresent(ids: Collection<Long>, trashed: Boolean): Set<Long> {
+        if (ids.isEmpty()) return emptySet()
+        val trash = if (trashed) {
+            "${MediaStore.MediaColumns.IS_TRASHED} != 0"
+        } else {
+            "${MediaStore.MediaColumns.IS_TRASHED} = 0"
+        }
+        val base = SqlSelection(
+            "${mediaTypeClause()} AND $trash",
+            mediaTypeArgs(),
+        )
+        return idsMatching(base, ids)
+    }
+
+    private fun idsMatching(base: SqlSelection, ids: Collection<Long>): Set<Long> {
+        val found = HashSet<Long>()
+        val idColumn = MediaStore.Files.FileColumns._ID
+        for (chunk in ids.distinct().chunked(400)) {
+            val selection = SqlSelection(
+                "(${base.clause}) AND $idColumn IN (${chunk.joinToString(",") { "?" }})",
+                base.args + chunk.map { it.toString() },
+            )
+            val cursor = queryCursor(selection, sort = null, limit = null, offset = null, projection = ID_PROJECTION)
+                ?: continue
+            cursor.use { rows ->
+                val column = rows.getColumnIndexOrThrow(idColumn)
+                while (rows.moveToNext()) found += rows.getLong(column)
+            }
+        }
+        return found
+    }
+
+    private fun albumSelection(albumKey: String, hiddenFolders: Set<String>): SqlSelection? =
+        AlbumQueries.pageSelection(
             key = albumKey,
             hiddenFolders = hiddenFolders,
             imageType = MediaStore.Files.FileColumns.MEDIA_TYPE_IMAGE.toString(),
@@ -135,7 +203,16 @@ class MediaStoreReader(context: Context) {
             mediaTypeColumn = MediaStore.Files.FileColumns.MEDIA_TYPE,
             favoriteColumn = MediaStore.MediaColumns.IS_FAVORITE,
             trashedColumn = MediaStore.MediaColumns.IS_TRASHED,
-        ) ?: return emptyList()
+        )
+
+    private fun loadAlbum(
+        albumKey: String,
+        hiddenFolders: Set<String>,
+        limit: Int?,
+        offset: Int?,
+        sort: SearchSort,
+    ): List<MediaItem> {
+        val selection = albumSelection(albumKey, hiddenFolders) ?: return emptyList()
         return readRows(selection, mediaStoreOrder(sort), limit, offset).map { it.toMediaItem() }
     }
 
@@ -164,7 +241,13 @@ class MediaStoreReader(context: Context) {
         }
     }
 
-    private fun queryCursor(selection: SqlSelection, sort: String?, limit: Int?, offset: Int?): Cursor? {
+    private fun queryCursor(
+        selection: SqlSelection,
+        sort: String?,
+        limit: Int?,
+        offset: Int?,
+        projection: Array<String> = PROJECTION,
+    ): Cursor? {
         val queryArgs = Bundle().apply {
             putString(ContentResolver.QUERY_ARG_SQL_SELECTION, selection.clause)
             putStringArray(ContentResolver.QUERY_ARG_SQL_SELECTION_ARGS, selection.args.toTypedArray())
@@ -175,7 +258,7 @@ class MediaStoreReader(context: Context) {
         }
         return resolver.query(
             MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL),
-            PROJECTION,
+            projection,
             queryArgs,
             null,
         )
@@ -299,6 +382,12 @@ class MediaStoreReader(context: Context) {
     private companion object {
         const val UNKNOWN_UNTAGGED = -1
 
+        val ID_PROJECTION = arrayOf(MediaStore.Files.FileColumns._ID)
+        val TIME_PROJECTION = arrayOf(
+            MediaStore.Files.FileColumns._ID,
+            MediaStore.MediaColumns.DATE_TAKEN,
+            MediaStore.MediaColumns.DATE_MODIFIED,
+        )
         val PROJECTION = arrayOf(
             MediaStore.Files.FileColumns._ID,
             MediaStore.MediaColumns.DATA,

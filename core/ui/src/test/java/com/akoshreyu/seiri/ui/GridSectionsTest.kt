@@ -96,4 +96,24 @@ class GridSectionsTest {
         assertFalse(scrubberIgnoresMove(1f, slopPx = 1f))
         assertNull(cellAt(emptyList(), 0f, 0f))
     }
+
+    @Test
+    fun scrubberUsesTheFullIndexNotOnlyTheLoadedPage() {
+        assertEquals(99, scrubMediaIndex(fraction = 1f, loadedCount = 12, indexedCount = 100))
+        assertEquals(0, scrubMediaIndex(fraction = 0f, loadedCount = 12, indexedCount = 100))
+        assertEquals(50, scrubMediaIndex(fraction = 0.5f, loadedCount = 12, indexedCount = 100))
+        assertEquals(4, scrubMediaIndex(fraction = 1f, loadedCount = 5, indexedCount = 0))
+    }
+
+    @Test
+    fun rowHitUsesTheCellInsideTheRowNotTheContentScroll() {
+        val rects = listOf(
+            GridRect(0f, 400f, 100f, 80f),
+            GridRect(104f, 400f, 90f, 80f),
+        )
+        assertEquals(0, rowMediaAt(rects, 0..1, localX = 10f, localY = 40f))
+        assertEquals(1, rowMediaAt(rects, 0..1, localX = 150f, localY = 10f))
+        assertNull(rowMediaAt(rects, 0..1, localX = 150f, localY = 90f))
+        assertNull(rowMediaAt(rects, 0..1, localX = 102f, localY = 10f))
+    }
 }

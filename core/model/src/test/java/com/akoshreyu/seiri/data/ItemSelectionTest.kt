@@ -62,6 +62,17 @@ class ItemSelectionTest {
     }
 
     @Test
+    fun pruneDropsIdsMissingFromTheLibraryAndKeepsNewOnes() {
+        val selected = ItemSelection().longPress(1L).tap(2L).tap(3L)
+        val pruned = selected.pruneAbsent(checked = setOf(1L, 2L), stillPresent = setOf(1L))
+        assertEquals(setOf(1L, 3L), pruned.ids)
+        assertTrue(pruned.active)
+        val cleared = pruned.pruneAbsent(setOf(1L, 3L), emptySet())
+        assertEquals(ItemSelection(), cleared)
+        assertEquals(selected, selected.pruneAbsent(setOf(1L, 2L, 3L), setOf(1L, 2L, 3L)))
+    }
+
+    @Test
     fun selectAddsIdsThatAreNotOnScreen() {
         val selected = ItemSelection().longPress(1L).select(setOf(8L, 9L))
         assertEquals(setOf(1L, 8L, 9L), selected.ids)

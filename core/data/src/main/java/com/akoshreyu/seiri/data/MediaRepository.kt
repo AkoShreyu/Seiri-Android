@@ -48,8 +48,8 @@ import androidx.work.ExistingWorkPolicy
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.workDataOf
-import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -64,6 +64,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import java.util.concurrent.atomic.AtomicLong
 
 /**
@@ -280,6 +281,53 @@ class MediaRepository(
         }
         scope.launch { preferences.setPinned(folder, nowPinned) }
     }
+
+    /**
+     * Capture time of every item in [albumKey], newest first, loaded off the caller thread.
+     * Re-read when the library changes. Used to place the fast scrubber without paging every row in.
+     */
+    fun albumSortTimes(albumKey: String): Flow<LongArray> = flow {
+        var previous = LongArray(0)
+        generation.collect {
+            val hidden = snapshot().hidden
+            val next = try {
+                withContext(Dispatchers.IO) { mediaStore.sortTimes(albumKey, hidden) }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                Log.e(TAG, "Album date index failed", error)
+                previous
+            }
+            if (!next.contentEquals(previous)) {
+                previous = next
+                emit(next)
+            }
+        }
+    }
+
+    suspend fun idsInAlbum(albumKey: String, ids: Collection<Long>): Set<Long> =
+        withContext(Dispatchers.IO) {
+            try {
+                mediaStore.idsInAlbum(albumKey, snapshot().hidden, ids)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                Log.e(TAG, "Album id check failed", error)
+                ids.toSet()
+            }
+        }
+
+    suspend fun idsPresent(ids: Collection<Long>, trashed: Boolean): Set<Long> =
+        withContext(Dispatchers.IO) {
+            try {
+                mediaStore.idsPresent(ids, trashed)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                Log.e(TAG, "Selection id check failed", error)
+                ids.toSet()
+            }
+        }
 
     fun albumPages(albumKey: String, sort: SearchSort = SearchSort.Newest): Flow<PagingData<MediaItem>> = flow {
         // One pager for the life of the collector. A new pager would load from offset 0 and the

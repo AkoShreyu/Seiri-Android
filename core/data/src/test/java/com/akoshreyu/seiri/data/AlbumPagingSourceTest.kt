@@ -94,6 +94,16 @@ class AlbumPagingSourceTest {
         assertEquals(0, end.itemsAfter)
         assertEquals(120, end.prevKey)
         assertEquals(180, end.itemsBefore)
+        val open = albumPage(
+            offset = 0,
+            loadSize = 120,
+            pageSize = 60,
+            items = List(120) { photo(it.toLong()) },
+            placeholders = true,
+            totalCount = 1471,
+        )
+        assertEquals(0, open.itemsBefore)
+        assertEquals(1471 - 120, open.itemsAfter)
     }
 
     private fun photo(id: Long) = MediaItem(
