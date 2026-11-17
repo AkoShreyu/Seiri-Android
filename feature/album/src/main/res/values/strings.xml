@@ -1,4 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="album_summary">%1$s · %2$s</string>
+    <string name="album_more">Album actions</string>
+    <string name="columns_auto">Auto</string>
+    <string name="columns_count">%1$d columns</string>
+    <string name="menu_clear_backdrop">Clear backdrop</string>
 </resources>

@@ -498,7 +498,7 @@ private fun AlbumCard(
             ),
         ) {
             thumbnail(
-                album.cover,
+                album.backdrop ?: album.cover,
                 Modifier.fillMaxWidth().height(120.dp).sharedTransitionKey(shareKey),
             )
             Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {

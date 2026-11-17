@@ -35,7 +35,7 @@ internal fun mapLibrary(
         }
         for (path in browse.pinnedPaths) {
             val album = albums.find { it.path == path } ?: continue
-            add(ShortcutUi(AlbumSources.folder(album.path), AlbumTitle.Folder(album.name), album.count, album.cover))
+            add(ShortcutUi(AlbumSources.folder(album.path), AlbumTitle.Folder(album.name), album.count, album.backdrop ?: album.cover))
         }
     }
     return AlbumsHomeUiState(

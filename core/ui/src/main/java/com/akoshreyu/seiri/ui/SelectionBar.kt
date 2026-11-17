@@ -26,6 +26,7 @@ import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FileCopy
 import androidx.compose.material.icons.filled.RestoreFromTrash
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Wallpaper
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -59,6 +60,7 @@ fun SelectionBar(
     onDelete: () -> Unit = {},
     onShare: () -> Unit = {},
     inTrash: Boolean = false,
+    onSetBackdrop: (() -> Unit)? = null,
 ) {
     Column(modifier) {
         TopAppBar(
@@ -101,6 +103,11 @@ fun SelectionBar(
             }
             IconButton(onClick = onShare) {
                 Icon(Icons.Filled.Share, contentDescription = stringResource(R.string.action_share))
+            }
+            if (onSetBackdrop != null) {
+                IconButton(onClick = onSetBackdrop) {
+                    Icon(Icons.Filled.Wallpaper, contentDescription = stringResource(R.string.action_backdrop))
+                }
             }
         }
     }

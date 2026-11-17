@@ -86,6 +86,33 @@ class AlbumGroupingTest {
         assertTrue(albums.any { it.path == "/storage/emulated/0/DCIM/Camera/sub" && it.count == 1 })
     }
 
+    @Test
+    fun overlayCopiesColumnsAndBackdropAndLeavesAnUnknownPathAlone() {
+        val known = item(id = 1, path = "/storage/emulated/0/Pictures/Known/a.jpg", taken = 1, modified = 0)
+        val other = item(id = 8, path = "/storage/emulated/0/Pictures/Other/b.jpg", taken = 2, modified = 0)
+        val albums = listOf(
+            Album(path = "/storage/emulated/0/Pictures/Known", name = "Known", count = 1, cover = known),
+            Album(
+                path = "/storage/emulated/0/Pictures/Other",
+                name = "Other",
+                count = 1,
+                cover = other,
+                columns = 3,
+                backdropItemId = 8L,
+                backdrop = other,
+            ),
+        )
+        val overlaid = overlayFolderLayout(
+            albums,
+            mapOf("/storage/emulated/0/Pictures/Known" to FolderLayout(columns = 4, backdropItemId = 9L)),
+        )
+        assertEquals(4, overlaid[0].columns)
+        assertEquals(9L, overlaid[0].backdropItemId)
+        assertEquals(3, overlaid[1].columns)
+        assertEquals(8L, overlaid[1].backdropItemId)
+        assertEquals(other, overlaid[1].backdrop)
+    }
+
     private fun item(id: Long, path: String, taken: Long, modified: Long) = MediaItem(
         id = id,
         path = path,

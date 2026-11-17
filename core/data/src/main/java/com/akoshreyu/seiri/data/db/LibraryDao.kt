@@ -329,6 +329,9 @@ interface LibraryDao {
     @Query("SELECT id FROM folders WHERE path = :path LIMIT 1")
     suspend fun folderId(path: String): Long?
 
+    @Query("SELECT * FROM folders WHERE path = :path LIMIT 1")
+    suspend fun folderByPath(path: String): FolderEntity?
+
     @Query("SELECT * FROM items WHERE id = :id")
     suspend fun item(id: Long): ItemEntity?
 

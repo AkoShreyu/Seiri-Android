@@ -16,7 +16,30 @@ data class Album(
     val cover: MediaItem,
     val totalSizeBytes: Long = 0L,
     val untaggedCount: Int = 0,
+    val columns: Int? = null,
+    val backdropItemId: Long? = null,
+    /** Set when [backdropItemId] still belongs to this folder. Otherwise the cover is shown. */
+    val backdrop: MediaItem? = null,
 )
+
+/** Columns and backdrop stored on a folder row. */
+data class FolderLayout(
+    val columns: Int?,
+    val backdropItemId: Long?,
+)
+
+/** Copies folder columns and backdrop onto matching albums. Paths missing from [byPath] stay as they are. */
+fun overlayFolderLayout(albums: List<Album>, byPath: Map<String, FolderLayout>): List<Album> {
+    if (byPath.isEmpty() || albums.isEmpty()) return albums
+    val layouts = byPath.entries.associate { (path, layout) ->
+        FolderRules.normalizeFolderPath(path) to layout
+    }
+    return albums.map { album ->
+        val layout = layouts[FolderRules.normalizeFolderPath(album.path)] ?: return@map album
+        val image = album.backdrop?.takeIf { it.id == layout.backdropItemId }
+        album.copy(columns = layout.columns, backdropItemId = layout.backdropItemId, backdrop = image)
+    }
+}
 
 object AlbumGrouping {
     fun parentFolderPath(path: String): String? {

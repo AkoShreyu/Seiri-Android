@@ -26,6 +26,7 @@
     <string name="action_restore">Restore</string>
     <string name="action_delete">Delete</string>
     <string name="action_share">Share</string>
+    <string name="action_backdrop">Set as backdrop</string>
     <string name="action_pin">Pin</string>
     <string name="action_unpin">Unpin</string>
     <string name="action_hide">Hide</string>

@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -27,8 +28,11 @@ import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -116,6 +120,9 @@ data class AlbumHeaderState(
     val fileCount: Int,
     val totalSizeBytes: Long,
     val cover: MediaItem?,
+    val columns: Int? = null,
+    val backdropItemId: Long? = null,
+    val folderPath: String? = null,
 )
 
 internal fun albumHeader(key: String, browse: LibraryBrowse): AlbumHeaderState {
@@ -139,9 +146,18 @@ internal fun albumHeader(key: String, browse: LibraryBrowse): AlbumHeaderState {
         )
         AlbumSources.TRASH -> AlbumHeaderState(title, browse.loading, browse.trashCount, browse.trashSizeBytes, browse.trashCover)
         else -> if (album == null) {
-            AlbumHeaderState(title, browse.loading, 0, 0L, null)
+            AlbumHeaderState(title, browse.loading, 0, 0L, null, folderPath = path)
         } else {
-            AlbumHeaderState(title, loading = false, album.count, album.totalSizeBytes, album.cover)
+            AlbumHeaderState(
+                title,
+                loading = false,
+                album.count,
+                album.totalSizeBytes,
+                album.backdrop ?: album.cover,
+                columns = album.columns,
+                backdropItemId = album.backdropItemId,
+                folderPath = album.path,
+            )
         }
     }
 }
@@ -206,6 +222,21 @@ class AlbumViewModel(
     fun deleteSelection() = actions.delete(selectionState.value.ids)
 
     fun shareSelection() = actions.share(selectionState.value.ids)
+
+    fun setColumns(columns: Int?) {
+        val path = AlbumSources.folderPath(albumKey) ?: return
+        repository.setAlbumColumns(path, columns)
+    }
+
+    fun setBackdrop(itemId: Long) {
+        val path = AlbumSources.folderPath(albumKey) ?: return
+        repository.setAlbumBackdrop(path, itemId)
+    }
+
+    fun clearBackdrop() {
+        val path = AlbumSources.folderPath(albumKey) ?: return
+        repository.setAlbumBackdrop(path, null)
+    }
 
     fun onLaunchFinished(ok: Boolean) = actions.onLaunchFinished(ok)
 
@@ -294,6 +325,13 @@ fun AlbumScreen(
         },
         onDelete = { confirmDelete = true },
         onShare = viewModel::shareSelection,
+        onSetBackdrop = if (header.folderPath != null && selection.ids.size == 1) {
+            { viewModel.setBackdrop(selection.ids.first()) }
+        } else {
+            null
+        },
+        onColumns = if (header.folderPath != null) viewModel::setColumns else null,
+        onClearBackdrop = if (header.folderPath != null && header.backdropItemId != null) viewModel::clearBackdrop else null,
         cellDp = cellDp.intValue,
         onGridZoom = { zoom -> cellDp.intValue = cellDpAfterPinch(cellDp.intValue, zoom) },
     )
@@ -323,6 +361,9 @@ private fun AlbumBrowseContent(
     onTrash: () -> Unit,
     onDelete: () -> Unit,
     onShare: () -> Unit,
+    onSetBackdrop: (() -> Unit)?,
+    onColumns: ((Int?) -> Unit)?,
+    onClearBackdrop: (() -> Unit)?,
     cellDp: Int,
     onGridZoom: (Float) -> Unit,
 ) {
@@ -386,6 +427,7 @@ private fun AlbumBrowseContent(
                     onDelete = onDelete,
                     onShare = onShare,
                     inTrash = inTrash,
+                    onSetBackdrop = onSetBackdrop,
                 )
             } else if (cover != null) {
                 AlbumHeader(
@@ -396,6 +438,8 @@ private fun AlbumBrowseContent(
                     onSearch = onSearch,
                     thumbnail = { item, itemModifier -> MediaThumbnail(item, itemModifier) },
                     shareKey = SeiriShare.album(albumKey),
+                    onColumns = onColumns,
+                    onClearBackdrop = onClearBackdrop,
                 )
             } else {
                 TopAppBar(
@@ -406,25 +450,29 @@ private fun AlbumBrowseContent(
                         }
                     },
                     actions = {
+                        AlbumLayoutMenu(onColumns, onClearBackdrop)
                         IconButton(onClick = onSearch) {
                             Icon(Icons.Filled.Search, contentDescription = stringResource(UiR.string.search))
                         }
                     },
                 )
             }
+            val columns = header.columns
             val gridState = rememberPagingRevealState(revealItemId, pages)
             if (pages.itemCount == 0 && pages.loadState.refresh is LoadState.Loading) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator()
                 }
             } else {
+                val gridModifier = if (columns == null) {
+                    Modifier.fillMaxWidth().weight(1f).gridCellPinch(onGridZoom)
+                } else {
+                    Modifier.fillMaxWidth().weight(1f)
+                }
                 LazyVerticalGrid(
-                    columns = GridCells.Adaptive(cellDp.dp),
+                    columns = if (columns == null) GridCells.Adaptive(cellDp.dp) else GridCells.Fixed(columns),
                     state = gridState,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f)
-                        .gridCellPinch(onGridZoom),
+                    modifier = gridModifier,
                     contentPadding = PaddingValues(4.dp),
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -475,6 +523,7 @@ fun AlbumContent(
     onSearch: () -> Unit = {},
     modifier: Modifier = Modifier,
     cellDp: Int = UserPreferences.GRID_CELL_DEFAULT_DP,
+    columns: Int? = null,
     onGridZoom: ((Float) -> Unit)? = null,
     thumbnail: @Composable (MediaItem, Modifier) -> Unit = { item, itemModifier ->
         MediaThumbnail(item, itemModifier)
@@ -532,13 +581,13 @@ fun AlbumContent(
                 thumbnail = thumbnail,
                 shareKey = null,
             )
-            val gridModifier = if (onGridZoom == null) {
-                Modifier.fillMaxWidth().weight(1f)
-            } else {
+            val gridModifier = if (columns == null && onGridZoom != null) {
                 Modifier.fillMaxWidth().weight(1f).gridCellPinch(onGridZoom)
+            } else {
+                Modifier.fillMaxWidth().weight(1f)
             }
             LazyVerticalGrid(
-                columns = GridCells.Adaptive(cellDp.dp),
+                columns = if (columns == null) GridCells.Adaptive(cellDp.dp) else GridCells.Fixed(columns),
                 modifier = gridModifier,
                 contentPadding = PaddingValues(4.dp),
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -559,6 +608,50 @@ fun AlbumContent(
 }
 
 @Composable
+private fun AlbumLayoutMenu(
+    onColumns: ((Int?) -> Unit)?,
+    onClearBackdrop: (() -> Unit)?,
+    iconTint: Color = Color.Unspecified,
+) {
+    if (onColumns == null && onClearBackdrop == null) return
+    var open by remember { mutableStateOf(false) }
+    Box {
+        IconButton(onClick = { open = true }) {
+            Icon(Icons.Filled.MoreVert, contentDescription = stringResource(R.string.album_more), tint = iconTint)
+        }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+        if (onColumns != null) {
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.columns_auto)) },
+                onClick = {
+                    open = false
+                    onColumns(null)
+                },
+            )
+            for (count in 2..8) {
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.columns_count, count)) },
+                    onClick = {
+                        open = false
+                        onColumns(count)
+                    },
+                )
+            }
+        }
+        if (onClearBackdrop != null) {
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.menu_clear_backdrop)) },
+                onClick = {
+                    open = false
+                    onClearBackdrop()
+                },
+            )
+        }
+        }
+    }
+}
+
+@Composable
 private fun AlbumHeader(
     title: String,
     summary: String,
@@ -567,6 +660,8 @@ private fun AlbumHeader(
     onSearch: () -> Unit,
     thumbnail: @Composable (MediaItem, Modifier) -> Unit,
     shareKey: String? = null,
+    onColumns: ((Int?) -> Unit)? = null,
+    onClearBackdrop: (() -> Unit)? = null,
 ) {
     Box(
         modifier = Modifier
@@ -590,12 +685,15 @@ private fun AlbumHeader(
                 tint = Color.White,
             )
         }
-        IconButton(onClick = onSearch, modifier = Modifier.align(Alignment.TopEnd)) {
-            Icon(
-                Icons.Filled.Search,
-                contentDescription = stringResource(UiR.string.search),
-                tint = Color.White,
-            )
+        Row(Modifier.align(Alignment.TopEnd), verticalAlignment = Alignment.CenterVertically) {
+            AlbumLayoutMenu(onColumns, onClearBackdrop, iconTint = Color.White)
+            IconButton(onClick = onSearch) {
+                Icon(
+                    Icons.Filled.Search,
+                    contentDescription = stringResource(UiR.string.search),
+                    tint = Color.White,
+                )
+            }
         }
         Column(
             modifier = Modifier

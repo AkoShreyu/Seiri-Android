@@ -231,6 +231,36 @@ class MediaRepository(
         }
     }
 
+    fun setAlbumColumns(path: String, columns: Int?) {
+        if (columns != null && columns !in 2..8) return
+        scope.launch {
+            val folder = FolderRules.normalizeFolderPath(path)
+            val applied = writeGate.withLock { database.library().setAlbumColumns(folder, columns) }
+            if (applied) patchAlbum(folder) { it.copy(columns = columns) }
+        }
+    }
+
+    fun setAlbumBackdrop(path: String, itemId: Long?) {
+        scope.launch {
+            val folder = FolderRules.normalizeFolderPath(path)
+            val applied: Pair<String, MediaItem?> = writeGate.withLock {
+                val dao = database.library()
+                if (!dao.setAlbumBackdrop(folder, itemId)) return@withLock null
+                val image = when (itemId) {
+                    null -> null
+                    else -> dao.item(itemId)?.takeIf { item ->
+                        !item.isTrashed &&
+                            AlbumGrouping.parentFolderPath(item.path)?.let(FolderRules::normalizeFolderPath) == folder
+                    }?.toMediaItem()
+                }
+                folder to image
+            } ?: return@launch
+            patchAlbum(applied.first) { album ->
+                album.copy(backdropItemId = itemId, backdrop = applied.second)
+            }
+        }
+    }
+
     fun togglePin(path: String) {
         val folder = FolderRules.normalizeFolderPath(path)
         if (folder.isEmpty()) return
@@ -684,16 +714,47 @@ class MediaRepository(
         }
         if (session.get() != ticket) return
         val named = loaded.toBrowse(readVolumeRoots(), appContext.getString(R.string.internal_storage))
+        val layouts = database.library().allFolders().associate { folder ->
+            FolderRules.normalizeFolderPath(folder.path) to FolderLayout(folder.columns, folder.backdropItemId)
+        }
+        val laidOut = named.copy(albums = attachBackdrops(overlayFolderLayout(named.albums, layouts)))
         update { current ->
             if (current.hidden != hidden) return@update current
-            val present = named.albums.map { it.path }.toSet()
-            current.copy(catalog = named, stashed = current.stashed.filterKeys { it !in present })
+            val present = laidOut.albums.map { it.path }.toSet()
+            current.copy(catalog = laidOut, stashed = current.stashed.filterKeys { it !in present })
         }
         if (snapshot().hidden != hidden) {
             reloadCatalog(invalidatePages)
             return
         }
         if (invalidatePages) generation.update { it + 1 }
+    }
+
+    private suspend fun attachBackdrops(albums: List<Album>): List<Album> {
+        if (albums.none { it.backdropItemId != null }) return albums
+        val dao = database.library()
+        return albums.map { album ->
+            val id = album.backdropItemId ?: return@map album
+            val row = dao.item(id) ?: return@map album
+            val parent = AlbumGrouping.parentFolderPath(row.path)?.let(FolderRules::normalizeFolderPath)
+            if (row.isTrashed || parent != FolderRules.normalizeFolderPath(album.path)) {
+                album.copy(backdrop = null)
+            } else {
+                album.copy(backdrop = row.toMediaItem())
+            }
+        }
+    }
+
+    private fun patchAlbum(path: String, block: (Album) -> Album) {
+        val folder = FolderRules.normalizeFolderPath(path)
+        if (folder.isEmpty()) return
+        update { current ->
+            fun Album.patched() = if (FolderRules.normalizeFolderPath(this.path) == folder) block(this) else this
+            current.copy(
+                catalog = current.catalog.copy(albums = current.catalog.albums.map { it.patched() }),
+                stashed = current.stashed.mapValues { (_, album) -> album.patched() },
+            )
+        }
     }
 
     private suspend fun deleteIndexedFolder(folder: String) {
