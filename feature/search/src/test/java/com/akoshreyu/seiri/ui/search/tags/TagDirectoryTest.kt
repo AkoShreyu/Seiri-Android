@@ -81,6 +81,14 @@ class TagDirectoryTest {
     }
 
     @Test
+    fun zeroCountsStayOffTheTab() {
+        val unused = ref("old", "old", "general", 0)
+        val view = TagDirectory.present(listOf(unused, solo), "", TagSort.Count)
+        assertEquals(listOf(solo), view.tiles)
+        assertEquals(listOf(solo), view.chips)
+    }
+
+    @Test
     fun sameInputPresentsTheSameDirectory() {
         val first = TagDirectory.present(sample(), "blue", TagSort.Name)
         val second = TagDirectory.present(sample(), "blue", TagSort.Name)

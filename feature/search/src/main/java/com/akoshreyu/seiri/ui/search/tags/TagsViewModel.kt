@@ -21,6 +21,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -71,6 +72,10 @@ class TagsViewModel(
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), TagsUiState())
 
     init {
+        viewModelScope.launch {
+            // Viewer saves publish a new badge map. Reload without flashing the spinner.
+            repository.tagBadges.drop(1).collect { refresh() }
+        }
         refresh()
     }
 

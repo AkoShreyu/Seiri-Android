@@ -42,7 +42,7 @@ object TagDirectory {
         sort: TagSort,
         chipLimit: Int = CHIP_LIMIT,
     ): TagDirectoryView {
-        val filtered = filter(tags, query)
+        val filtered = filter(tags.filter { it.count > 0 }, query)
         return TagDirectoryView(
             chips = mostUsed(filtered, chipLimit),
             tiles = sorted(filtered, sort),

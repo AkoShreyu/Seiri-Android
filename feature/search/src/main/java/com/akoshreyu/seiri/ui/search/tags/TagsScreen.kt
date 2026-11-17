@@ -11,7 +11,6 @@ package com.akoshreyu.seiri.ui.search.tags
 
 import android.view.HapticFeedbackConstants
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -30,6 +29,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -72,13 +72,13 @@ import com.akoshreyu.seiri.search.R
 import com.akoshreyu.seiri.ui.LocalSeiriGraph
 import com.akoshreyu.seiri.ui.MediaThumbnail
 import com.akoshreyu.seiri.ui.R as UiR
+import com.akoshreyu.seiri.ui.SeiriMotion
 
 private val TileShape = RoundedCornerShape(16.dp)
 private val FieldShape = RoundedCornerShape(8.dp)
 private val ChipShape = RoundedCornerShape(8.dp)
 private val Placeholder = Color(0xFFDADCE0)
-private val StandardEasing = CubicBezierEasing(0.2f, 0f, 0f, 1f)
-private val Short2 = tween<Float>(durationMillis = 100, easing = StandardEasing)
+private val Short2 = tween<Float>(durationMillis = SeiriMotion.Short2, easing = SeiriMotion.Standard)
 
 private val TitleSmall = TextStyle(
     fontSize = 14.sp,
@@ -311,7 +311,15 @@ private fun TagGrid(
                         FilterChip(
                             selected = tag.key in selected,
                             onClick = { onToggle(tag.key) },
-                            label = { Text(tag.displayName, style = LabelMedium, maxLines = 1) },
+                            label = {
+                                Text(
+                                    tag.displayName,
+                                    style = LabelMedium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.widthIn(max = 160.dp),
+                                )
+                            },
                             shape = ChipShape,
                             colors = FilterChipDefaults.filterChipColors(
                                 selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
