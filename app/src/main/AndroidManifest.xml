@@ -23,6 +23,14 @@
             <action android:name="android.provider.action.REQUEST_MANAGE_MEDIA" />
             <data android:scheme="package" />
         </intent>
+        <intent>
+            <action android:name="android.intent.action.EDIT" />
+            <data android:mimeType="image/*" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.ATTACH_DATA" />
+            <data android:mimeType="image/*" />
+        </intent>
     </queries>
 
     <application

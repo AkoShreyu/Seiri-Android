@@ -10,6 +10,7 @@ android {
     }
     defaultConfig { minSdk = 35 }
     buildFeatures { compose = true }
+    testOptions { unitTests.isIncludeAndroidResources = true }
     lint { abortOnError = true }
 }
 
@@ -23,4 +24,5 @@ dependencies {
     implementation(libs.androidx.media3.exoplayer)
     implementation(libs.androidx.media3.ui.compose)
     testImplementation(libs.junit)
+    testImplementation(libs.robolectric)
 }

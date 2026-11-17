@@ -12,9 +12,12 @@
 package com.akoshreyu.seiri.ui.viewer
 
 import android.app.Activity
+import android.content.Intent
 import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -49,11 +52,13 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
@@ -82,6 +87,9 @@ import com.akoshreyu.seiri.ui.DeleteConfirmDialog
 import com.akoshreyu.seiri.ui.FileActionHost
 import com.akoshreyu.seiri.ui.LocalSeiriGraph
 import com.akoshreyu.seiri.ui.SeiriShare
+import com.akoshreyu.seiri.ui.TrashConfirmDialog
+import com.akoshreyu.seiri.ui.trashNeedsConfirm
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -160,6 +168,11 @@ class ViewerViewModel(
 
     fun onLaunchFinished(ok: Boolean) = actions.onLaunchFinished(ok)
 
+    /** Editors often write the file even when the result is cancelled. */
+    fun refreshAfterEdit() {
+        viewModelScope.launch(Dispatchers.IO) { repository.refresh() }
+    }
+
     fun requestTagUndo(message: String, actionLabel: String, itemId: Long, path: String, previousText: String) {
         tagUndoChannel.trySend(TagUndo(message, actionLabel, itemId, path, previousText))
     }
@@ -208,7 +221,23 @@ fun ViewerScreen(
     var current by remember { mutableStateOf<MediaItem?>(null) }
     var menuOpen by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
+    var confirmTrashOpen by remember { mutableStateOf(false) }
+    val confirmTrash by graph.preferences.confirmTrash.collectAsStateWithLifecycle(false)
     var restoreGeneration by remember { mutableIntStateOf(0) }
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val noHandler = stringResource(R.string.no_handler)
+    val editLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        viewModel.refreshAfterEdit()
+    }
+    val setAsLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { }
+    fun openExternal(intent: Intent, refreshAfter: Boolean) {
+        if (!resolvesActivity(context, intent)) {
+            scope.launch { snackbarHostState.showSnackbar(noHandler) }
+            return
+        }
+        if (refreshAfter) editLauncher.launch(intent) else setAsLauncher.launch(intent)
+    }
     FileActionHost(
         prompts = viewModel.actionPrompts,
         snackbarHostState = snackbarHostState,
@@ -224,6 +253,17 @@ fun ViewerScreen(
             onConfirm = {
                 confirmDelete = false
                 deleting?.let { viewModel.delete(it.id) }
+            },
+        )
+    }
+    if (confirmTrashOpen) {
+        val trashing = current
+        TrashConfirmDialog(
+            count = 1,
+            onDismiss = { confirmTrashOpen = false },
+            onConfirm = {
+                confirmTrashOpen = false
+                trashing?.let { viewModel.trash(it.id, trashed = true) }
             },
         )
     }
@@ -294,7 +334,13 @@ fun ViewerScreen(
                     },
                     onClick = {
                         menuOpen = false
-                        item?.let { viewModel.trash(it.id, trashed = !it.isTrashed) }
+                        item?.let {
+                            if (trashNeedsConfirm(confirmTrash, restoring = it.isTrashed)) {
+                                confirmTrashOpen = true
+                            } else {
+                                viewModel.trash(it.id, trashed = !it.isTrashed)
+                            }
+                        }
                     },
                 )
                 DropdownMenuItem(
@@ -311,6 +357,26 @@ fun ViewerScreen(
                         item?.let { viewModel.share(it.id) }
                     },
                 )
+                val setAs = item?.let(::setAsIntent)
+                val edit = item?.let(::editIntent)
+                if (setAs != null) {
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.action_set_as)) },
+                        onClick = {
+                            menuOpen = false
+                            openExternal(setAs, refreshAfter = false)
+                        },
+                    )
+                }
+                if (edit != null) {
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.action_edit)) },
+                        onClick = {
+                            menuOpen = false
+                            openExternal(edit, refreshAfter = true)
+                        },
+                    )
+                }
             }
         },
     )
