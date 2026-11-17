@@ -10,11 +10,13 @@
 package com.akoshreyu.seiri.ui.settings
 
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import com.akoshreyu.seiri.data.AlbumSources
 import com.akoshreyu.seiri.data.UserPreferences
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -31,5 +33,26 @@ class SettingsPreferenceTest {
         assertTrue(preferences.showUntaggedCounts.first())
         preferences.setShowUntaggedCounts(false)
         assertFalse(preferences.showUntaggedCounts.first())
+    }
+
+    @Test
+    fun shortcutVisibilityAndTrashConfirmRoundTrip() = runBlocking {
+        val file = Files.createTempDirectory("seiri-prefs").resolve("seiri.preferences_pb").toFile()
+        val store = PreferenceDataStoreFactory.create(scope = CoroutineScope(Dispatchers.Unconfined)) { file }
+        val preferences = UserPreferences(store)
+        assertFalse(preferences.confirmTrash.first())
+        assertEquals(emptySet<String>(), preferences.hiddenShortcuts.first())
+
+        preferences.setConfirmTrash(true)
+        assertTrue(preferences.confirmTrash.first())
+        preferences.setShortcutHidden(AlbumSources.FAVORITES, true)
+        preferences.setShortcutHidden(AlbumSources.TRASH, true)
+        assertEquals(setOf(AlbumSources.FAVORITES, AlbumSources.TRASH), preferences.hiddenShortcuts.first())
+
+        preferences.setConfirmTrash(false)
+        preferences.setShortcutHidden(AlbumSources.FAVORITES, false)
+        preferences.setShortcutHidden(AlbumSources.TRASH, false)
+        assertFalse(preferences.confirmTrash.first())
+        assertEquals(emptySet<String>(), preferences.hiddenShortcuts.first())
     }
 }

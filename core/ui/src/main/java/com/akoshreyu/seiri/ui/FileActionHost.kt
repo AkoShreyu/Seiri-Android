@@ -199,3 +199,29 @@ fun DeleteConfirmDialog(
         },
     )
 }
+
+/** Trash asks only when the setting is on. Restore never asks. */
+fun trashNeedsConfirm(confirmTrash: Boolean, restoring: Boolean): Boolean = confirmTrash && !restoring
+
+@Composable
+fun TrashConfirmDialog(
+    count: Int,
+    onDismiss: () -> Unit,
+    onConfirm: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.trash_title)) },
+        text = {
+            Text(
+                if (count == 1) stringResource(R.string.trash_one) else stringResource(R.string.trash_body, count),
+            )
+        },
+        confirmButton = {
+            TextButton(onClick = onConfirm) { Text(stringResource(R.string.trash_confirm)) }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_cancel)) }
+        },
+    )
+}

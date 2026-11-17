@@ -99,6 +99,8 @@ import com.akoshreyu.seiri.ui.LocalSeiriGraph
 import com.akoshreyu.seiri.ui.ClearSelectionOnBack
 import com.akoshreyu.seiri.ui.DeleteConfirmDialog
 import com.akoshreyu.seiri.ui.FileActionHost
+import com.akoshreyu.seiri.ui.TrashConfirmDialog
+import com.akoshreyu.seiri.ui.trashNeedsConfirm
 import com.akoshreyu.seiri.ui.MediaGridCell
 import com.akoshreyu.seiri.ui.SelectionBar
 import com.akoshreyu.seiri.ui.displayedBadge
@@ -119,7 +121,8 @@ fun SearchScreen(
     onBack: () -> Unit,
     onOpenItem: (index: Int, scopeKey: String, query: String, sortKey: String) -> Unit,
 ) {
-    val repository = LocalSeiriGraph.current.repository
+    val graph = LocalSeiriGraph.current
+    val repository = graph.repository
     val viewModel: SearchViewModel = viewModel(
         key = "$initialScope:$albumKey:$initialQuery:$initialSort",
         factory = SearchViewModel.factory(repository, albumKey, initialScope, initialQuery, initialSort),
@@ -136,6 +139,8 @@ fun SearchScreen(
     val selection by viewModel.selection.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     var confirmDelete by remember { mutableStateOf(false) }
+    var confirmTrashOpen by remember { mutableStateOf(false) }
+    val confirmTrash by graph.preferences.confirmTrash.collectAsStateWithLifecycle(false)
     FileActionHost(
         prompts = viewModel.actionPrompts,
         snackbarHostState = snackbarHostState,
@@ -150,6 +155,16 @@ fun SearchScreen(
             onConfirm = {
                 confirmDelete = false
                 viewModel.deleteSelection()
+            },
+        )
+    }
+    if (confirmTrashOpen) {
+        TrashConfirmDialog(
+            count = selection.ids.size.coerceAtLeast(1),
+            onDismiss = { confirmTrashOpen = false },
+            onConfirm = {
+                confirmTrashOpen = false
+                viewModel.trashSelection()
             },
         )
     }
@@ -203,7 +218,13 @@ fun SearchScreen(
         onRename = if (selection.ids.size == 1) viewModel::requestRename else null,
         onMove = viewModel::requestMove,
         onCopy = viewModel::requestCopy,
-        onTrash = viewModel::trashSelection,
+        onTrash = {
+            if (trashNeedsConfirm(confirmTrash, restoring = scope is SearchScope.Trash)) {
+                confirmTrashOpen = true
+            } else {
+                viewModel.trashSelection()
+            }
+        },
         onDelete = { confirmDelete = true },
         onShare = viewModel::shareSelection,
         onOpenItem = { indexInGrid ->

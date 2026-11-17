@@ -40,6 +40,10 @@
     <string name="delete_body">Delete %1$d items and their tag files? This cannot be undone.</string>
     <string name="delete_one">Delete this item and its tag file? This cannot be undone.</string>
     <string name="delete_confirm">Delete</string>
+    <string name="trash_title">Move to trash?</string>
+    <string name="trash_one">Move this item to trash?</string>
+    <string name="trash_body">Move %1$d items to trash?</string>
+    <string name="trash_confirm">Move to trash</string>
     <string name="action_cancel">Cancel</string>
     <plurals name="selection_count">
         <item quantity="one">%d selected</item>

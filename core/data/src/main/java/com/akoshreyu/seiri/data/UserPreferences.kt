@@ -48,6 +48,18 @@ class UserPreferences private constructor(
         dataStore.data.map { it[SHOW_UNTAGGED] == true }.distinctUntilChanged()
     }
 
+    /** Built-in home cards to hide. Missing or empty means All, Favorites, and Trash are shown. */
+    val hiddenShortcuts: Flow<Set<String>> by lazy {
+        dataStore.data
+            .map { prefs -> prefs[HIDDEN_SHORTCUTS].orEmpty().intersect(SHORTCUT_KEYS) }
+            .distinctUntilChanged()
+    }
+
+    /** Missing means trash runs immediately. */
+    val confirmTrash: Flow<Boolean> by lazy {
+        dataStore.data.map { it[CONFIRM_TRASH] == true }.distinctUntilChanged()
+    }
+
     suspend fun currentLibraryPrefs(): LibraryPrefs = dataStore.data.first().toLibraryPrefs()
 
     suspend fun isInitialIndexComplete(): Boolean = dataStore.data.first()[INDEX_COMPLETE] == true
@@ -61,6 +73,22 @@ class UserPreferences private constructor(
     suspend fun setShowUntaggedCounts(show: Boolean) {
         dataStore.edit { prefs ->
             if (show) prefs[SHOW_UNTAGGED] = true else prefs.remove(SHOW_UNTAGGED)
+        }
+    }
+
+    suspend fun setConfirmTrash(confirm: Boolean) {
+        dataStore.edit { prefs ->
+            if (confirm) prefs[CONFIRM_TRASH] = true else prefs.remove(CONFIRM_TRASH)
+        }
+    }
+
+    /** [key] is [AlbumSources.ALL], [AlbumSources.FAVORITES], or [AlbumSources.TRASH]. */
+    suspend fun setShortcutHidden(key: String, hidden: Boolean) {
+        if (key !in SHORTCUT_KEYS) return
+        dataStore.edit { prefs ->
+            val current = prefs[HIDDEN_SHORTCUTS].orEmpty().intersect(SHORTCUT_KEYS).toMutableSet()
+            if (hidden) current.add(key) else current.remove(key)
+            if (current.isEmpty()) prefs.remove(HIDDEN_SHORTCUTS) else prefs[HIDDEN_SHORTCUTS] = current
         }
     }
 
@@ -129,6 +157,9 @@ class UserPreferences private constructor(
         val HIDDEN_KEY = stringSetPreferencesKey("hidden_folders")
         val PINNED_KEY = stringPreferencesKey("pinned_albums")
         val SHOW_UNTAGGED = booleanPreferencesKey("show_untagged_counts")
+        val CONFIRM_TRASH = booleanPreferencesKey("confirm_trash")
+        val HIDDEN_SHORTCUTS = stringSetPreferencesKey("hidden_shortcuts")
         val INDEX_COMPLETE = booleanPreferencesKey("initial_index_complete")
+        val SHORTCUT_KEYS = setOf(AlbumSources.ALL, AlbumSources.FAVORITES, AlbumSources.TRASH)
     }
 }

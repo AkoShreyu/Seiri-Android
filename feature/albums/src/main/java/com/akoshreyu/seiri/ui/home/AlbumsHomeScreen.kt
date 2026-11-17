@@ -47,7 +47,9 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.pluralStringResource
@@ -81,8 +83,10 @@ import com.akoshreyu.seiri.ui.LocalSeiriGraph
 import com.akoshreyu.seiri.ui.MediaThumbnail
 import com.akoshreyu.seiri.ui.R as UiR
 import com.akoshreyu.seiri.ui.SeiriShare
+import com.akoshreyu.seiri.ui.TrashConfirmDialog
 import com.akoshreyu.seiri.ui.sharedTransitionKey
 import com.akoshreyu.seiri.ui.text
+import com.akoshreyu.seiri.ui.trashNeedsConfirm
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.asStateFlow
@@ -123,9 +127,12 @@ class AlbumsViewModel(
         repository.indexStatus,
         repository.untaggedCounts,
         repository.refreshing,
-        preferences.showUntaggedCounts,
-    ) { browse, status, untagged, refreshing, showUntagged ->
-        mapLibrary(browse, status, untagged).copy(
+        combine(preferences.showUntaggedCounts, preferences.hiddenShortcuts) { showUntagged, hidden ->
+            showUntagged to hidden
+        },
+    ) { browse, status, untagged, refreshing, prefs ->
+        val (showUntagged, hidden) = prefs
+        mapLibrary(browse, status, untagged, hidden).copy(
             showUntaggedCounts = showUntagged,
             refreshing = refreshing,
         )
@@ -209,6 +216,8 @@ fun AlbumsHomeScreen(
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val selection by viewModel.selection.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
+    var confirmTrashOpen by remember { mutableStateOf(false) }
+    val confirmTrash by graph.preferences.confirmTrash.collectAsStateWithLifecycle(false)
     FileActionHost(
         prompts = viewModel.actionPrompts,
         snackbarHostState = snackbarHostState,
@@ -217,6 +226,16 @@ fun AlbumsHomeScreen(
         onRelocate = viewModel::relocate,
         onAlbumRename = viewModel::renameAlbum,
     )
+    if (confirmTrashOpen) {
+        TrashConfirmDialog(
+            count = selection.paths.size.coerceAtLeast(1),
+            onDismiss = { confirmTrashOpen = false },
+            onConfirm = {
+                confirmTrashOpen = false
+                viewModel.trashSelection()
+            },
+        )
+    }
     AlbumsHomeContent(
         state = state,
         selection = selection,
@@ -230,7 +249,13 @@ fun AlbumsHomeScreen(
         onMove = viewModel::requestMove,
         onCopy = viewModel::requestCopy,
         onRename = if (selection.paths.size == 1) viewModel::requestRename else null,
-        onTrash = viewModel::trashSelection,
+        onTrash = {
+            if (trashNeedsConfirm(confirmTrash, restoring = false)) {
+                confirmTrashOpen = true
+            } else {
+                viewModel.trashSelection()
+            }
+        },
         onPin = viewModel::pinSelection,
         onHide = viewModel::hideSelection,
         onOpenHiddenFolders = onOpenHiddenFolders,

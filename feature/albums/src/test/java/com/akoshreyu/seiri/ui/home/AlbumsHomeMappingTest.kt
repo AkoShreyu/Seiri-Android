@@ -14,8 +14,10 @@ import com.akoshreyu.seiri.data.AlbumSources
 import com.akoshreyu.seiri.data.IndexStatus
 import com.akoshreyu.seiri.data.LibraryBrowse
 import com.akoshreyu.seiri.data.MediaItem
+import com.akoshreyu.seiri.ui.SeiriShare
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -47,6 +49,41 @@ class AlbumsHomeMappingTest {
         assertEquals(500, state.shortcuts.first { it.key == AlbumSources.ALL }.count)
         assertEquals(cover.id, state.albums.single().cover.id)
         assertEquals(4, state.albums.single().untaggedCount)
+    }
+
+    @Test
+    fun defaultShortcutsStayAndHidingFavoritesKeepsThePinnedFolder() {
+        val cover = item(id = 3, path = "/storage/emulated/0/Pictures/Pinned/a.jpg")
+        val pinned = Album(path = "/storage/emulated/0/Pictures/Pinned", name = "Pinned", count = 2, cover = cover)
+        val other = Album(
+            path = "/storage/emulated/0/Pictures/Other",
+            name = "Other",
+            count = 1,
+            cover = item(id = 4, path = "/storage/emulated/0/Pictures/Other/b.jpg"),
+        )
+        val browse = LibraryBrowse(
+            loading = false,
+            allCount = 3,
+            favoritesCount = 1,
+            trashCount = 0,
+            albums = listOf(pinned, other),
+            pinnedPaths = listOf(pinned.path),
+        )
+        val shown = mapLibrary(browse)
+        assertEquals(
+            listOf(AlbumSources.ALL, AlbumSources.FAVORITES, AlbumSources.TRASH, AlbumSources.folder(pinned.path)),
+            shown.shortcuts.map { it.key },
+        )
+
+        val hidden = mapLibrary(browse, hiddenShortcuts = setOf(AlbumSources.FAVORITES))
+        assertEquals(
+            listOf(AlbumSources.ALL, AlbumSources.TRASH, AlbumSources.folder(pinned.path)),
+            hidden.shortcuts.map { it.key },
+        )
+        assertEquals(listOf(pinned.path, other.path), hidden.albums.map { it.path })
+        val shortcutKeys = hidden.shortcuts.map { it.key }.toSet()
+        assertNull(folderCardShareKey(pinned.path, shortcutKeys))
+        assertEquals(SeiriShare.album(AlbumSources.folder(other.path)), folderCardShareKey(other.path, shortcutKeys))
     }
 
     private fun item(id: Long, path: String) = MediaItem(

@@ -6,4 +6,8 @@
     <string name="settings_title">Settings</string>
     <string name="settings_untagged">Show untagged counts</string>
     <string name="settings_untagged_detail">Show how many items in each album have no tag file.</string>
+    <string name="settings_section_library">Library</string>
+    <string name="settings_confirm_trash">Confirm before trash</string>
+    <string name="settings_confirm_trash_detail">Ask before moving a selection to trash.</string>
+    <string name="settings_section_shortcuts">Shortcuts</string>
 </resources>

@@ -20,12 +20,19 @@ internal fun mapLibrary(
     browse: LibraryBrowse,
     indexStatus: IndexStatus = IndexStatus.Idle,
     untagged: Map<String, Int> = emptyMap(),
+    hiddenShortcuts: Set<String> = emptySet(),
 ): AlbumsHomeUiState {
     val albums = applyUntagged(browse.albums, untagged)
     val shortcuts = buildList {
-        add(ShortcutUi(AlbumSources.ALL, AlbumTitle.All, browse.allCount, browse.allCover))
-        add(ShortcutUi(AlbumSources.FAVORITES, AlbumTitle.Favorites, browse.favoritesCount, browse.favoritesCover))
-        add(ShortcutUi(AlbumSources.TRASH, AlbumTitle.Trash, browse.trashCount, browse.trashCover))
+        if (AlbumSources.ALL !in hiddenShortcuts) {
+            add(ShortcutUi(AlbumSources.ALL, AlbumTitle.All, browse.allCount, browse.allCover))
+        }
+        if (AlbumSources.FAVORITES !in hiddenShortcuts) {
+            add(ShortcutUi(AlbumSources.FAVORITES, AlbumTitle.Favorites, browse.favoritesCount, browse.favoritesCover))
+        }
+        if (AlbumSources.TRASH !in hiddenShortcuts) {
+            add(ShortcutUi(AlbumSources.TRASH, AlbumTitle.Trash, browse.trashCount, browse.trashCover))
+        }
         for (path in browse.pinnedPaths) {
             val album = albums.find { it.path == path } ?: continue
             add(ShortcutUi(AlbumSources.folder(album.path), AlbumTitle.Folder(album.name), album.count, album.cover))

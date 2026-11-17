@@ -78,6 +78,8 @@ import com.akoshreyu.seiri.tags.search.SearchScope
 import com.akoshreyu.seiri.ui.ClearSelectionOnBack
 import com.akoshreyu.seiri.ui.DeleteConfirmDialog
 import com.akoshreyu.seiri.ui.FileActionHost
+import com.akoshreyu.seiri.ui.TrashConfirmDialog
+import com.akoshreyu.seiri.ui.trashNeedsConfirm
 import com.akoshreyu.seiri.ui.LocalSeiriGraph
 import com.akoshreyu.seiri.ui.MediaGridCell
 import com.akoshreyu.seiri.ui.MediaThumbnail
@@ -229,6 +231,8 @@ fun AlbumScreen(
     val selection by viewModel.selection.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     var confirmDelete by remember { mutableStateOf(false) }
+    var confirmTrashOpen by remember { mutableStateOf(false) }
+    val confirmTrash by graph.preferences.confirmTrash.collectAsStateWithLifecycle(false)
     FileActionHost(
         prompts = viewModel.actionPrompts,
         snackbarHostState = snackbarHostState,
@@ -243,6 +247,16 @@ fun AlbumScreen(
             onConfirm = {
                 confirmDelete = false
                 viewModel.deleteSelection()
+            },
+        )
+    }
+    if (confirmTrashOpen) {
+        TrashConfirmDialog(
+            count = selection.ids.size.coerceAtLeast(1),
+            onDismiss = { confirmTrashOpen = false },
+            onConfirm = {
+                confirmTrashOpen = false
+                viewModel.trashSelection()
             },
         )
     }
@@ -266,7 +280,13 @@ fun AlbumScreen(
         onRename = if (selection.ids.size == 1) viewModel::requestRename else null,
         onMove = viewModel::requestMove,
         onCopy = viewModel::requestCopy,
-        onTrash = viewModel::trashSelection,
+        onTrash = {
+            if (trashNeedsConfirm(confirmTrash, restoring = viewModel.inTrash)) {
+                confirmTrashOpen = true
+            } else {
+                viewModel.trashSelection()
+            }
+        },
         onDelete = { confirmDelete = true },
         onShare = viewModel::shareSelection,
     )
