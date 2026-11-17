@@ -21,6 +21,7 @@ import android.graphics.drawable.Icon
 import android.util.Rational
 import androidx.activity.ComponentActivity
 import androidx.annotation.OptIn
+import androidx.compose.animation.EnterExitState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -70,6 +71,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.compose.ContentFrame
 import com.akoshreyu.seiri.data.MediaItem
+import com.akoshreyu.seiri.ui.LocalNavAnimatedVisibilityScope
 import com.akoshreyu.seiri.viewer.R
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -245,15 +247,22 @@ internal fun VideoPage(
     modifier: Modifier = Modifier,
     thumbnail: @Composable (MediaItem, Modifier, String?) -> Unit,
 ) {
+    // Pop target, not isRunning: the enter transition must keep the surface so the
+    // first frame can land. SurfaceView does not draw in the shared-element overlay.
+    val popping = LocalNavAnimatedVisibilityScope.current
+        ?.transition
+        ?.targetState == EnterExitState.PostExit
     Box(modifier) {
         thumbnail(item, Modifier.fillMaxSize(), shareKey)
-        // Stays composed for the whole video page, including the shutter. Removing it
-        // while the player prepares means the first frame never arrives.
-        ContentFrame(
-            player = player,
-            modifier = Modifier.fillMaxSize(),
-            contentScale = ContentScale.Fit,
-        )
+        if (!popping) {
+            // Stays composed for the settled video page, shutter included. Removing it
+            // while the player prepares means the first frame never arrives.
+            ContentFrame(
+                player = player,
+                modifier = Modifier.fillMaxSize(),
+                contentScale = ContentScale.Fit,
+            )
+        }
         Box(
             Modifier
                 .fillMaxSize()
