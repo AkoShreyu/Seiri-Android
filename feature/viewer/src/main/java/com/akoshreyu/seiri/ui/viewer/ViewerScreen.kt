@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.MoreVert
@@ -50,6 +51,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -58,10 +60,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
@@ -523,10 +528,18 @@ fun ViewerContent(
     BindViewerPlayback(player, pageItem, pageSettled)
     val inPip = rememberViewerPictureInPicture(player, pageItem, pageSettled)
     val showChrome = chromeVisible && !inPip
+    var userZoom by remember { mutableFloatStateOf(1f) }
+    LaunchedEffect(pagerState.currentPage) { userZoom = 1f }
+    val atFit = isAtFit(userZoom)
+    var pointerCount by remember { mutableIntStateOf(0) }
+    var dismissPose by remember { mutableStateOf(DismissPoseRest) }
+    var dismissing by remember { mutableStateOf(false) }
+    var screenHeightPx by remember { mutableFloatStateOf(0f) }
     SideEffect { onPageItem(pageItem) }
     ViewerScaffold(
         title = pageItem.displayName,
         showChrome = showChrome,
+        chromeAlpha = dismissPose.chrome,
         snackbarHostState = snackbarHostState,
         onBack = onBack,
         onInfo = onInfo?.let { callback -> { callback(pageItem) } },
@@ -537,25 +550,54 @@ fun ViewerContent(
         Box(
             Modifier
                 .fillMaxSize()
-                .background(Color.Black),
+                .background(Color.Black)
+                .onSizeChanged { screenHeightPx = it.height.toFloat() }
+                .trackPointerCount { pointerCount = it }
+                .filmstripGesture(
+                    enabled = atFit && !inPip,
+                    screenHeightPx = screenHeightPx,
+                    openInfo = onInfo?.let { callback -> { callback(pageItem) } },
+                    onPose = { dismissPose = it },
+                    onDragActive = { dismissing = it },
+                    onClose = onBack,
+                ),
         ) {
-            HorizontalPager(
-                state = pagerState,
-                modifier = Modifier.fillMaxSize(),
-            ) { page ->
-                val item = items[page]
-                val shareKey = if (page == pagerState.currentPage) SeiriShare.media(item.id) else null
-                if (item.isVideo) {
-                    VideoPage(
-                        item = item,
-                        player = if (page == pagerState.currentPage) player else null,
-                        shareKey = shareKey,
-                        onToggleChrome = onToggleChrome,
-                        modifier = Modifier.fillMaxSize(),
-                        thumbnail = thumbnail,
-                    )
-                } else {
-                    image(item, Modifier.fillMaxSize(), shareKey, onToggleChrome)
+            CompositionLocalProvider(LocalViewerUserZoom provides { reported -> userZoom = reported }) {
+                HorizontalPager(
+                    state = pagerState,
+                    pageSpacing = ViewerMotion.PAGE_GAP_DP.dp,
+                    userScrollEnabled = atFit && pointerCount < 2 && !dismissing,
+                    flingBehavior = viewerPagerFlingBehavior(pagerState),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .then(
+                            if (dismissPose == DismissPoseRest) {
+                                Modifier
+                            } else {
+                                Modifier.graphicsLayer {
+                                    scaleX = dismissPose.scale
+                                    scaleY = dismissPose.scale
+                                    translationX = dismissPose.translationX
+                                    translationY = dismissPose.translationY
+                                    alpha = dismissPose.alpha
+                                }
+                            },
+                        ),
+                ) { page ->
+                    val item = items[page]
+                    val shareKey = if (page == pagerState.currentPage) SeiriShare.media(item.id) else null
+                    if (item.isVideo) {
+                        VideoPage(
+                            item = item,
+                            player = if (page == pagerState.currentPage) player else null,
+                            shareKey = shareKey,
+                            onToggleChrome = onToggleChrome,
+                            modifier = Modifier.fillMaxSize(),
+                            thumbnail = thumbnail,
+                        )
+                    } else {
+                        image(item, Modifier.fillMaxSize(), shareKey, onToggleChrome)
+                    }
                 }
             }
             if (showChrome && pageItem.isVideo) {
@@ -575,6 +617,7 @@ private fun ViewerScaffold(
     snackbarHostState: SnackbarHostState,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
+    chromeAlpha: Float = 1f,
     onInfo: (() -> Unit)? = null,
     onMore: (() -> Unit)? = null,
     moreMenu: @Composable () -> Unit = {},
@@ -587,6 +630,12 @@ private fun ViewerScaffold(
         snackbarHost = { SnackbarHost(snackbarHostState, Modifier.navigationBarsPadding()) },
         topBar = {
             if (showChrome) {
+                val barModifier = if (chromeAlpha < 0.999f) {
+                    Modifier.graphicsLayer { alpha = chromeAlpha.coerceIn(0f, 1f) }
+                } else {
+                    Modifier
+                }
+                Box(Modifier.fillMaxWidth().then(barModifier)) {
                 TopAppBar(
                     title = {
                         Text(
@@ -632,6 +681,7 @@ private fun ViewerScaffold(
                         navigationIconContentColor = Color.White,
                     ),
                 )
+                }
             }
         },
         content = content,

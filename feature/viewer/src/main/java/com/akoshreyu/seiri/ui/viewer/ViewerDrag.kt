@@ -1,0 +1,211 @@
+/*
+ * Copyright (C) 2026 AkoShreyu
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ */
+
+package com.akoshreyu.seiri.ui.viewer
+
+import android.view.HapticFeedbackConstants
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.LinearOutSlowInEasing
+import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.input.pointer.util.addPointerInputChange
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.util.fastFirstOrNull
+import kotlin.coroutines.cancellation.CancellationException
+import kotlin.math.abs
+import kotlin.math.hypot
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
+
+internal data class DismissPose(
+    val translationX: Float = 0f,
+    val translationY: Float = 0f,
+    val scale: Float = 1f,
+    val alpha: Float = 1f,
+    val chrome: Float = 1f,
+)
+
+internal val DismissPoseRest = DismissPose()
+
+private const val MODE_NONE = 0
+private const val MODE_DISMISS = 1
+private const val MODE_INFO = 2
+
+/**
+ * One-finger drag down at fit dismisses. A drag within 30° of straight up opens info.
+ * A second finger and a mouse pointer are ignored. Horizontal drags are left for the pager.
+ */
+@Composable
+internal fun Modifier.filmstripGesture(
+    enabled: Boolean,
+    screenHeightPx: Float,
+    openInfo: (() -> Unit)?,
+    onPose: (DismissPose) -> Unit,
+    onDragActive: (Boolean) -> Unit,
+    onClose: () -> Unit,
+): Modifier {
+    if (!enabled) return this
+    val view = LocalView.current
+    val density = LocalDensity.current
+    val distancePx = with(density) { ViewerMotion.DISMISS_DISTANCE_DP.dp.toPx() }
+    val poseSink = rememberUpdatedState(onPose)
+    val activeSink = rememberUpdatedState(onDragActive)
+    val closeSink = rememberUpdatedState(onClose)
+    val infoSink = rememberUpdatedState(openInfo)
+    return pointerInput(distancePx, screenHeightPx) {
+        val slop = viewConfiguration.touchSlop
+        val input = this
+        coroutineScope {
+        val scope = this
+        input.awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+            if (down.type == PointerType.Mouse) return@awaitEachGesture
+            val origin = down.position
+            val tracker = VelocityTracker()
+            tracker.addPointerInputChange(down)
+            var mode = MODE_NONE
+            var dx = 0f
+            var dy = 0f
+            var pose = DismissPoseRest
+            try {
+                while (true) {
+                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                    if (event.changes.count { it.pressed } >= 2) {
+                        if (mode == MODE_DISMISS) {
+                            val start = pose
+                            scope.launch {
+                                settleDismiss(start, dismissSettle(0f, 0f, screenHeightPx), poseSink.value)
+                                activeSink.value(false)
+                            }
+                        }
+                        return@awaitEachGesture
+                    }
+                    val change = event.changes.fastFirstOrNull { it.id == down.id } ?: break
+                    tracker.addPointerInputChange(change)
+                    dx = change.position.x - origin.x
+                    dy = change.position.y - origin.y
+                    if (!change.pressed) break
+                    if (mode == MODE_NONE && hypot(dx, dy) >= slop) {
+                        mode = when {
+                            dy > 0f && abs(dy) > abs(dx) -> {
+                                view.performHapticFeedback(HapticFeedbackConstants.TOGGLE_ON)
+                                activeSink.value(true)
+                                MODE_DISMISS
+                            }
+                            infoSink.value != null &&
+                                openingDragAccepted(
+                                    dx, dy, pastSlop = true, atFit = true, pointerCount = 1,
+                                ) -> MODE_INFO
+                            else -> return@awaitEachGesture
+                        }
+                    }
+                    if (mode == MODE_DISMISS || mode == MODE_INFO) change.consume()
+                    if (mode == MODE_DISMISS) {
+                        val travel = dismissTravel(hypot(dx, dy), distancePx)
+                        pose = DismissPose(
+                            translationX = dx,
+                            translationY = dy,
+                            scale = dismissScale(travel),
+                            alpha = 1f,
+                            chrome = dismissChrome(travel),
+                        )
+                        poseSink.value(pose)
+                    }
+                }
+                when (mode) {
+                    MODE_DISMISS -> {
+                        val start = pose
+                        val settle = dismissSettle(
+                            t = dismissTravel(hypot(dx, dy), distancePx),
+                            velocityYPxPerSec = tracker.calculateVelocity().y,
+                            screenHeightPx = screenHeightPx,
+                        )
+                        scope.launch {
+                            settleDismiss(start, settle, poseSink.value)
+                            activeSink.value(false)
+                            if (settle.dismiss) {
+                                // Fitted again, then the shared shrink is the exit.
+                                poseSink.value(DismissPoseRest)
+                                closeSink.value()
+                            }
+                        }
+                    }
+                    MODE_INFO -> {
+                        if (openingDragAccepted(dx, dy, pastSlop = true, atFit = true, pointerCount = 1)) {
+                            infoSink.value?.invoke()
+                        }
+                    }
+                }
+            } catch (cancelled: CancellationException) {
+                if (mode == MODE_DISMISS) {
+                    poseSink.value(DismissPoseRest)
+                    activeSink.value(false)
+                }
+                throw cancelled
+            }
+        }
+        }
+    }
+}
+
+private suspend fun settleDismiss(
+    start: DismissPose,
+    settle: DismissSettle,
+    onPose: (DismissPose) -> Unit,
+) {
+    val easing = when (settle.easing) {
+        DismissEasing.LinearOutSlowIn -> LinearOutSlowInEasing::transform
+        DismissEasing.FastOutSlowIn -> FastOutSlowInEasing::transform
+    }
+    animate(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = tween(durationMillis = ViewerMotion.DISMISS_SETTLE_MS, easing = LinearEasing),
+    ) { progress, _ ->
+        onPose(
+            DismissPose(
+                translationX = dismissSpatial(progress, start.translationX, settle.translationX, easing),
+                translationY = dismissSpatial(progress, start.translationY, settle.translationY, easing),
+                scale = dismissSpatial(progress, start.scale, settle.scale, easing),
+                alpha = dismissLinear(progress, start.alpha, settle.alpha),
+                chrome = dismissLinear(progress, start.chrome, settle.chrome),
+            ),
+        )
+    }
+}
+
+@Composable
+internal fun Modifier.trackPointerCount(onCount: (Int) -> Unit): Modifier {
+    val sink = rememberUpdatedState(onCount)
+    return pointerInput(Unit) {
+        awaitPointerEventScope {
+            var last = -1
+            while (true) {
+                val event = awaitPointerEvent(PointerEventPass.Initial)
+                val count = event.changes.count { it.pressed }
+                if (count != last) {
+                    last = count
+                    sink.value(count)
+                }
+            }
+        }
+    }
+}

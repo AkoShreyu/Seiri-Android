@@ -9,27 +9,43 @@
 
 package com.akoshreyu.seiri.ui.viewer
 
+import android.view.HapticFeedbackConstants
+import androidx.compose.animation.core.Easing
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.SnapSpec
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
 import coil3.compose.rememberAsyncImagePainter
 import com.akoshreyu.seiri.data.MediaItem
 import com.akoshreyu.seiri.ui.LocalNavAnimatedVisibilityScope
@@ -39,8 +55,21 @@ import com.akoshreyu.seiri.ui.clipImageRect
 import com.akoshreyu.seiri.ui.sharedTransitionKey
 import com.akoshreyu.seiri.ui.viewerImageRequest
 import com.akoshreyu.seiri.ui.visibleImageRect
+import me.saket.telephoto.zoomable.DoubleClickToZoomListener
+import me.saket.telephoto.zoomable.DynamicZoomSpec
+import me.saket.telephoto.zoomable.OverzoomEffect
+import me.saket.telephoto.zoomable.ZoomLimit
+import me.saket.telephoto.zoomable.ZoomSpec
 import me.saket.telephoto.zoomable.coil3.ZoomableAsyncImage
 import me.saket.telephoto.zoomable.rememberZoomableImageState
+import me.saket.telephoto.zoomable.rememberZoomableState
+import kotlin.math.abs
+import kotlin.math.max
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
+
+/** The current page reports its fitted-scale multiplier here. 1 is fit. */
+internal val LocalViewerUserZoom = compositionLocalOf<((Float) -> Unit)?> { null }
 
 /**
  * Full-page zoom gestures, with the shared element sized to the pixels on screen.
@@ -54,12 +83,104 @@ internal fun ZoomablePhoto(
     shareKey: String?,
     onClick: () -> Unit,
 ) {
-    val imageState = rememberZoomableImageState()
-    val zoomState = imageState.zoomableState
+    val context = LocalContext.current
+    val density = LocalDensity.current
+    val view = LocalView.current
+    val dpi = LocalResources.current.displayMetrics.densityDpi
+    val media = rememberUpdatedState(item)
+    val zoomSpec = remember(dpi) {
+        DynamicZoomSpec { inputs ->
+            val current = media.value
+            val imageW = if (current.width > 0) current.width.toFloat() else inputs.unscaledContentSize.width
+            val imageH = if (current.height > 0) current.height.toFloat() else inputs.unscaledContentSize.height
+            val viewW = inputs.paddedViewportBounds.width
+            val viewH = inputs.paddedViewportBounds.height
+            val unscaledW = inputs.unscaledContentSize.width
+            val base = if (unscaledW > 0f) inputs.scaledContentBounds.width / unscaledW else 1f
+            val fill = fillUserZoom(imageW, imageH, viewW, viewH)
+            val maxUser = maxUserZoom(imageW, viewW, dpi, fill)
+            ZoomSpec(
+                maximum = ZoomLimit(telephotoMaxFactor(maxUser, base), OverzoomEffect.Disabled),
+                minimum = ZoomLimit(1f, OverzoomEffect.Disabled),
+            )
+        }
+    }
+    val zoomableState = rememberZoomableState(zoomSpec = zoomSpec)
+    val imageState = rememberZoomableImageState(zoomableState)
     var viewport by remember { mutableStateOf(IntSize.Zero) }
+    val viewportState = rememberUpdatedState(viewport)
+    val reportZoom = LocalViewerUserZoom.current
+    val shareKeyState = rememberUpdatedState(shareKey)
+    var latched by remember { mutableStateOf(false) }
+    val latchedState = rememberUpdatedState(latched)
+    val enterOutPx = with(density) { ViewerMotion.SNAP_ENTER_OUT_DP.dp.toPx() }
+    val enterInPx = with(density) { ViewerMotion.SNAP_ENTER_IN_DP.dp.toPx() }
+    val stickPx = with(density) { ViewerMotion.SNAP_STICK_DP.dp.toPx() }
+    val doubleTap = remember {
+        DoubleClickToZoomListener { state, centroid ->
+            val transformation = state.contentTransformation
+            if (!transformation.isSpecified) return@DoubleClickToZoomListener
+            val startUser = transformation.scaleMetadata.userZoom
+            val initial = transformation.scaleMetadata.initialScale
+            val initialMax = max(initial.scaleX, initial.scaleY)
+            if (initialMax <= 0f) return@DoubleClickToZoomListener
+            val size = viewportState.value
+            val current = media.value
+            val targetUser = doubleTapUserZoom(
+                userZoom = startUser,
+                imageWidthPx = current.width.toFloat(),
+                imageHeightPx = current.height.toFloat(),
+                viewWidthPx = size.width.toFloat(),
+                viewHeightPx = size.height.toFloat(),
+            )
+            val easing = Easing { t ->
+                reciprocalLerpFraction(startUser, targetUser, FastOutSlowInEasing.transform(t))
+            }
+            state.zoomTo(
+                zoomFactor = initialMax * targetUser,
+                centroid = centroid,
+                animationSpec = tween(durationMillis = ViewerMotion.DOUBLE_TAP_MS, easing = easing),
+            )
+        }
+    }
+    LaunchedEffect(zoomableState, enterOutPx, enterInPx, stickPx) {
+        var previous: Float? = null
+        snapshotFlow {
+            val transformation = zoomableState.contentTransformation
+            if (!transformation.isSpecified) null else transformation.scaleMetadata.userZoom
+        }.collect { zoom ->
+            if (zoom == null) return@collect
+            if (shareKeyState.value != null) reportZoom?.invoke(zoom)
+            val prior = previous
+            previous = zoom
+            val size = viewportState.value
+            val current = media.value
+            val longSide = fittedLongSidePx(
+                current.width.toFloat(),
+                current.height.toFloat(),
+                size.width.toFloat(),
+                size.height.toFloat(),
+            )
+            val snap = magneticSnap(zoom, longSide, latched, enterOutPx, enterInPx, stickPx)
+            latched = snap.latched
+            if (prior != null) {
+                val viewW = size.width.toFloat()
+                val fill = fillUserZoom(
+                    current.width.toFloat(),
+                    current.height.toFloat(),
+                    viewW,
+                    size.height.toFloat(),
+                )
+                val cap = maxUserZoom(current.width.toFloat(), viewW, dpi, fill)
+                if (crossedZoomStop(prior, zoom, 1f) || crossedZoomStop(prior, zoom, cap)) {
+                    view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                }
+            }
+        }
+    }
     val running = LocalNavAnimatedVisibilityScope.current?.transition?.isRunning == true
     @Suppress("DEPRECATION")
-    val transformed = zoomState.transformedContentBounds
+    val transformed = zoomableState.transformedContentBounds
     val live = photoRect(item, viewport, transformed)
     var frozen by remember(item.id) { mutableStateOf<VisibleImageRect?>(null) }
     SideEffect {
@@ -70,11 +191,37 @@ internal fun ZoomablePhoto(
         }
     }
     val rect = if (running) frozen ?: live else live
-    Box(modifier.onSizeChanged { viewport = it }) {
+    Box(
+        modifier
+            .onSizeChanged { viewport = it }
+            .pointerInput(zoomableState) {
+                val input = this
+                coroutineScope {
+                    val scope = this
+                    input.awaitEachGesture {
+                        awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                        while (true) {
+                            val event = awaitPointerEvent(PointerEventPass.Initial)
+                            if (event.changes.none { it.pressed }) break
+                        }
+                        if (!latchedState.value || zoomableState.isAnimationRunning) return@awaitEachGesture
+                        val transformation = zoomableState.contentTransformation
+                        if (!transformation.isSpecified) return@awaitEachGesture
+                        val user = transformation.scaleMetadata.userZoom
+                        if (abs(user - 1f) <= ViewerMotion.FIT_EPSILON) return@awaitEachGesture
+                        val initial = transformation.scaleMetadata.initialScale
+                        val initialMax = max(initial.scaleX, initial.scaleY)
+                        if (initialMax <= 0f) return@awaitEachGesture
+                        scope.launch {
+                            zoomableState.zoomTo(zoomFactor = initialMax, animationSpec = SnapSpec())
+                        }
+                    }
+                }
+            },
+    ) {
         if (rect != null && rect.width > 1f && rect.height > 1f) {
             SharedPhotoFrame(item, rect, shareKey)
         }
-        val context = LocalContext.current
         val request = remember(item.id, item.dateModifiedMillis, item.contentUri) {
             viewerImageRequest(context, item)
         }
@@ -88,6 +235,7 @@ internal fun ZoomablePhoto(
             state = imageState,
             contentScale = ContentScale.Fit,
             onClick = { onClick() },
+            onDoubleClick = doubleTap,
         )
     }
 }

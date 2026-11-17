@@ -18,10 +18,10 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -33,14 +33,13 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.foundation.ScrollState
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -343,12 +342,12 @@ fun TagInfoSheet(
         }
     }
     val context = LocalContext.current
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
-        Box {
+    InfoSheetHost(onDismiss = onDismiss) { scrollState ->
+        Box(Modifier.fillMaxSize()) {
             TagInfoContent(
                 item = item,
                 state = state,
+                scrollState = scrollState,
                 onQueryChange = viewModel::onQueryChange,
                 onCommit = viewModel::commit,
                 onSuggestion = viewModel::addSuggestion,
@@ -356,6 +355,7 @@ fun TagInfoSheet(
                 onCreate = viewModel::create,
                 onCopy = { copyTag(context, it) },
                 onSearchTag = onSearchTag,
+                modifier = Modifier.fillMaxSize(),
             )
             SnackbarHost(
                 hostState = snackbarHostState,
@@ -371,6 +371,7 @@ fun TagInfoSheet(
 private fun TagInfoContent(
     item: MediaItem,
     state: TagSheetUiState,
+    scrollState: ScrollState,
     onQueryChange: (String) -> Unit,
     onCommit: () -> Unit,
     onSuggestion: (String, String) -> Unit,
@@ -378,14 +379,16 @@ private fun TagInfoContent(
     onCreate: (String) -> Unit,
     onCopy: (String) -> Unit,
     onSearchTag: (category: String, name: String, everywhere: Boolean) -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     var pending by remember { mutableStateOf<Pair<String, String>?>(null) }
     var pickingRating by remember { mutableStateOf(false) }
     Column(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 24.dp)
+            .verticalScroll(scrollState)
+            .padding(horizontal = ViewerMotion.SHEET_HEADER_PADDING_DP.dp)
+            .navigationBarsPadding()
             .padding(bottom = 32.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {

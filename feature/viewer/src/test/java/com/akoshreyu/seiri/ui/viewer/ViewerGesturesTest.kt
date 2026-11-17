@@ -1,0 +1,163 @@
+/*
+ * Copyright (C) 2026 AkoShreyu
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ */
+
+package com.akoshreyu.seiri.ui.viewer
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import kotlin.math.abs
+
+class ViewerGesturesTest {
+    @Test
+    fun dismissTravelClampsAtSixtyDpAndScaleBottomsAtPointEightFive() {
+        assertEquals(0f, dismissTravel(0f, 60f), 0f)
+        assertEquals(0.5f, dismissTravel(30f, 60f), 1e-5f)
+        assertEquals(1f, dismissTravel(60f, 60f), 1e-5f)
+        assertEquals(1f, dismissTravel(120f, 60f), 1e-5f)
+        assertEquals(0.85f, dismissScale(1f), 1e-5f)
+        assertEquals(1f, dismissScale(0f), 1e-5f)
+        assertEquals(0f, dismissChrome(1f), 1e-5f)
+        assertEquals(0.5f, dismissChrome(0.5f), 1e-5f)
+    }
+
+    @Test
+    fun dismissCommitsOnlyPastHalfAndFlingPicksTheThrow() {
+        assertFalse(dismissCommits(0.5f))
+        assertTrue(dismissCommits(0.5001f))
+        val slow = dismissSettle(0.8f, velocityYPxPerSec = 450f, screenHeightPx = 1000f)
+        assertTrue(slow.dismiss)
+        assertEquals(DismissEasing.FastOutSlowIn, slow.easing)
+        assertEquals(1000f, slow.translationY, 0f)
+        assertEquals(0f, slow.alpha, 0f)
+        assertEquals(0.85f, slow.scale, 1e-5f)
+        val fast = dismissSettle(0.8f, velocityYPxPerSec = 451f, screenHeightPx = 1000f)
+        assertEquals(DismissEasing.LinearOutSlowIn, fast.easing)
+        assertEquals(1250f, fast.translationY, 0f)
+        val back = dismissSettle(0.5f, velocityYPxPerSec = 900f, screenHeightPx = 1000f)
+        assertFalse(back.dismiss)
+        assertEquals(0f, back.translationY, 0f)
+        assertEquals(1f, back.scale, 0f)
+        assertEquals(1f, back.chrome, 0f)
+        assertEquals(DismissEasing.LinearOutSlowIn, back.easing)
+    }
+
+    @Test
+    fun dismissSpatialUsesTheFirstThirdAndStillReachesTheTarget() {
+        val linear: (Float) -> Float = { it }
+        assertEquals(10f, dismissSpatial(0f, 10f, 40f, linear), 0f)
+        assertEquals(40f, dismissSpatial(1f, 10f, 40f, linear), 1e-4f)
+        assertEquals(25f, dismissSpatial(0.5f, 10f, 40f, linear), 1e-4f)
+        val squared: (Float) -> Float = { it * it }
+        val mid = dismissSpatial(0.5f, 0f, 30f, squared)
+        val expected = 30f * ((0.5f / 3f) * (0.5f / 3f)) / ((1f / 3f) * (1f / 3f))
+        assertEquals(expected, mid, 1e-4f)
+        assertEquals(12f, dismissLinear(0.4f, 0f, 30f), 1e-4f)
+    }
+
+    @Test
+    fun doubleTapZoomsTwoAndAHalfUnlessTheImageIsWiderThanTheView() {
+        assertEquals(2.5f, doubleTapUserZoom(1f, 800f, 2000f, 1000f, 1600f), 1e-4f)
+        assertEquals(1f, doubleTapUserZoom(2.5f, 800f, 2000f, 1000f, 1600f), 0f)
+        assertEquals(1f, doubleTapUserZoom(1.2f, 4000f, 1000f, 1000f, 2000f), 0f)
+        val fill = doubleTapUserZoom(1f, 4000f, 1000f, 1000f, 2000f)
+        assertEquals(8f, fill, 1e-3f)
+        assertTrue(imageWiderThanView(4000f, 1000f, 1000f, 2000f))
+        assertFalse(imageWiderThanView(800f, 2000f, 1000f, 1600f))
+    }
+
+    @Test
+    fun reciprocalScaleChangesSizeSteadily() {
+        assertEquals(1f, reciprocalScale(1f, 2.5f, 0f), 1e-5f)
+        assertEquals(2.5f, reciprocalScale(1f, 2.5f, 1f), 1e-5f)
+        val mid = reciprocalScale(1f, 2.5f, 0.5f)
+        assertEquals(1f / 0.7f, mid, 1e-4f)
+        assertTrue(mid < 1.75f)
+        val fraction = reciprocalLerpFraction(1f, 2.5f, 0.5f)
+        assertEquals((mid - 1f) / 1.5f, fraction, 1e-4f)
+        assertEquals(0.4f, reciprocalLerpFraction(2f, 2f, 0.4f), 0f)
+    }
+
+    @Test
+    fun maxZoomUsesOneHundredFiftyDpiAndNeverDropsTheFloorOrTheFill() {
+        val inches = 1000f / 400f
+        val expected = 3000f / (inches * 150f)
+        assertEquals(expected, maxUserZoom(3000f, 1000f, 400, fillScale = 1.2f), 1e-3f)
+        assertEquals(2f, maxUserZoom(100f, 1000f, 400, fillScale = 1f), 1e-4f)
+        assertEquals(4f, maxUserZoom(100f, 1000f, 400, fillScale = 4f), 1e-4f)
+        assertEquals(12f, maxUserZoom(0f, 1000f, 400, fillScale = 1f), 0f)
+        assertEquals(8f, telephotoMaxFactor(4f, baseScale = 2f), 0f)
+    }
+
+    @Test
+    fun magneticSnapLatchesInsideTheEnterBandAndReleasesOutsideTheStick() {
+        val longSide = 1000f
+        val entered = magneticSnap(1.01f, longSide, latched = false, enterOutPx = 8f, enterInPx = 14f, stickPx = 4f)
+        assertTrue(entered.latched)
+        assertEquals(1f, entered.targetUserZoom)
+        val outside = magneticSnap(1.05f, longSide, latched = false, enterOutPx = 8f, enterInPx = 14f, stickPx = 4f)
+        assertFalse(outside.latched)
+        assertNull(outside.targetUserZoom)
+        val held = magneticSnap(1.005f, longSide, latched = true, enterOutPx = 8f, enterInPx = 14f, stickPx = 4f)
+        assertTrue(held.latched)
+        val released = magneticSnap(1.02f, longSide, latched = true, enterOutPx = 8f, enterInPx = 14f, stickPx = 4f)
+        assertFalse(released.latched)
+        assertTrue(crossedZoomStop(0.9f, 1.1f, 1f))
+        assertFalse(crossedZoomStop(1.2f, 1.4f, 1f))
+        assertTrue(crossedZoomStop(1.2f, 2f, 2f))
+    }
+
+    @Test
+    fun pagerFlingNeedsBothDistanceAndSpeedAndSlowDragsUseFortyPercent() {
+        val minD = 25f
+        val minV = 400f
+        assertFalse(pagerFlingCommits(24f, 5000f, minD, minV))
+        assertFalse(pagerFlingCommits(80f, 400f, minD, minV))
+        assertTrue(pagerFlingCommits(26f, 401f, minD, minV))
+        assertFalse(pagerPositionalCommits(0.4f))
+        assertTrue(pagerPositionalCommits(0.41f))
+        assertTrue(pagerPositionalCommits(-0.41f))
+        assertFalse(pagerPositionalCommits(-0.2f))
+    }
+
+    @Test
+    fun settleDurationMatchesTheViewPagerFormulaAndCapsAtSixHundred() {
+        assertEquals(145, viewPagerSettleDurationMillis(100f, 0f, 200f, 20f))
+        assertEquals(400, viewPagerSettleDurationMillis(100f, 1000f, 200f, 20f))
+        assertEquals(600, viewPagerSettleDurationMillis(100f, 10f, 200f, 20f))
+        assertEquals(0f, quinticEaseOut(0f), 0f)
+        assertEquals(1f, quinticEaseOut(1f), 1e-5f)
+        assertTrue(quinticEaseOut(0.5f) > 0.5f)
+    }
+
+    @Test
+    fun infoSheetConeHalfwayAndPhotoStrip() {
+        assertTrue(openingDragAccepted(0f, -40f, pastSlop = true, atFit = true, pointerCount = 1))
+        assertTrue(openingDragAccepted(0.5f, -2f, pastSlop = true, atFit = true, pointerCount = 1))
+        assertFalse(openingDragAccepted(2f, -0.5f, pastSlop = true, atFit = true, pointerCount = 1))
+        assertFalse(openingDragAccepted(0f, 40f, pastSlop = true, atFit = true, pointerCount = 1))
+        assertFalse(openingDragAccepted(0f, -40f, pastSlop = false, atFit = true, pointerCount = 1))
+        assertFalse(openingDragAccepted(0f, -40f, pastSlop = true, atFit = false, pointerCount = 1))
+        assertFalse(openingDragAccepted(0f, -40f, pastSlop = true, atFit = true, pointerCount = 2))
+        assertEquals(SheetTarget.Collapse, sheetSettle(0.5f, 0f))
+        assertEquals(SheetTarget.Expand, sheetSettle(0.51f, 0f))
+        assertEquals(SheetTarget.Collapse, sheetSettle(0.1f, -9.9f))
+        assertEquals(SheetTarget.Expand, sheetSettle(0.6f, -9.9f))
+        assertEquals(SheetTarget.Collapse, sheetSettle(0.9f, 10f))
+        assertEquals(SheetTarget.Expand, sheetSettle(0.1f, -10f))
+        assertEquals(0.25f, sheetSlideOffset(75f, expandedPx = 0f, hiddenPx = 100f), 1e-5f)
+        val portrait = photoStripHeightPx(1080, 2400, statusBarPx = 80, portrait = true)
+        assertEquals((1080f / 1.7777778f).let { kotlin.math.round(it).toInt() } + 80, portrait)
+        val landscape = photoStripHeightPx(2400, 1080, statusBarPx = 40, portrait = false)
+        assertEquals((1080f * 0.33333334f).let { kotlin.math.round(it).toInt() } + 40, landscape)
+        assertTrue(abs(portrait - (608 + 80)) <= 1)
+    }
+}
