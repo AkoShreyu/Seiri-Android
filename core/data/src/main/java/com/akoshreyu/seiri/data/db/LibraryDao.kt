@@ -157,6 +157,34 @@ interface LibraryDao {
     @Query("SELECT COUNT(*) FROM tags")
     suspend fun tagCount(): Int
 
+    /**
+     * Every tag still in use, with the newest non-trashed item that carries it.
+     * Newest follows capture time, then id, matching [com.akoshreyu.seiri.data.MediaItem.sortTimeMillis].
+     */
+    @Query(
+        """
+        SELECT tags.id AS id,
+               tags.name AS name,
+               tags.display_name AS display_name,
+               tags.category AS category,
+               tags.usage_count AS usage_count,
+               (
+                   SELECT items.id FROM item_tags
+                   INNER JOIN items ON items.id = item_tags.item_id
+                   WHERE item_tags.tag_id = tags.id AND items.is_trashed = 0
+                   ORDER BY CASE WHEN items.date_taken > 0 THEN items.date_taken ELSE items.date_modified END DESC,
+                            items.id DESC
+                   LIMIT 1
+               ) AS cover_item_id
+        FROM tags
+        WHERE tags.usage_count > 0
+        """,
+    )
+    suspend fun tagCatalog(): List<TagCatalogRow>
+
+    @Query("SELECT * FROM items WHERE id IN (:ids)")
+    suspend fun itemsByIds(ids: List<Long>): List<ItemEntity>
+
     @Query(
         """
         UPDATE folders SET
@@ -481,6 +509,15 @@ data class TagSuggestion(
     val name: String,
     val category: String,
     @ColumnInfo(name = "usage_count") val usageCount: Int,
+)
+
+data class TagCatalogRow(
+    val id: Long,
+    val name: String,
+    @ColumnInfo(name = "display_name") val displayName: String,
+    val category: String,
+    @ColumnInfo(name = "usage_count") val usageCount: Int,
+    @ColumnInfo(name = "cover_item_id") val coverItemId: Long?,
 )
 
 data class StoredBadge(

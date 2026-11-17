@@ -570,6 +570,28 @@ class MediaRepository(
     suspend fun suggestTags(category: String, prefix: String, limit: Int = 8): List<TagSuggestion> =
         editor.suggest(category, prefix, limit)
 
+    /** Tags and their cover items. Reads Room off the main thread. */
+    suspend fun tagCatalog(): List<TagCatalogEntry> = kotlinx.coroutines.withContext(Dispatchers.IO) {
+        val dao = database.library()
+        val rows = dao.tagCatalog()
+        val ids = rows.mapNotNull { it.coverItemId }.distinct()
+        val covers = if (ids.isEmpty()) {
+            emptyMap()
+        } else {
+            // Chunked to stay under SQLite's bound-variable limit on large tag sets.
+            ids.chunked(900).flatMap { dao.itemsByIds(it) }.associate { it.id to it.toMediaItem() }
+        }
+        rows.map { row ->
+            TagCatalogEntry(
+                name = row.name,
+                displayName = row.displayName.ifBlank { row.name },
+                category = row.category,
+                count = row.usageCount,
+                cover = row.coverItemId?.let { covers[it] },
+            )
+        }
+    }
+
     /** Writes the sidecar and publishes the new badge immediately. A failed write changes nothing. */
     suspend fun saveSidecar(itemId: Long, mediaPath: String, text: String): SidecarSaveResult {
         val result = editor.save(itemId, mediaPath, text)

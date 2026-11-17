@@ -28,7 +28,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.LifecycleResumeEffect
@@ -48,22 +47,13 @@ import com.akoshreyu.seiri.ui.home.AlbumsHomeScreen
 import com.akoshreyu.seiri.ui.permissions.PermissionsScreen
 import com.akoshreyu.seiri.ui.permissions.permissionsViewModel
 import com.akoshreyu.seiri.ui.search.SearchScreen
+import com.akoshreyu.seiri.ui.search.tags.TagsScreen
 import com.akoshreyu.seiri.ui.settings.SettingsScreen
 import com.akoshreyu.seiri.ui.viewer.ViewerScreen
 
-/**
- * [tagsTab] is the Tags destination. Null uses the existing search screen so tag
- * browsing stays one entry point until a dedicated Tags screen replaces it.
- * The lambda receives open-item, selection-active, and the floating-bar inset.
- */
 @Composable
 fun SeiriNavHost(
     modifier: Modifier = Modifier,
-    tagsTab: (@Composable (
-        onOpenItem: (index: Int, scopeKey: String, query: String, sortKey: String) -> Unit,
-        onSelectionActiveChange: (Boolean) -> Unit,
-        bottomContentPadding: Dp,
-    ) -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val permissionsViewModel = permissionsViewModel()
@@ -173,36 +163,10 @@ fun SeiriNavHost(
                                     onSelectionActiveChange = { homeSelectionActive = it },
                                     contentBottomPadding = shellInset,
                                 )
-                                SeiriTab.Tags -> {
-                                    val openItem = { index: Int, scopeKey: String, query: String, sortKey: String ->
-                                        navController.navigate(
-                                            ViewerRoute(
-                                                albumKey = scopeKey,
-                                                index = index,
-                                                fromSearch = true,
-                                                query = query,
-                                                sort = sortKey,
-                                            ),
-                                        )
-                                    }
-                                    if (tagsTab != null) {
-                                        tagsTab(openItem, { homeSelectionActive = it }, shellInset)
-                                    } else {
-                                        SearchScreen(
-                                            initialScope = SearchScope.GLOBAL_KEY,
-                                            albumKey = "",
-                                            initialQuery = "",
-                                            initialSort = "newest",
-                                            revealed = revealed,
-                                            onBack = {},
-                                            showBack = false,
-                                            focusOnStart = false,
-                                            onSelectionActiveChange = { homeSelectionActive = it },
-                                            bottomContentPadding = shellInset,
-                                            onOpenItem = openItem,
-                                        )
-                                    }
-                                }
+                                SeiriTab.Tags -> TagsScreen(
+                                    onOpenSearch = { query -> navController.navigate(searchRoute(query = query)) },
+                                    bottomContentPadding = shellInset,
+                                )
                             }
                         }
                     }

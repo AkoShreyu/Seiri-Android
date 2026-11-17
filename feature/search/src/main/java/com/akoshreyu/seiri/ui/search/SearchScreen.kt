@@ -50,7 +50,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -75,7 +74,6 @@ import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -126,10 +124,6 @@ fun SearchScreen(
     revealed: Pair<String, Long>?,
     onBack: () -> Unit,
     onOpenItem: (index: Int, scopeKey: String, query: String, sortKey: String) -> Unit,
-    showBack: Boolean = true,
-    onSelectionActiveChange: (Boolean) -> Unit = {},
-    bottomContentPadding: Dp = 0.dp,
-    focusOnStart: Boolean = initialQuery.isBlank(),
 ) {
     val graph = LocalSeiriGraph.current
     val repository = graph.repository
@@ -147,10 +141,6 @@ fun SearchScreen(
     val contradictions by viewModel.contradictions.collectAsStateWithLifecycle()
     val count by viewModel.count.collectAsStateWithLifecycle()
     val selection by viewModel.selection.collectAsStateWithLifecycle()
-    LaunchedEffect(selection.active) { onSelectionActiveChange(selection.active) }
-    DisposableEffect(Unit) {
-        onDispose { onSelectionActiveChange(false) }
-    }
     val snackbarHostState = remember { SnackbarHostState() }
     var confirmDelete by remember { mutableStateOf(false) }
     var confirmTrashOpen by remember { mutableStateOf(false) }
@@ -207,7 +197,7 @@ fun SearchScreen(
         badges = badges,
         revealItemId = revealed?.takeIf { it.first == liveKey }?.second,
         lexicon = lexicon,
-        focusOnStart = focusOnStart,
+        focusOnStart = initialQuery.isBlank(),
         onBack = onBack,
         onDraft = viewModel::replaceDraft,
         onEnter = viewModel::commitDraft,
@@ -247,8 +237,6 @@ fun SearchScreen(
         onOpenItem = { indexInGrid ->
             onOpenItem(indexInGrid, SearchScope.keyOf(scope), viewModel.canonicalQuery(), SearchSort.keyOf(sort))
         },
-        showBack = showBack,
-        bottomContentPadding = bottomContentPadding,
     )
 }
 
@@ -305,8 +293,6 @@ internal fun SearchContent(
     onShare: () -> Unit = {},
     cellDp: Int = UserPreferences.GRID_CELL_DEFAULT_DP,
     onGridZoom: ((Float) -> Unit)? = null,
-    showBack: Boolean = true,
-    bottomContentPadding: Dp = 0.dp,
 ) {
     var filtersOpen by remember { mutableStateOf(false) }
     val albumScope = albumScopeOf(albumKey)
@@ -324,13 +310,9 @@ internal fun SearchContent(
     }
     Scaffold(
         modifier = Modifier.fillMaxSize(),
-        snackbarHost = {
-            if (snackbarHostState != null) {
-                SnackbarHost(snackbarHostState, Modifier.padding(bottom = bottomContentPadding))
-            }
-        },
+        snackbarHost = { if (snackbarHostState != null) SnackbarHost(snackbarHostState) },
     ) { padding ->
-        Column(Modifier.fillMaxSize().padding(padding).padding(bottom = bottomContentPadding)) {
+        Column(Modifier.fillMaxSize().padding(padding)) {
             if (selection.active) {
                 SelectionBar(
                     count = selection.ids.size,
@@ -355,10 +337,8 @@ internal fun SearchContent(
                         )
                     },
                     navigationIcon = {
-                        if (showBack) {
-                            IconButton(onClick = onBack) {
-                                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(UiR.string.back))
-                            }
+                        IconButton(onClick = onBack) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(UiR.string.back))
                         }
                     },
                     actions = {

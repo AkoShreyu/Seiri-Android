@@ -38,6 +38,11 @@
     <string name="filter_count_hint">2..5</string>
     <string name="filter_file_hint">name</string>
     <string name="filter_tag_hint">Tag</string>
+    <string name="tags_filter_hint">Filter tags</string>
+    <string name="tags_sort_count">Most used</string>
+    <string name="tags_sort_name">A–Z</string>
+    <string name="tags_empty">No tags</string>
+    <string name="tags_search_selected">Search</string>
     <string name="rating_g">g</string>
     <string name="rating_s">s</string>
     <string name="rating_q">q</string>
