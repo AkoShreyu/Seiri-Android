@@ -18,6 +18,7 @@
     <string name="collection_videos">Videos</string>
     <string name="collection_untagged">Untagged</string>
     <string name="pin_add">Pin an album</string>
+    <string name="pin_search_tags">Search tags</string>
     <string name="pin_none">Every album is already pinned.</string>
     <string name="cd_view_all_albums">View all albums</string>
     <string name="cd_pin_album">Pin an album</string>

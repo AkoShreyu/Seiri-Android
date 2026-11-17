@@ -111,6 +111,32 @@ internal fun collectionsLayout(state: AlbumsHomeUiState): CollectionsLayout {
     )
 }
 
+/** Tag rows offered in the pin editor. The query itself is a limited count-ordered lookup. */
+internal const val PinTagCandidateLimit = 40
+
+internal data class PinEditorRows(
+    val pinned: List<HomePin>,
+    val shortcuts: List<HomePin>,
+    val albums: List<HomePin>,
+    val tags: List<HomePin>,
+)
+
+/**
+ * Pinned order is the user's order. Shortcuts and albums are the ones not already pinned.
+ * [tagCandidates] is already matched and ordered by count; this only drops pins and caps the list.
+ */
+internal fun pinEditorRows(
+    pins: List<HomePin>,
+    albums: List<Album>,
+    tagCandidates: List<HomePin.Tag>,
+): PinEditorRows {
+    val pinnedSet = pins.toSet()
+    val shortcuts = listOf(HomePin.Favorites, HomePin.Screenshots, HomePin.Trash).filter { it !in pinnedSet }
+    val albumPins = albums.map { HomePin.Folder(it.path) }.filter { it !in pinnedSet }
+    val tags = tagCandidates.filter { it !in pinnedSet }.distinct().take(PinTagCandidateLimit)
+    return PinEditorRows(pins, shortcuts, albumPins, tags)
+}
+
 internal fun pinnedRow(
     pins: List<HomePin>,
     albums: List<Album>,

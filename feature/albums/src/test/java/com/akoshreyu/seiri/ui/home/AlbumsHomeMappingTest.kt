@@ -149,6 +149,29 @@ class AlbumsHomeMappingTest {
     }
 
     @Test
+    fun pinEditorListsPinsThenShortcutsAndAlbumsAndCapsTags() {
+        val vacation = Album(
+            path = "/storage/emulated/0/Vacation",
+            name = "Vacation",
+            count = 3,
+            cover = item(1, "/storage/emulated/0/Vacation/a.jpg"),
+        )
+        val kept = HomePin.Tag("general", "kept")
+        val pins = listOf(HomePin.Favorites, kept, HomePin.Folder(vacation.path))
+        val tags = List(PinTagCandidateLimit + 15) { index ->
+            HomePin.Tag("general", "tag-$index")
+        } + kept
+        val rows = pinEditorRows(pins, listOf(vacation), tags)
+        assertEquals(pins, rows.pinned)
+        assertEquals(listOf(HomePin.Screenshots, HomePin.Trash), rows.shortcuts)
+        assertTrue(rows.albums.isEmpty())
+        assertEquals(PinTagCandidateLimit, rows.tags.size)
+        assertEquals(HomePin.Tag("general", "tag-0"), rows.tags.first())
+        assertTrue(kept !in rows.tags)
+        assertTrue(rows.tags.none { (it as HomePin.Tag).name == "tag-${PinTagCandidateLimit}" })
+    }
+
+    @Test
     fun screenshotsNameMatchesTheFolderIgnoringCase() {
         assertTrue(isScreenshotsFolder("screenshots"))
         assertTrue(isScreenshotsFolder("SCREENSHOTS"))

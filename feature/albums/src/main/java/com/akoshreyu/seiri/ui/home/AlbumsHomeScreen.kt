@@ -29,12 +29,15 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -69,16 +72,19 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TextField
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -130,6 +136,9 @@ import com.akoshreyu.seiri.ui.TrashConfirmDialog
 import com.akoshreyu.seiri.ui.sharedTransitionKey
 import com.akoshreyu.seiri.ui.text
 import com.akoshreyu.seiri.ui.trashNeedsConfirm
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -168,6 +177,7 @@ class AlbumsViewModel(
 
     private val tagChoicesState = MutableStateFlow<List<HomePin.Tag>>(emptyList())
     val tagChoices: StateFlow<List<HomePin.Tag>> = tagChoicesState.asStateFlow()
+    private var pinTagQuery: Job? = null
 
     val uiState: StateFlow<AlbumsHomeUiState> = combine(
         repository.browse,
@@ -240,12 +250,18 @@ class AlbumsViewModel(
         viewModelScope.launch { preferences.setHomePins(pins) }
     }
 
-    fun refreshTagChoices() {
-        viewModelScope.launch {
-            tagChoicesState.value = repository.searchLexicon().tagHits()
-                .map { HomePin.Tag(it.category, it.name) }
-                .distinct()
-                .sortedWith(compareBy({ it.name }, { it.category }))
+    /** Top matches by count. Room runs the query off the main thread; the row cap stays small. */
+    fun searchPinTags(query: String) {
+        pinTagQuery?.cancel()
+        val needle = query.trim()
+        pinTagQuery = viewModelScope.launch {
+            val hits = repository.searchSuggestions(
+                category = null,
+                prefix = needle,
+                limit = PinTagCandidateLimit,
+            )
+            ensureActive()
+            tagChoicesState.value = hits.map { HomePin.Tag(it.category, it.name) }
         }
     }
 
@@ -332,7 +348,7 @@ fun AlbumsHomeScreen(
         onRefresh = viewModel::refresh,
         onOpenQuery = onOpenQuery,
         onSavePins = viewModel::setHomePins,
-        onRefreshTags = viewModel::refreshTagChoices,
+        onSearchTags = viewModel::searchPinTags,
         tagChoices = tagChoices,
         contentBottomPadding = contentBottomPadding,
         snackbarHostState = snackbarHostState,
@@ -361,7 +377,7 @@ fun AlbumsHomeContent(
     onHide: () -> Unit = {},
     onOpenQuery: (String) -> Unit = {},
     onSavePins: (List<HomePin>) -> Unit = {},
-    onRefreshTags: () -> Unit = {},
+    onSearchTags: (String) -> Unit = {},
     tagChoices: List<HomePin.Tag> = emptyList(),
     contentBottomPadding: Dp = 0.dp,
     snackbarHostState: SnackbarHostState? = null,
@@ -372,12 +388,27 @@ fun AlbumsHomeContent(
 ) {
     val layout = collectionsLayout(state)
     val noMedia = state.shortcuts.all { it.count == 0 } && state.albums.isEmpty()
+    // The scroll value is kept outside the column. Leaving for Videos disposes the
+    // column, and a layout pass can clamp the live offset to 0 before it is saved.
+    var keptScroll by rememberSaveable { mutableIntStateOf(0) }
+    val homeScroll = remember { ScrollState(keptScroll) }
+    val pinnedRowScroll = rememberLazyListState()
+    val deviceRowScroll = rememberLazyListState()
+    LaunchedEffect(homeScroll) {
+        val target = keptScroll
+        if (target > 0) {
+            snapshotFlow { homeScroll.maxValue }.first { it > 0 }
+            if (homeScroll.value == 0) {
+                homeScroll.scrollTo(target.coerceAtMost(homeScroll.maxValue))
+            }
+        }
+        snapshotFlow { homeScroll.value to homeScroll.maxValue }.collect { (value, max) ->
+            if (max > 0) keptScroll = value
+        }
+    }
     val allPinned = selection.paths.isNotEmpty() && selection.paths.all { it in state.pinnedPaths }
     var showAll by rememberSaveable { mutableStateOf(false) }
     var editorOpen by rememberSaveable { mutableStateOf(false) }
-    LaunchedEffect(editorOpen) {
-        if (editorOpen) onRefreshTags()
-    }
     ClearSelectionOnBack(selection.active, onClearSelection)
     BackHandler(enabled = editorOpen && !selection.active) { editorOpen = false }
     BackHandler(enabled = showAll && !editorOpen && !selection.active) { showAll = false }
@@ -454,6 +485,7 @@ fun AlbumsHomeContent(
                     albums = state.albums,
                     tags = tagChoices,
                     onChange = onSavePins,
+                    onSearchTags = onSearchTags,
                     contentBottomPadding = contentBottomPadding,
                     modifier = Modifier.fillMaxSize(),
                 )
@@ -491,7 +523,7 @@ fun AlbumsHomeContent(
             } else {
                 Column(
                     Modifier
-                        .verticalScroll(rememberScrollState())
+                        .verticalScroll(homeScroll)
                         .padding(bottom = 16.dp + contentBottomPadding),
                 ) {
                     IndexLine(state)
@@ -501,6 +533,7 @@ fun AlbumsHomeContent(
                         onAction = { editorOpen = true },
                     )
                     LazyRow(
+                        state = pinnedRowScroll,
                         contentPadding = PaddingValues(horizontal = 16.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
@@ -553,6 +586,7 @@ fun AlbumsHomeContent(
                         }
                         else -> {
                             LazyRow(
+                                state = deviceRowScroll,
                                 contentPadding = PaddingValues(horizontal = 16.dp),
                                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                             ) {
@@ -590,7 +624,7 @@ fun AlbumsHomeContent(
                                         ) {
                                             Icon(
                                                 Icons.AutoMirrored.Filled.ArrowForward,
-                                                contentDescription = null,
+                                                contentDescription = stringResource(R.string.cd_view_all_albums),
                                                 tint = MaterialTheme.colorScheme.primary,
                                             )
                                         }
@@ -971,68 +1005,103 @@ private fun HomePinEditor(
     albums: List<Album>,
     tags: List<HomePin.Tag>,
     onChange: (List<HomePin>) -> Unit,
+    onSearchTags: (String) -> Unit,
     contentBottomPadding: Dp,
     modifier: Modifier = Modifier,
 ) {
-    val choices = buildList {
-        add(HomePin.Favorites)
-        add(HomePin.Screenshots)
-        add(HomePin.Trash)
-        albums.forEach { add(HomePin.Folder(it.path)) }
-        addAll(tags)
-    }
-    Column(
-        modifier
-            .verticalScroll(rememberScrollState())
-            .padding(bottom = contentBottomPadding),
+    var query by rememberSaveable { mutableStateOf("") }
+    LaunchedEffect(query) { onSearchTags(query) }
+    val rows = pinEditorRows(pins, albums, tags)
+    LazyColumn(
+        modifier = modifier,
+        contentPadding = PaddingValues(bottom = contentBottomPadding),
     ) {
-        Text(
-            text = stringResource(R.string.pinned_edit),
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-            style = MaterialTheme.typography.titleMedium,
-        )
-        pins.forEachIndexed { index, pin ->
-            Row(Modifier.fillMaxWidth().padding(start = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = pinLabel(pin, albums),
-                    modifier = Modifier.weight(1f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                IconButton(
-                    onClick = { onChange(HomePins.move(pins, index, index - 1)) },
-                    enabled = index > 0,
-                ) {
-                    Icon(Icons.Filled.KeyboardArrowUp, contentDescription = stringResource(R.string.pin_move_up))
-                }
-                IconButton(
-                    onClick = { onChange(HomePins.move(pins, index, index + 1)) },
-                    enabled = index < pins.lastIndex,
-                ) {
-                    Icon(Icons.Filled.KeyboardArrowDown, contentDescription = stringResource(R.string.pin_move_down))
-                }
-                IconButton(onClick = { onChange(HomePins.toggle(pins, pin)) }) {
-                    Icon(Icons.Filled.Close, contentDescription = stringResource(UiR.string.action_unpin))
-                }
-            }
+        item(key = "edit-title") {
+            Text(
+                text = stringResource(R.string.pinned_edit),
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                style = MaterialTheme.typography.titleMedium,
+            )
         }
-        Text(
-            text = stringResource(R.string.pin_add),
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-            style = MaterialTheme.typography.titleMedium,
-        )
-        choices.filter { it !in pins }.forEach { pin ->
-            Row(
-                Modifier
+        itemsIndexed(rows.pinned, key = { _, pin -> HomePins.encode(pin) }) { index, pin ->
+            PinnedEditorRow(
+                label = pinLabel(pin, albums),
+                moveUpEnabled = index > 0,
+                moveDownEnabled = index < rows.pinned.lastIndex,
+                onMoveUp = { onChange(HomePins.move(pins, index, index - 1)) },
+                onMoveDown = { onChange(HomePins.move(pins, index, index + 1)) },
+                onRemove = { onChange(HomePins.toggle(pins, pin)) },
+            )
+        }
+        item(key = "add-title") {
+            Text(
+                text = stringResource(R.string.pin_add),
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                style = MaterialTheme.typography.titleMedium,
+            )
+        }
+        item(key = "tag-search") {
+            TextField(
+                value = query,
+                onValueChange = { query = it },
+                modifier = Modifier
                     .fillMaxWidth()
-                    .combinedClickable(onClick = { onChange(HomePins.toggle(pins, pin)) })
-                    .padding(horizontal = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Checkbox(checked = false, onCheckedChange = { onChange(HomePins.toggle(pins, pin)) })
-                Text(pinLabel(pin, albums), maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
+                    .padding(horizontal = 16.dp, vertical = 4.dp),
+                singleLine = true,
+                label = { Text(stringResource(R.string.pin_search_tags)) },
+            )
         }
+        items(rows.shortcuts, key = { HomePins.encode(it) }) { pin ->
+            PinAddRow(pinLabel(pin, albums)) { onChange(HomePins.toggle(pins, pin)) }
+        }
+        items(rows.albums, key = { HomePins.encode(it) }) { pin ->
+            PinAddRow(pinLabel(pin, albums)) { onChange(HomePins.toggle(pins, pin)) }
+        }
+        items(rows.tags, key = { HomePins.encode(it) }) { pin ->
+            PinAddRow(pinLabel(pin, albums)) { onChange(HomePins.toggle(pins, pin)) }
+        }
+    }
+}
+
+@Composable
+private fun PinnedEditorRow(
+    label: String,
+    moveUpEnabled: Boolean,
+    moveDownEnabled: Boolean,
+    onMoveUp: () -> Unit,
+    onMoveDown: () -> Unit,
+    onRemove: () -> Unit,
+) {
+    Row(Modifier.fillMaxWidth().padding(start = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(
+            text = label,
+            modifier = Modifier.weight(1f),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        IconButton(onClick = onMoveUp, enabled = moveUpEnabled) {
+            Icon(Icons.Filled.KeyboardArrowUp, contentDescription = stringResource(R.string.pin_move_up))
+        }
+        IconButton(onClick = onMoveDown, enabled = moveDownEnabled) {
+            Icon(Icons.Filled.KeyboardArrowDown, contentDescription = stringResource(R.string.pin_move_down))
+        }
+        IconButton(onClick = onRemove) {
+            Icon(Icons.Filled.Close, contentDescription = stringResource(UiR.string.action_unpin))
+        }
+    }
+}
+
+@Composable
+private fun PinAddRow(label: String, onAdd: () -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .combinedClickable(onClick = onAdd)
+            .padding(horizontal = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Checkbox(checked = false, onCheckedChange = { onAdd() })
+        Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
