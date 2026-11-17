@@ -11,6 +11,8 @@ package com.akoshreyu.seiri.ui.home
 
 import com.akoshreyu.seiri.data.Album
 import com.akoshreyu.seiri.data.AlbumSources
+import com.akoshreyu.seiri.data.HomePin
+import com.akoshreyu.seiri.data.HomePins
 import com.akoshreyu.seiri.data.IndexStatus
 import com.akoshreyu.seiri.data.LibraryBrowse
 import com.akoshreyu.seiri.data.MediaItem
@@ -117,10 +119,10 @@ class AlbumsHomeMappingTest {
         val layout = collectionsLayout(mapLibrary(browse))
         assertEquals(
             listOf(
-                AlbumSources.FAVORITES,
-                AlbumSources.folder(shots.path),
-                AlbumSources.TRASH,
-                AlbumSources.folder(vacation.path),
+                HomePins.encode(HomePin.Favorites),
+                HomePins.encode(HomePin.Screenshots),
+                HomePins.encode(HomePin.Trash),
+                HomePins.encode(HomePin.Folder(vacation.path)),
             ),
             layout.pinned.map { it.id },
         )
@@ -138,8 +140,8 @@ class AlbumsHomeMappingTest {
         )
         assertEquals(VIDEOS_QUERY, layout.others.first { it.kind == OtherKind.Videos }.key)
         assertEquals(UNTAGGED_QUERY, layout.others.first { it.kind == OtherKind.Untagged }.key)
-        assertTrue(PinnedEntry.Folder(shots).removablePin(setOf(shots.path)).not())
-        assertTrue(PinnedEntry.Folder(vacation).removablePin(setOf(vacation.path)))
+        assertEquals(HomePin.Screenshots, PinnedEntry.ScreenshotsAlbum(shots).toHomePin())
+        assertEquals(HomePin.Folder(vacation.path), PinnedEntry.Folder(vacation).toHomePin())
 
         val hidden = collectionsLayout(mapLibrary(browse, hiddenShortcuts = setOf(AlbumSources.FAVORITES)))
         assertTrue(hidden.pinned.none { it.id == AlbumSources.FAVORITES })

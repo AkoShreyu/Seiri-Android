@@ -36,6 +36,51 @@ class UserPreferencesTest {
             val stored = preferences.currentLibraryPrefs()
             assertEquals(setOf(renamed, "$renamed/nested"), stored.hiddenFolders)
             assertEquals(listOf("$renamed/kept", "/storage/emulated/0/Pictures/Twitter"), stored.pinnedPaths)
+            assertEquals(null, preferences.currentHomePins())
+        } finally {
+            directory.toFile().deleteRecursively()
+        }
+    }
+
+    @Test
+    fun homePinsRoundTripAndFollowAFolderRename() = runBlocking {
+        val directory = Files.createTempDirectory("seiri-home-pins")
+        try {
+            val file = directory.resolve("seiri.preferences_pb").toFile()
+            val preferences = UserPreferences(
+                PreferenceDataStoreFactory.create(scope = CoroutineScope(Dispatchers.Unconfined)) { file },
+            )
+            val pins = listOf(
+                HomePin.Favorites,
+                HomePin.Folder("/storage/emulated/0/Pictures/Twit/kept"),
+                HomePin.Tag("general", "solo"),
+            )
+            preferences.setHomePins(pins)
+            assertEquals(pins, preferences.currentHomePins())
+            preferences.rewriteFolder("/storage/emulated/0/Pictures/Twit", "/storage/emulated/0/Pictures/Renamed")
+            assertEquals(
+                listOf(
+                    HomePin.Favorites,
+                    HomePin.Folder("/storage/emulated/0/Pictures/Renamed/kept"),
+                    HomePin.Tag("general", "solo"),
+                ),
+                preferences.currentHomePins(),
+            )
+            preferences.hideFolder("/storage/emulated/0/Pictures/Renamed/kept")
+            assertEquals(
+                listOf(HomePin.Favorites, HomePin.Tag("general", "solo")),
+                preferences.currentHomePins(),
+            )
+            preferences.setPinned("/storage/emulated/0/DCIM/Camera", true)
+            assertEquals(
+                listOf(HomePin.Favorites, HomePin.Tag("general", "solo"), HomePin.Folder("/storage/emulated/0/DCIM/Camera")),
+                preferences.currentHomePins(),
+            )
+            preferences.setPinned("/storage/emulated/0/DCIM/Camera", false)
+            assertEquals(
+                listOf(HomePin.Favorites, HomePin.Tag("general", "solo")),
+                preferences.currentHomePins(),
+            )
         } finally {
             directory.toFile().deleteRecursively()
         }

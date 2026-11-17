@@ -71,6 +71,9 @@ class SearchLexicon(
     /** Visible folder names the filter sheet can toggle. The value is the stored folder name. */
     fun folders(): List<String> = folderNames
 
+    /** Every stored tag, for the Collections pin editor. */
+    fun tagHits(): List<TagHit> = stored
+
     /** Chip text for [name]. Storage roots use their volume label; other folders keep [name]. */
     fun folderLabel(name: String): String = folderLabels[name] ?: name
 

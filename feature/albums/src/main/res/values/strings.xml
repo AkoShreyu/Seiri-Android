@@ -21,6 +21,8 @@
     <string name="pin_none">Every album is already pinned.</string>
     <string name="cd_view_all_albums">View all albums</string>
     <string name="cd_pin_album">Pin an album</string>
+    <string name="pin_move_up">Move up</string>
+    <string name="pin_move_down">Move down</string>
     <plurals name="untagged_count">
         <item quantity="one">%d untagged</item>
         <item quantity="other">%d untagged</item>

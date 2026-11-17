@@ -99,6 +99,24 @@ class UserPreferences private constructor(
         }
     }
 
+    /**
+     * Ordered Collections pins. Null until the user edits the row; an empty list is an explicit clear.
+     * Tokens are [HomePins.encode].
+     */
+    val homePins: Flow<List<String>?> by lazy {
+        dataStore.data
+            .map { prefs -> prefs[HOME_PINS]?.let(::decodeHomePinRaw) }
+            .distinctUntilChanged()
+    }
+
+    suspend fun setHomePins(pins: List<HomePin>) {
+        dataStore.edit { prefs -> writeHomePins(prefs, pins) }
+    }
+
+    suspend fun currentHomePins(): List<HomePin>? = dataStore.data.first().let { prefs ->
+        if (HOME_PINS !in prefs) null else HomePins.decodeAll(decodeHomePinRaw(prefs[HOME_PINS].orEmpty()))
+    }
+
     /** [key] is [AlbumSources.ALL], [AlbumSources.FAVORITES], or [AlbumSources.TRASH]. */
     suspend fun setShortcutHidden(key: String, hidden: Boolean) {
         if (key !in SHORTCUT_KEYS) return
@@ -118,6 +136,9 @@ class UserPreferences private constructor(
             prefs[HIDDEN_KEY] = hidden
             val pinned = decodePinned(prefs[PINNED_KEY]).filter { it != folder }
             writePinned(prefs, pinned)
+            if (HOME_PINS in prefs) {
+                writeHomePins(prefs, HomePins.withoutFolder(readHomePins(prefs), folder))
+            }
         }
     }
 
@@ -141,6 +162,9 @@ class UserPreferences private constructor(
             if (hidden.isEmpty()) prefs.remove(HIDDEN_KEY) else prefs[HIDDEN_KEY] = hidden
             val pinned = decodePinned(prefs[PINNED_KEY]).map { FolderRules.rewriteRoot(it, source, dest) }.distinct()
             writePinned(prefs, pinned)
+            if (HOME_PINS in prefs) {
+                writeHomePins(prefs, HomePins.rewriteFolder(readHomePins(prefs), source, dest))
+            }
         }
     }
 
@@ -152,6 +176,11 @@ class UserPreferences private constructor(
             current.remove(folder)
             if (pinned) current.add(folder)
             writePinned(prefs, current)
+            if (HOME_PINS in prefs) {
+                val pin = HomePin.Folder(folder)
+                val home = readHomePins(prefs).filterNot { it == pin }
+                writeHomePins(prefs, if (pinned) home + pin else home)
+            }
         }
     }
 
@@ -170,6 +199,16 @@ class UserPreferences private constructor(
         if (paths.isEmpty()) prefs.remove(PINNED_KEY) else prefs[PINNED_KEY] = json.encodeToString(listSerializer, paths)
     }
 
+    private fun decodeHomePinRaw(raw: String): List<String> =
+        runCatching { json.decodeFromString(listSerializer, raw) }.getOrDefault(emptyList())
+
+    private fun readHomePins(prefs: Preferences): List<HomePin> =
+        HomePins.decodeAll(decodeHomePinRaw(prefs[HOME_PINS].orEmpty()))
+
+    private fun writeHomePins(prefs: androidx.datastore.preferences.core.MutablePreferences, pins: List<HomePin>) {
+        prefs[HOME_PINS] = json.encodeToString(listSerializer, HomePins.encodeAll(pins))
+    }
+
     companion object {
         const val GRID_CELL_DEFAULT_DP = 100
         const val GRID_CELL_MIN_DP = 72
@@ -182,6 +221,7 @@ class UserPreferences private constructor(
         private val HIDDEN_SHORTCUTS = stringSetPreferencesKey("hidden_shortcuts")
         private val GRID_CELL_DP = intPreferencesKey("grid_cell_dp")
         private val INDEX_COMPLETE = booleanPreferencesKey("initial_index_complete")
+        private val HOME_PINS = stringPreferencesKey("home_pins")
         private val SHORTCUT_KEYS = setOf(AlbumSources.ALL, AlbumSources.FAVORITES, AlbumSources.TRASH)
     }
 }

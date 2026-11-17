@@ -18,24 +18,29 @@ import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavDestination.Companion.hasRoute
+import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
 import com.akoshreyu.seiri.data.AlbumSources
@@ -64,10 +69,10 @@ fun SeiriNavHost(
     val navController = rememberNavController()
     val overflowExpanded = remember { mutableStateOf(false) }
     var revealed by remember { mutableStateOf<Pair<String, Long>?>(null) }
-    var homeTabName by rememberSaveable { mutableStateOf(SeiriTab.Photos.name) }
-    var homeSelectionActive by remember { mutableStateOf(false) }
-    val homeTab = SeiriTab.valueOf(homeTabName)
-    val shellInset = FloatingTabMetrics.ContentInsetDp.dp
+    val navBottom = with(LocalDensity.current) {
+        WindowInsets.navigationBars.getBottom(this).toDp()
+    }
+    val underBar = tabBarHideDistanceDp(navBottom.value).dp
 
     LifecycleResumeEffect(context) {
         permissionsViewModel.refresh(context)
@@ -84,7 +89,7 @@ fun SeiriNavHost(
                 }
             }
             access.ready && onPermissions -> {
-                navController.navigate(AlbumsRoute) {
+                navController.navigate(PhotosTabRoute) {
                     popUpTo<PermissionsRoute> { inclusive = true }
                     launchSingleTop = true
                 }
@@ -95,6 +100,11 @@ fun SeiriNavHost(
     // Forward still crossfades. Album pops keep the home opaque and fade the album out on
     // [SeiriShare.AlbumPopFadeSpec]: the progress NavHost seeks is the platform's sprung,
     // rebased back progress, about 0.14–0.15 when the finger has crossed ~30% of the width.
+    val backEntry by navController.currentBackStackEntryAsState()
+    val otherTabRoot = backEntry?.destination?.hasRoute<CollectionsTabRoute>() == true ||
+        backEntry?.destination?.hasRoute<TagsTabRoute>() == true
+    BackHandler(enabled = otherTabRoot) { navController.openTab(PhotosTabRoute) }
+
     val navEnter = fadeIn(animationSpec = SeiriShare.ContentFadeSpec)
     val navExit = fadeOut(animationSpec = SeiriShare.ContentFadeSpec)
     val albumExit = fadeOut(animationSpec = SeiriShare.AlbumPopFadeSpec)
@@ -102,7 +112,7 @@ fun SeiriNavHost(
         CompositionLocalProvider(LocalSharedTransitionScope provides this) {
             NavHost(
                 navController = navController,
-                startDestination = if (startOnAlbums) AlbumsRoute else PermissionsRoute,
+                startDestination = if (startOnAlbums) PhotosTabRoute else PermissionsRoute,
                 modifier = Modifier.fillMaxSize(),
                 enterTransition = { navEnter },
                 exitTransition = { navExit },
@@ -116,7 +126,7 @@ fun SeiriNavHost(
                     ProvideTransition {
                         PermissionsScreen(
                             onContinue = {
-                                navController.navigate(AlbumsRoute) {
+                                navController.navigate(PhotosTabRoute) {
                                     popUpTo<PermissionsRoute> { inclusive = true }
                                     launchSingleTop = true
                                 }
@@ -124,50 +134,77 @@ fun SeiriNavHost(
                         )
                     }
                 }
-                composable<AlbumsRoute> {
+                composable<PhotosTabRoute> {
+                    var selecting by remember { mutableStateOf(false) }
                     ProvideTransition {
                         HomeShell(
-                            tab = homeTab,
+                            tab = SeiriTab.Photos,
                             onTab = { next ->
-                                homeTabName = next.name
-                                homeSelectionActive = false
                                 overflowExpanded.value = false
+                                navController.openTab(tabRoute(next))
                             },
-                            selectionActive = homeSelectionActive,
+                            selectionActive = selecting,
                             onSearch = { navController.navigate(searchRoute()) },
                         ) {
-                            when (homeTab) {
-                                SeiriTab.Photos -> AlbumScreen(
-                                    albumKey = AlbumSources.ALL,
-                                    onBack = {},
-                                    showBack = false,
-                                    showCoverHeader = false,
-                                    onSelectionActiveChange = { homeSelectionActive = it },
-                                    bottomContentPadding = shellInset,
-                                    revealItemId = revealed?.takeIf { it.first == AlbumSources.ALL }?.second,
-                                    onSearch = { navController.navigate(searchRoute()) },
-                                    onOpenItem = { index ->
-                                        navController.navigate(ViewerRoute(AlbumSources.ALL, index))
-                                    },
-                                )
-                                SeiriTab.Collections -> AlbumsHomeScreen(
-                                    onOpenAlbum = { key ->
-                                        revealed = null
-                                        navController.navigate(AlbumRoute(key))
-                                    },
-                                    onOpenHiddenFolders = { navController.navigate(HiddenFoldersRoute) },
-                                    onOpenSettings = { navController.navigate(SettingsRoute) },
-                                    overflowExpanded = overflowExpanded.value,
-                                    onOverflowExpandedChange = { overflowExpanded.value = it },
-                                    onOpenQuery = { query -> navController.navigate(searchRoute(query = query)) },
-                                    onSelectionActiveChange = { homeSelectionActive = it },
-                                    contentBottomPadding = shellInset,
-                                )
-                                SeiriTab.Tags -> TagsScreen(
-                                    onOpenSearch = { query -> navController.navigate(searchRoute(query = query)) },
-                                    bottomContentPadding = shellInset,
-                                )
-                            }
+                            AlbumScreen(
+                                albumKey = AlbumSources.ALL,
+                                onBack = {},
+                                showBack = false,
+                                showCoverHeader = false,
+                                onSelectionActiveChange = { selecting = it },
+                                bottomContentPadding = FloatingTabMetrics.ContentInsetDp.dp,
+                                revealItemId = revealed?.takeIf { it.first == AlbumSources.ALL }?.second,
+                                onSearch = { navController.navigate(searchRoute()) },
+                                onOpenItem = { index ->
+                                    navController.navigate(ViewerRoute(AlbumSources.ALL, index))
+                                },
+                            )
+                        }
+                    }
+                }
+                composable<CollectionsTabRoute> {
+                    var selecting by remember { mutableStateOf(false) }
+                    ProvideTransition {
+                        HomeShell(
+                            tab = SeiriTab.Collections,
+                            onTab = { next ->
+                                overflowExpanded.value = false
+                                navController.openTab(tabRoute(next))
+                            },
+                            selectionActive = selecting,
+                            onSearch = { navController.navigate(searchRoute()) },
+                        ) {
+                            AlbumsHomeScreen(
+                                onOpenAlbum = { key ->
+                                    revealed = null
+                                    navController.navigate(AlbumRoute(key))
+                                },
+                                onOpenHiddenFolders = { navController.navigate(HiddenFoldersRoute) },
+                                onOpenSettings = { navController.navigate(SettingsRoute) },
+                                overflowExpanded = overflowExpanded.value,
+                                onOverflowExpandedChange = { overflowExpanded.value = it },
+                                onOpenQuery = { query -> navController.navigate(searchRoute(query = query)) },
+                                onSelectionActiveChange = { selecting = it },
+                                contentBottomPadding = underBar,
+                            )
+                        }
+                    }
+                }
+                composable<TagsTabRoute> {
+                    ProvideTransition {
+                        HomeShell(
+                            tab = SeiriTab.Tags,
+                            onTab = { next ->
+                                overflowExpanded.value = false
+                                navController.openTab(tabRoute(next))
+                            },
+                            selectionActive = false,
+                            onSearch = { navController.navigate(searchRoute()) },
+                        ) {
+                            TagsScreen(
+                                onOpenSearch = { query -> navController.navigate(searchRoute(query = query)) },
+                                bottomContentPadding = underBar,
+                            )
                         }
                     }
                 }
@@ -273,6 +310,20 @@ private fun AnimatedContentTransitionScope<NavBackStackEntry>.albumPopEnter(
  * Leaving an album uses [albumExit], which is gone by the lagged progress a finger at ~30%
  * of the width actually delivers. Every other pop keeps [fallback].
  */
+private fun NavHostController.openTab(route: Any) {
+    navigate(route) {
+        popUpTo<PhotosTabRoute> { saveState = true }
+        launchSingleTop = true
+        restoreState = true
+    }
+}
+
+private fun tabRoute(tab: SeiriTab): Any = when (tab) {
+    SeiriTab.Photos -> PhotosTabRoute
+    SeiriTab.Collections -> CollectionsTabRoute
+    SeiriTab.Tags -> TagsTabRoute
+}
+
 private fun AnimatedContentTransitionScope<NavBackStackEntry>.albumPopExit(
     albumExit: ExitTransition,
     fallback: ExitTransition,

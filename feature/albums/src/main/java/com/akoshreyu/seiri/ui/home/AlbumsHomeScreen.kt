@@ -24,8 +24,10 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -42,6 +44,8 @@ import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Folder
@@ -50,8 +54,9 @@ import androidx.compose.material.icons.outlined.Photo
 import androidx.compose.material.icons.outlined.PlayCircle
 import androidx.compose.material.icons.outlined.Screenshot
 import androidx.compose.material.icons.outlined.Star
+import androidx.compose.material.icons.outlined.Tag
 import androidx.compose.material.icons.outlined.VisibilityOff
-import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -72,13 +77,13 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -105,6 +110,8 @@ import com.akoshreyu.seiri.data.Album
 import com.akoshreyu.seiri.data.AlbumSelection
 import com.akoshreyu.seiri.data.AlbumSources
 import com.akoshreyu.seiri.data.AlbumTitle
+import com.akoshreyu.seiri.data.HomePin
+import com.akoshreyu.seiri.data.HomePins
 import com.akoshreyu.seiri.data.FileSize
 import com.akoshreyu.seiri.data.IndexStatus
 import com.akoshreyu.seiri.data.ItemActionController
@@ -117,6 +124,7 @@ import com.akoshreyu.seiri.ui.FileActionHost
 import com.akoshreyu.seiri.ui.LocalSeiriGraph
 import com.akoshreyu.seiri.ui.MediaThumbnail
 import com.akoshreyu.seiri.ui.R as UiR
+import com.akoshreyu.seiri.tags.search.SearchGrammar
 import com.akoshreyu.seiri.ui.SeiriShare
 import com.akoshreyu.seiri.ui.TrashConfirmDialog
 import com.akoshreyu.seiri.ui.sharedTransitionKey
@@ -143,6 +151,7 @@ data class AlbumsHomeUiState(
     val shortcuts: List<ShortcutUi>,
     val albums: List<Album>,
     val pinnedPaths: Set<String>,
+    val homePins: List<com.akoshreyu.seiri.data.HomePin>? = null,
     val indexStatus: IndexStatus = IndexStatus.Idle,
     val showUntaggedCounts: Boolean = false,
     val refreshing: Boolean = false,
@@ -157,19 +166,23 @@ class AlbumsViewModel(
     private val actions = ItemActionController(repository, viewModelScope, onChanged = ::clearSelection)
     val actionPrompts = actions.prompts
 
+    private val tagChoicesState = MutableStateFlow<List<HomePin.Tag>>(emptyList())
+    val tagChoices: StateFlow<List<HomePin.Tag>> = tagChoicesState.asStateFlow()
+
     val uiState: StateFlow<AlbumsHomeUiState> = combine(
         repository.browse,
         repository.indexStatus,
         repository.untaggedCounts,
         repository.refreshing,
-        combine(preferences.showUntaggedCounts, preferences.hiddenShortcuts) { showUntagged, hidden ->
-            showUntagged to hidden
+        combine(preferences.showUntaggedCounts, preferences.hiddenShortcuts, preferences.homePins) { showUntagged, hidden, pins ->
+            Triple(showUntagged, hidden, pins)
         },
     ) { browse, status, untagged, refreshing, prefs ->
-        val (showUntagged, hidden) = prefs
+        val (showUntagged, hidden, storedPins) = prefs
         mapLibrary(browse, status, untagged, hidden).copy(
             showUntaggedCounts = showUntagged,
             refreshing = refreshing,
+            homePins = HomePins.resolve(storedPins, browse.pinnedPaths),
         )
     }.stateIn(
         viewModelScope,
@@ -223,16 +236,17 @@ class AlbumsViewModel(
         paths.forEach { repository.hideAlbum(it) }
     }
 
-    fun pinFolder(path: String) {
-        if (path !in uiState.value.pinnedPaths) repository.togglePin(path)
+    fun setHomePins(pins: List<HomePin>) {
+        viewModelScope.launch { preferences.setHomePins(pins) }
     }
 
-    fun unpinFolder(path: String) {
-        if (path in uiState.value.pinnedPaths) repository.togglePin(path)
-    }
-
-    fun hideShortcut(key: String) {
-        viewModelScope.launch { preferences.setShortcutHidden(key, hidden = true) }
+    fun refreshTagChoices() {
+        viewModelScope.launch {
+            tagChoicesState.value = repository.searchLexicon().tagHits()
+                .map { HomePin.Tag(it.category, it.name) }
+                .distinct()
+                .sortedWith(compareBy({ it.name }, { it.category }))
+        }
     }
 
     fun refresh() {
@@ -264,6 +278,7 @@ fun AlbumsHomeScreen(
     )
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val selection by viewModel.selection.collectAsStateWithLifecycle()
+    val tagChoices by viewModel.tagChoices.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     var confirmTrashOpen by remember { mutableStateOf(false) }
     val confirmTrash by graph.preferences.confirmTrash.collectAsStateWithLifecycle(false)
@@ -316,9 +331,9 @@ fun AlbumsHomeScreen(
         onOpenSettings = onOpenSettings,
         onRefresh = viewModel::refresh,
         onOpenQuery = onOpenQuery,
-        onPinFolder = viewModel::pinFolder,
-        onUnpinFolder = viewModel::unpinFolder,
-        onHideShortcut = viewModel::hideShortcut,
+        onSavePins = viewModel::setHomePins,
+        onRefreshTags = viewModel::refreshTagChoices,
+        tagChoices = tagChoices,
         contentBottomPadding = contentBottomPadding,
         snackbarHostState = snackbarHostState,
     )
@@ -345,9 +360,9 @@ fun AlbumsHomeContent(
     onPin: () -> Unit = {},
     onHide: () -> Unit = {},
     onOpenQuery: (String) -> Unit = {},
-    onPinFolder: (String) -> Unit = {},
-    onUnpinFolder: (String) -> Unit = {},
-    onHideShortcut: (String) -> Unit = {},
+    onSavePins: (List<HomePin>) -> Unit = {},
+    onRefreshTags: () -> Unit = {},
+    tagChoices: List<HomePin.Tag> = emptyList(),
     contentBottomPadding: Dp = 0.dp,
     snackbarHostState: SnackbarHostState? = null,
     modifier: Modifier = Modifier,
@@ -358,48 +373,19 @@ fun AlbumsHomeContent(
     val layout = collectionsLayout(state)
     val noMedia = state.shortcuts.all { it.count == 0 } && state.albums.isEmpty()
     val allPinned = selection.paths.isNotEmpty() && selection.paths.all { it in state.pinnedPaths }
-    var editing by remember { mutableStateOf(false) }
-    var showAll by remember { mutableStateOf(false) }
-    var addOpen by remember { mutableStateOf(false) }
-    LaunchedEffect(selection.active) {
-        if (selection.active) editing = false
+    var showAll by rememberSaveable { mutableStateOf(false) }
+    var editorOpen by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(editorOpen) {
+        if (editorOpen) onRefreshTags()
     }
     ClearSelectionOnBack(selection.active, onClearSelection)
-    BackHandler(enabled = showAll && !selection.active) { showAll = false }
-    if (addOpen) {
-        val candidates = state.albums.filter { it.path !in state.pinnedPaths }
-        AlertDialog(
-            onDismissRequest = { addOpen = false },
-            title = { Text(stringResource(R.string.pin_add)) },
-            text = {
-                if (candidates.isEmpty()) {
-                    Text(stringResource(R.string.pin_none))
-                } else {
-                    Column(Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState())) {
-                        candidates.forEach { album ->
-                            TextButton(
-                                onClick = {
-                                    addOpen = false
-                                    onPinFolder(album.path)
-                                },
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                Text(album.name, modifier = Modifier.fillMaxWidth())
-                            }
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { addOpen = false }) {
-                    Text(stringResource(UiR.string.action_cancel))
-                }
-            },
-        )
-    }
+    BackHandler(enabled = editorOpen && !selection.active) { editorOpen = false }
+    BackHandler(enabled = showAll && !editorOpen && !selection.active) { showAll = false }
     val shortcutKeys = state.shortcuts.mapTo(HashSet()) { it.key }
+    val pins = state.homePins ?: HomePins.resolve(null, state.pinnedPaths.toList())
     Scaffold(
         modifier = modifier.fillMaxSize(),
+        contentWindowInsets = WindowInsets.statusBars,
         snackbarHost = {
             if (snackbarHostState != null) {
                 SnackbarHost(snackbarHostState, Modifier.padding(bottom = contentBottomPadding))
@@ -462,7 +448,16 @@ fun AlbumsHomeContent(
                 .fillMaxSize()
                 .padding(innerPadding),
         ) {
-            if (showAll) {
+            if (editorOpen) {
+                HomePinEditor(
+                    pins = pins,
+                    albums = state.albums,
+                    tags = tagChoices,
+                    onChange = onSavePins,
+                    contentBottomPadding = contentBottomPadding,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            } else if (showAll) {
                 Column(Modifier.fillMaxSize()) {
                     IndexLine(state)
                     LazyVerticalGrid(
@@ -502,37 +497,36 @@ fun AlbumsHomeContent(
                     IndexLine(state)
                     SectionHeader(
                         title = stringResource(R.string.pinned),
-                        action = stringResource(if (editing) R.string.pinned_done else R.string.pinned_edit),
-                        onAction = { editing = !editing },
+                        action = stringResource(R.string.pinned_edit),
+                        onAction = { editorOpen = true },
                     )
                     LazyRow(
                         contentPadding = PaddingValues(horizontal = 16.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         items(layout.pinned, key = { it.id }) { entry ->
+                            val folderPath = when (entry) {
+                                is PinnedEntry.Folder -> entry.album.path
+                                is PinnedEntry.ScreenshotsAlbum -> entry.album.path
+                                else -> null
+                            }
                             PinnedCard(
                                 entry = entry,
                                 showUntagged = state.showUntaggedCounts,
-                                editing = editing,
-                                removable = entry.removablePin(state.pinnedPaths),
-                                selected = entry is PinnedEntry.Folder &&
-                                    selection.active && entry.album.path in selection.paths,
+                                selected = folderPath != null && selection.active && folderPath in selection.paths,
                                 onClick = {
-                                    val remove = editing && entry.removablePin(state.pinnedPaths)
                                     when (entry) {
-                                        is PinnedEntry.Library ->
-                                            if (remove) onHideShortcut(entry.shortcut.key) else onOpenShortcut(entry.shortcut.key)
-                                        is PinnedEntry.Folder ->
-                                            if (remove) onUnpinFolder(entry.album.path) else onOpenAlbum(entry.album.path)
+                                        is PinnedEntry.Library -> onOpenShortcut(entry.shortcut.key)
+                                        is PinnedEntry.Folder -> onOpenAlbum(entry.album.path)
+                                        is PinnedEntry.ScreenshotsAlbum -> onOpenAlbum(entry.album.path)
+                                        is PinnedEntry.TagPin -> onOpenQuery(SearchGrammar.tagToken(entry.category, entry.name))
                                     }
                                 },
-                                onLongClick = (entry as? PinnedEntry.Folder)?.let { folder ->
-                                    { onLongPressAlbum(folder.album.path) }
-                                },
+                                onLongClick = folderPath?.let { path -> { onLongPressAlbum(path) } },
                             )
                         }
                         item(key = "pin-add") {
-                            AddPinCard(onClick = { addOpen = true })
+                            AddPinCard(onClick = { editorOpen = true })
                         }
                     }
                     SectionHeader(
@@ -560,7 +554,7 @@ fun AlbumsHomeContent(
                         else -> {
                             LazyRow(
                                 contentPadding = PaddingValues(horizontal = 16.dp),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
                             ) {
                                 items(layout.deviceAlbums, key = { it.path }) { album ->
                                     DeviceAlbumCard(
@@ -580,7 +574,7 @@ fun AlbumsHomeContent(
                                     Box(
                                         Modifier
                                             .width(72.dp)
-                                            .height(DeviceCardHeight),
+                                            .height(CoverHeight),
                                         contentAlignment = Alignment.Center,
                                     ) {
                                         Box(
@@ -631,7 +625,8 @@ fun AlbumsHomeContent(
 
 private val PinnedCorner = 28.dp
 private val CoverCorner = 16.dp
-private val DeviceCardHeight = 196.dp
+private val CoverHeight = 120.dp
+private val AlbumTextBlock = 80.dp
 
 @Composable
 private fun IndexLine(state: AlbumsHomeUiState) {
@@ -706,8 +701,6 @@ private fun LibraryMenu(
 private fun PinnedCard(
     entry: PinnedEntry,
     showUntagged: Boolean,
-    editing: Boolean,
-    removable: Boolean,
     selected: Boolean,
     onClick: () -> Unit,
     onLongClick: (() -> Unit)?,
@@ -715,29 +708,31 @@ private fun PinnedCard(
     val title = when (entry) {
         is PinnedEntry.Library -> entry.shortcut.title.text()
         is PinnedEntry.Folder -> entry.album.name
+        is PinnedEntry.ScreenshotsAlbum -> entry.album.name
+        is PinnedEntry.TagPin -> entry.name
     }
     val count = when (entry) {
         is PinnedEntry.Library -> entry.shortcut.count
         is PinnedEntry.Folder -> entry.album.count
+        is PinnedEntry.ScreenshotsAlbum -> entry.album.count
+        is PinnedEntry.TagPin -> null
     }
-    val untagged = (entry as? PinnedEntry.Folder)?.album?.untaggedCount
+    val untagged = when (entry) {
+        is PinnedEntry.Folder -> entry.album.untaggedCount
+        is PinnedEntry.ScreenshotsAlbum -> entry.album.untaggedCount
+        else -> null
+    }
     val icon = when (entry) {
         is PinnedEntry.Library -> when (entry.shortcut.key) {
             AlbumSources.FAVORITES -> Icons.Outlined.Star
             AlbumSources.TRASH -> Icons.Outlined.Delete
             else -> Icons.Outlined.Folder
         }
-        is PinnedEntry.Folder -> if (isScreenshotsFolder(entry.album.name)) {
-            Icons.Outlined.Screenshot
-        } else {
-            Icons.Outlined.Folder
-        }
+        is PinnedEntry.ScreenshotsAlbum -> Icons.Outlined.Screenshot
+        is PinnedEntry.Folder -> Icons.Outlined.Folder
+        is PinnedEntry.TagPin -> Icons.Outlined.Tag
     }
-    val clickLabel = if (editing && removable) {
-        stringResource(if (entry is PinnedEntry.Folder) UiR.string.action_unpin else UiR.string.action_hide)
-    } else {
-        stringResource(R.string.cd_open, title)
-    }
+    val clickLabel = stringResource(R.string.cd_open, title)
     Column(
         modifier = Modifier
             .width(108.dp)
@@ -764,14 +759,6 @@ private fun PinnedCard(
             ) {
                 Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            if (editing && removable) {
-                Icon(
-                    Icons.Filled.Close,
-                    contentDescription = null,
-                    modifier = Modifier.size(16.dp),
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
             if (selected) {
                 Icon(
                     Icons.Filled.Check,
@@ -791,13 +778,15 @@ private fun PinnedCard(
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
         )
-        Text(
-            text = pluralStringResource(UiR.plurals.item_count, count, count),
-            fontSize = 12.sp,
-            lineHeight = 16.sp,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 1,
-        )
+        if (count != null) {
+            Text(
+                text = pluralStringResource(UiR.plurals.item_count, count, count),
+                fontSize = 12.sp,
+                lineHeight = 16.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+            )
+        }
         if (showUntagged && untagged != null && untagged >= 0) {
             Text(
                 text = pluralStringResource(R.plurals.untagged_count, untagged, untagged),
@@ -851,11 +840,9 @@ private fun DeviceAlbumCard(
     width: Dp?,
 ) {
     val shape = RoundedCornerShape(CoverCorner)
-    Box(
+    Column(
         modifier = Modifier
             .then(if (width != null) Modifier.width(width) else Modifier.fillMaxWidth())
-            .height(DeviceCardHeight)
-            .clip(shape)
             .combinedClickable(
                 onClick = onClick,
                 onLongClick = onLongClick,
@@ -863,29 +850,33 @@ private fun DeviceAlbumCard(
                 onLongClickLabel = stringResource(R.string.cd_album_actions),
             ),
     ) {
-        thumbnail(
-            album.backdrop ?: album.cover,
-            Modifier.fillMaxSize().sharedTransitionKey(shareKey),
-        )
         Box(
             Modifier
-                .align(Alignment.BottomCenter)
                 .fillMaxWidth()
-                .height(96.dp)
-                .background(
-                    Brush.verticalGradient(
-                        listOf(Color.Transparent, Color.Black.copy(alpha = 0.72f)),
-                    ),
-                ),
-        )
+                .height(CoverHeight)
+                .clip(shape),
+        ) {
+            thumbnail(
+                album.backdrop ?: album.cover,
+                Modifier.fillMaxSize().sharedTransitionKey(shareKey),
+            )
+            if (selected) {
+                Icon(
+                    Icons.Filled.Check,
+                    contentDescription = stringResource(UiR.string.cd_selected),
+                    modifier = Modifier.align(Alignment.TopEnd).padding(8.dp),
+                    tint = Color.White,
+                )
+            }
+        }
         Column(
             Modifier
-                .align(Alignment.BottomStart)
-                .padding(horizontal = 12.dp, vertical = 8.dp),
+                .fillMaxWidth()
+                .height(AlbumTextBlock)
+                .padding(top = 7.dp),
         ) {
             Text(
                 text = album.name,
-                color = Color.White,
                 fontSize = 14.sp,
                 fontWeight = FontWeight.Medium,
                 lineHeight = 20.sp,
@@ -894,7 +885,7 @@ private fun DeviceAlbumCard(
             )
             Text(
                 text = pluralStringResource(UiR.plurals.item_count, album.count, album.count),
-                color = Color.White.copy(alpha = 0.85f),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
                 fontSize = 12.sp,
                 lineHeight = 16.sp,
                 maxLines = 1,
@@ -902,20 +893,12 @@ private fun DeviceAlbumCard(
             if (showUntagged && album.untaggedCount >= 0) {
                 Text(
                     text = pluralStringResource(R.plurals.untagged_count, album.untaggedCount, album.untaggedCount),
-                    color = Color.White.copy(alpha = 0.85f),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                     fontSize = 12.sp,
                     lineHeight = 16.sp,
                     maxLines = 1,
                 )
             }
-        }
-        if (selected) {
-            Icon(
-                Icons.Filled.Check,
-                contentDescription = stringResource(UiR.string.cd_selected),
-                modifier = Modifier.align(Alignment.TopEnd).padding(8.dp),
-                tint = Color.White,
-            )
         }
     }
 }
@@ -980,4 +963,84 @@ private fun OtherPill(
             overflow = TextOverflow.Ellipsis,
         )
     }
+}
+
+@Composable
+private fun HomePinEditor(
+    pins: List<HomePin>,
+    albums: List<Album>,
+    tags: List<HomePin.Tag>,
+    onChange: (List<HomePin>) -> Unit,
+    contentBottomPadding: Dp,
+    modifier: Modifier = Modifier,
+) {
+    val choices = buildList {
+        add(HomePin.Favorites)
+        add(HomePin.Screenshots)
+        add(HomePin.Trash)
+        albums.forEach { add(HomePin.Folder(it.path)) }
+        addAll(tags)
+    }
+    Column(
+        modifier
+            .verticalScroll(rememberScrollState())
+            .padding(bottom = contentBottomPadding),
+    ) {
+        Text(
+            text = stringResource(R.string.pinned_edit),
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+            style = MaterialTheme.typography.titleMedium,
+        )
+        pins.forEachIndexed { index, pin ->
+            Row(Modifier.fillMaxWidth().padding(start = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = pinLabel(pin, albums),
+                    modifier = Modifier.weight(1f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                IconButton(
+                    onClick = { onChange(HomePins.move(pins, index, index - 1)) },
+                    enabled = index > 0,
+                ) {
+                    Icon(Icons.Filled.KeyboardArrowUp, contentDescription = stringResource(R.string.pin_move_up))
+                }
+                IconButton(
+                    onClick = { onChange(HomePins.move(pins, index, index + 1)) },
+                    enabled = index < pins.lastIndex,
+                ) {
+                    Icon(Icons.Filled.KeyboardArrowDown, contentDescription = stringResource(R.string.pin_move_down))
+                }
+                IconButton(onClick = { onChange(HomePins.toggle(pins, pin)) }) {
+                    Icon(Icons.Filled.Close, contentDescription = stringResource(UiR.string.action_unpin))
+                }
+            }
+        }
+        Text(
+            text = stringResource(R.string.pin_add),
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+            style = MaterialTheme.typography.titleMedium,
+        )
+        choices.filter { it !in pins }.forEach { pin ->
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .combinedClickable(onClick = { onChange(HomePins.toggle(pins, pin)) })
+                    .padding(horizontal = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Checkbox(checked = false, onCheckedChange = { onChange(HomePins.toggle(pins, pin)) })
+                Text(pinLabel(pin, albums), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+    }
+}
+
+@Composable
+private fun pinLabel(pin: HomePin, albums: List<Album>): String = when (pin) {
+    HomePin.Favorites -> stringResource(UiR.string.shortcut_favorites)
+    HomePin.Trash -> stringResource(UiR.string.shortcut_trash)
+    HomePin.Screenshots -> albums.firstOrNull { isScreenshotsFolder(it.name) }?.name ?: SCREENSHOTS_FOLDER_NAME
+    is HomePin.Folder -> albums.find { it.path == pin.path }?.name ?: pin.path.substringAfterLast('/')
+    is HomePin.Tag -> pin.name
 }

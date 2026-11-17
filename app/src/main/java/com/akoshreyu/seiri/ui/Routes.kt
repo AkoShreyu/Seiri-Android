@@ -15,7 +15,13 @@ import kotlinx.serialization.Serializable
 data object PermissionsRoute
 
 @Serializable
-data object AlbumsRoute
+data object PhotosTabRoute
+
+@Serializable
+data object CollectionsTabRoute
+
+@Serializable
+data object TagsTabRoute
 
 @Serializable
 data object HiddenFoldersRoute

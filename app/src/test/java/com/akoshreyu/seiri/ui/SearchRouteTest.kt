@@ -49,8 +49,8 @@ class SearchRouteTest {
         val key = "folder:/storage/emulated/0/Pictures/Camera"
         rule.setContent {
             val navController = rememberNavController()
-            NavHost(navController = navController, startDestination = AlbumsRoute) {
-                composable<AlbumsRoute> {
+            NavHost(navController = navController, startDestination = PhotosTabRoute) {
+                composable<PhotosTabRoute> {
                     LaunchedEffect(Unit) {
                         navController.navigate(searchRoute(scope = key, albumKey = key, query = "1girl"))
                     }
