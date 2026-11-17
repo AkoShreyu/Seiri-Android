@@ -48,11 +48,12 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.pluralStringResource
@@ -73,11 +74,11 @@ import com.akoshreyu.seiri.ui.LocalSeiriGraph
 import com.akoshreyu.seiri.ui.MediaThumbnail
 import com.akoshreyu.seiri.ui.R as UiR
 import com.akoshreyu.seiri.ui.SeiriMotion
+import com.akoshreyu.seiri.ui.gridPlaceholderColor
 
 private val TileShape = RoundedCornerShape(16.dp)
 private val FieldShape = RoundedCornerShape(8.dp)
 private val ChipShape = RoundedCornerShape(8.dp)
-private val Placeholder = Color(0xFFDADCE0)
 private val Short2 = tween<Float>(durationMillis = SeiriMotion.Short2, easing = SeiriMotion.Standard)
 
 private val TitleSmall = TextStyle(
@@ -103,10 +104,16 @@ fun TagsScreen(
     onOpenSearch: (String) -> Unit,
     modifier: Modifier = Modifier,
     bottomContentPadding: Dp = 0.dp,
+    onSelectionActiveChange: (Boolean) -> Unit = {},
 ) {
     val repository = LocalSeiriGraph.current.repository
     val viewModel: TagsViewModel = viewModel(factory = TagsViewModel.factory(repository))
     val state by viewModel.ui.collectAsStateWithLifecycle()
+    val selecting = state.selected.isNotEmpty()
+    LaunchedEffect(selecting) { onSelectionActiveChange(selecting) }
+    DisposableEffect(onSelectionActiveChange) {
+        onDispose { onSelectionActiveChange(false) }
+    }
     LifecycleResumeEffect(viewModel) {
         viewModel.refresh()
         onPauseOrDispose { }
@@ -380,7 +387,7 @@ private fun TagTileCard(
                         Modifier
                             .fillMaxWidth()
                             .aspectRatio(1f)
-                            .background(Placeholder),
+                            .background(gridPlaceholderColor()),
                     )
                 } else {
                     MediaThumbnail(

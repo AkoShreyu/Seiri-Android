@@ -191,6 +191,7 @@ fun SeiriNavHost(
                     }
                 }
                 composable<TagsTabRoute> {
+                    var selecting by remember { mutableStateOf(false) }
                     ProvideTransition {
                         HomeShell(
                             tab = SeiriTab.Tags,
@@ -198,12 +199,13 @@ fun SeiriNavHost(
                                 overflowExpanded.value = false
                                 navController.openTab(tabRoute(next))
                             },
-                            selectionActive = false,
+                            selectionActive = selecting,
                             onSearch = { navController.navigate(searchRoute()) },
                         ) {
                             TagsScreen(
                                 onOpenSearch = { query -> navController.navigate(searchRoute(query = query)) },
                                 bottomContentPadding = underBar,
+                                onSelectionActiveChange = { selecting = it },
                             )
                         }
                     }
