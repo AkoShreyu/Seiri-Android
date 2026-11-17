@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -70,6 +71,7 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.akoshreyu.seiri.search.R
+import com.akoshreyu.seiri.tags.TagCategory
 import com.akoshreyu.seiri.ui.LocalSeiriGraph
 import com.akoshreyu.seiri.ui.MediaThumbnail
 import com.akoshreyu.seiri.ui.R as UiR
@@ -153,7 +155,12 @@ internal fun TagsContent(
     bottomContentPadding: Dp = 0.dp,
 ) {
     val selecting = state.selected.isNotEmpty()
-    Column(modifier.fillMaxSize()) {
+    Column(
+        modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.surface)
+            .statusBarsPadding(),
+    ) {
         FilterRow(
             query = state.query,
             sort = state.sort,
@@ -423,6 +430,14 @@ private fun TagTileCard(
                 modifier = Modifier.padding(start = 8.dp, end = 8.dp, top = 7.dp),
             )
             Text(
+                text = TagCategoryLabel(tag.category),
+                style = LabelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(start = 8.dp, end = 8.dp, top = 2.dp),
+            )
+            Text(
                 text = tag.count.toString(),
                 style = LabelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -430,4 +445,12 @@ private fun TagTileCard(
             )
         }
     }
+}
+
+@Composable
+private fun TagCategoryLabel(category: String): String = when (category) {
+    TagCategory.CHARACTER -> stringResource(R.string.tag_category_character)
+    TagCategory.GENERAL -> stringResource(R.string.tag_category_general)
+    TagCategory.RATING -> stringResource(R.string.tag_category_rating)
+    else -> category
 }

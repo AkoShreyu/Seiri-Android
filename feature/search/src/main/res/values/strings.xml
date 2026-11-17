@@ -43,6 +43,9 @@
     <string name="tags_sort_count">Most used</string>
     <string name="tags_sort_name">A–Z</string>
     <string name="tags_empty">No tags</string>
+    <string name="tag_category_character">Character</string>
+    <string name="tag_category_general">General</string>
+    <string name="tag_category_rating">Rating</string>
     <string name="tags_search_selected">Search</string>
     <string name="rating_g">g</string>
     <string name="rating_s">s</string>
