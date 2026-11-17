@@ -42,6 +42,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -52,6 +53,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.pluralStringResource
@@ -61,6 +63,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -392,21 +395,14 @@ private fun AlbumBrowseContent(
         val loadingDescription = stringResource(UiR.string.loading)
         Scaffold(modifier = Modifier.fillMaxSize()) { innerPadding ->
             Column(Modifier.fillMaxSize().padding(innerPadding).padding(bottom = bottomContentPadding)) {
-                TopAppBar(
-                    title = { Text(header.title.text()) },
-                    navigationIcon = {
-                        if (showBack) {
-                            IconButton(onClick = onBack) {
-                                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(UiR.string.back))
-                            }
-                        }
-                    },
-                    actions = {
-                        IconButton(onClick = onSearch) {
-                            Icon(Icons.Filled.Search, contentDescription = stringResource(UiR.string.search))
-                        }
-                    },
-                )
+                LibraryTopBar(
+                    title = header.title.text(),
+                    onBack = if (showBack) onBack else null,
+                ) {
+                    IconButton(onClick = onSearch) {
+                        Icon(Icons.Filled.Search, contentDescription = stringResource(UiR.string.search))
+                    }
+                }
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     if (waiting || pages.loadState.refresh is LoadState.Loading) {
                         CircularProgressIndicator(Modifier.semantics { contentDescription = loadingDescription })
@@ -463,22 +459,15 @@ private fun AlbumBrowseContent(
                     onClearBackdrop = onClearBackdrop,
                 )
             } else {
-                TopAppBar(
-                    title = { Text(header.title.text()) },
-                    navigationIcon = {
-                        if (showBack) {
-                            IconButton(onClick = onBack) {
-                                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(UiR.string.back))
-                            }
-                        }
-                    },
-                    actions = {
-                        AlbumLayoutMenu(onColumns, onClearBackdrop)
-                        IconButton(onClick = onSearch) {
-                            Icon(Icons.Filled.Search, contentDescription = stringResource(UiR.string.search))
-                        }
-                    },
-                )
+                LibraryTopBar(
+                    title = header.title.text(),
+                    onBack = if (showBack) onBack else null,
+                ) {
+                    AlbumLayoutMenu(onColumns, onClearBackdrop)
+                    IconButton(onClick = onSearch) {
+                        Icon(Icons.Filled.Search, contentDescription = stringResource(UiR.string.search))
+                    }
+                }
             }
             val columns = header.columns
             val gridState = rememberPagingRevealState(revealItemId, pages)
@@ -557,19 +546,14 @@ fun AlbumContent(
         Scaffold(
             modifier = modifier.fillMaxSize(),
             topBar = {
-                TopAppBar(
-                    title = { Text(state.title.text()) },
-                    navigationIcon = {
-                        IconButton(onClick = onBack) {
-                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(UiR.string.back))
-                        }
-                    },
-                    actions = {
-                        IconButton(onClick = onSearch) {
-                            Icon(Icons.Filled.Search, contentDescription = stringResource(UiR.string.search))
-                        }
-                    },
-                )
+                LibraryTopBar(
+                    title = state.title.text(),
+                    onBack = onBack,
+                ) {
+                    IconButton(onClick = onSearch) {
+                        Icon(Icons.Filled.Search, contentDescription = stringResource(UiR.string.search))
+                    }
+                }
             },
         ) { innerPadding ->
             Box(Modifier.fillMaxSize().padding(innerPadding), contentAlignment = Alignment.Center) {
@@ -628,6 +612,39 @@ fun AlbumContent(
             }
         }
     }
+}
+
+/** Album and search action bar: 64 dp, 20 sp title, 3 dp elevation. */
+@Composable
+private fun LibraryTopBar(
+    title: String,
+    onBack: (() -> Unit)?,
+    actions: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit,
+) {
+    TopAppBar(
+        modifier = Modifier.shadow(3.dp),
+        expandedHeight = 64.dp,
+        colors = TopAppBarDefaults.topAppBarColors(
+            containerColor = MaterialTheme.colorScheme.surface,
+        ),
+        title = {
+            Text(
+                text = title,
+                fontSize = 20.sp,
+                lineHeight = 28.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        },
+        navigationIcon = {
+            if (onBack != null) {
+                IconButton(onClick = onBack) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(UiR.string.back))
+                }
+            }
+        },
+        actions = actions,
+    )
 }
 
 @Composable

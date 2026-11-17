@@ -5,6 +5,11 @@
     <string name="mute">Mute</string>
     <string name="unmute">Unmute</string>
     <string name="seek">Seek</string>
+    <string name="playback_speed">Playback speed</string>
+    <plurals name="seek_seconds">
+        <item quantity="one">%d second</item>
+        <item quantity="other">%d seconds</item>
+    </plurals>
     <string name="action_set_as">Set as</string>
     <string name="action_edit">Edit</string>
     <string name="no_handler">No app on this device can open this image.</string>

@@ -30,6 +30,40 @@ class VideoPlayerTest {
     fun formatClockMapsZeroAndSixtyFiveSeconds() {
         assertEquals("0:00", formatClock(0))
         assertEquals("1:05", formatClock(65_000))
+        assertEquals("1:02:03", formatClock(3_723_000))
+    }
+
+    @Test
+    fun viewerBarGrowsOnlyAboveFontScaleOnePointThree() {
+        assertEquals(64, viewerChromeContentDp(1f))
+        assertEquals(64, viewerChromeContentDp(1.3f))
+        assertEquals(96, viewerChromeContentDp(1.31f))
+        assertEquals(96, VIEWER_GRADIENT_DP)
+    }
+
+    @Test
+    fun doubleTapThirdsSeekFiveSecondsAndClamp() {
+        val width = 300f
+        assertEquals(VideoSeekSide.Rewind, videoSeekSide(0f, width))
+        assertEquals(VideoSeekSide.Rewind, videoSeekSide(width * SEEK_LEFT_FRACTION, width))
+        assertEquals(VideoSeekSide.None, videoSeekSide(width * 0.5f, width))
+        assertEquals(VideoSeekSide.Forward, videoSeekSide(width * SEEK_RIGHT_FRACTION, width))
+        assertEquals(VideoSeekSide.Forward, videoSeekSide(width, width))
+        assertEquals(VideoSeekSide.None, videoSeekSide(10f, 0f))
+        assertEquals(0L, clampedSeek(1_000L, 10_000L, -SEEK_DELTA_MS))
+        assertEquals(6_000L, clampedSeek(1_000L, 10_000L, SEEK_DELTA_MS))
+        assertEquals(10_000L, clampedSeek(8_000L, 10_000L, SEEK_DELTA_MS))
+        assertEquals(5_000L, VIDEO_CONTROLS_HIDE_MS)
+        assertEquals(650L, SEEK_OVERLAY_MS)
+    }
+
+    @Test
+    fun speedsAreTheQuarterToDoubleSetAtPitchOne() {
+        assertEquals(listOf(0.25f, 0.5f, 1f, 1.5f, 2f), PLAYBACK_SPEEDS.toList())
+        assertEquals(1f, PLAYBACK_PITCH, 0f)
+        assertEquals("0.25X", speedLabel(0.25f))
+        assertEquals("1X", speedLabel(1f))
+        assertEquals("2X", speedLabel(2f))
     }
 
     @Test

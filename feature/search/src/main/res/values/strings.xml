@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="search_prompt">Add a tag or a filter.</string>
+    <string name="search_field_hint">Search tags</string>
     <string name="search_none">No results.</string>
     <string name="search_everywhere">Everywhere</string>
     <string name="search_sort">Sort</string>

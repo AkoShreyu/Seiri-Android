@@ -43,8 +43,6 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -535,6 +533,11 @@ fun ViewerContent(
     var dismissPose by remember { mutableStateOf(DismissPoseRest) }
     var dismissing by remember { mutableStateOf(false) }
     var screenHeightPx by remember { mutableFloatStateOf(0f) }
+    val playing = rememberPlaying(player)
+    VideoChromeAutoHide(
+        enabled = showChrome && pageItem.isVideo && playing,
+        onHide = onToggleChrome,
+    )
     SideEffect { onPageItem(pageItem) }
     ViewerScaffold(
         title = pageItem.displayName,
@@ -592,6 +595,7 @@ fun ViewerContent(
                             player = if (page == pagerState.currentPage) player else null,
                             shareKey = shareKey,
                             onToggleChrome = onToggleChrome,
+                            showControls = showChrome,
                             modifier = Modifier.fillMaxSize(),
                             thumbnail = thumbnail,
                         )
@@ -635,52 +639,40 @@ private fun ViewerScaffold(
                 } else {
                     Modifier
                 }
-                Box(Modifier.fillMaxWidth().then(barModifier)) {
-                TopAppBar(
-                    title = {
-                        Text(
-                            text = title,
-                            color = Color.White,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
+                ViewerTopChrome(modifier = barModifier) {
+                    IconButton(onClick = onBack) {
+                        Icon(
+                            Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = stringResource(UiR.string.back),
+                            tint = Color.White,
                         )
-                    },
-                    navigationIcon = {
-                        IconButton(onClick = onBack) {
+                    }
+                    Text(
+                        text = title,
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (onInfo != null) {
+                        IconButton(onClick = onInfo) {
                             Icon(
-                                Icons.AutoMirrored.Filled.ArrowBack,
-                                contentDescription = stringResource(UiR.string.back),
+                                Icons.Outlined.Info,
+                                contentDescription = stringResource(R.string.info),
                                 tint = Color.White,
                             )
                         }
-                    },
-                    actions = {
-                        if (onInfo != null) {
-                            IconButton(onClick = onInfo) {
-                                Icon(
-                                    Icons.Outlined.Info,
-                                    contentDescription = stringResource(R.string.info),
-                                    tint = Color.White,
-                                )
-                            }
+                    }
+                    if (onMore != null) {
+                        IconButton(onClick = onMore) {
+                            Icon(
+                                Icons.Filled.MoreVert,
+                                contentDescription = stringResource(UiR.string.action_more),
+                                tint = Color.White,
+                            )
                         }
-                        if (onMore != null) {
-                            IconButton(onClick = onMore) {
-                                Icon(
-                                    Icons.Filled.MoreVert,
-                                    contentDescription = stringResource(UiR.string.action_more),
-                                    tint = Color.White,
-                                )
-                            }
-                            moreMenu()
-                        }
-                    },
-                    colors = TopAppBarDefaults.topAppBarColors(
-                        containerColor = Color.Black.copy(alpha = 0.72f),
-                        titleContentColor = Color.White,
-                        navigationIconContentColor = Color.White,
-                    ),
-                )
+                        moreMenu()
+                    }
                 }
             }
         },

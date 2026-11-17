@@ -24,22 +24,30 @@ import androidx.annotation.OptIn
 import androidx.compose.animation.EnterExitState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -52,13 +60,21 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.media3.common.PlaybackParameters
 import androidx.core.app.PictureInPictureModeChangedInfo
 import androidx.core.net.toUri
 import androidx.core.util.Consumer
@@ -107,6 +123,44 @@ internal fun pipAspect(width: Int, height: Int): PipAspect? {
 }
 
 internal data class PipAspect(val numerator: Int, val denominator: Int)
+
+/** Transport hides after this long while a video is playing. Shreyas: 5 s. */
+internal const val VIDEO_CONTROLS_HIDE_MS = 5_000L
+
+internal const val SEEK_DELTA_MS = 5_000L
+internal const val SEEK_OVERLAY_MS = 650L
+internal const val SEEK_LEFT_FRACTION = 0.33333334f
+internal const val SEEK_RIGHT_FRACTION = 0.6666666f
+
+internal val PLAYBACK_SPEEDS = floatArrayOf(0.25f, 0.5f, 1f, 1.5f, 2f)
+internal const val PLAYBACK_PITCH = 1f
+
+internal enum class VideoSeekSide { Rewind, None, Forward }
+
+/** Left third rewinds, right third advances, middle does not seek. */
+internal fun videoSeekSide(xPx: Float, widthPx: Float): VideoSeekSide {
+    if (widthPx <= 0f) return VideoSeekSide.None
+    return when {
+        xPx <= widthPx * SEEK_LEFT_FRACTION -> VideoSeekSide.Rewind
+        xPx >= widthPx * SEEK_RIGHT_FRACTION -> VideoSeekSide.Forward
+        else -> VideoSeekSide.None
+    }
+}
+
+/** Seek delta clamped to the clip. */
+internal fun clampedSeek(positionMs: Long, durationMs: Long, deltaMs: Long): Long {
+    val end = durationMs.coerceAtLeast(0L)
+    return (positionMs + deltaMs).coerceIn(0L, end)
+}
+
+internal fun speedLabel(speed: Float): String = when (speed) {
+    0.25f -> "0.25X"
+    0.5f -> "0.5X"
+    1f -> "1X"
+    1.5f -> "1.5X"
+    2f -> "2X"
+    else -> speed.toString()
+}
 
 /** Playback position as `m:ss`, or `h:mm:ss` once an hour is reached. */
 internal fun formatClock(positionMs: Long): String {
@@ -244,6 +298,7 @@ internal fun VideoPage(
     player: Player?,
     shareKey: String?,
     onToggleChrome: () -> Unit,
+    showControls: Boolean,
     modifier: Modifier = Modifier,
     thumbnail: @Composable (MediaItem, Modifier, String?) -> Unit,
 ) {
@@ -263,10 +318,101 @@ internal fun VideoPage(
                 contentScale = ContentScale.Fit,
             )
         }
+        var skipSide by remember { mutableStateOf<VideoSeekSide?>(null) }
+        LaunchedEffect(skipSide) {
+            if (skipSide == null) return@LaunchedEffect
+            delay(SEEK_OVERLAY_MS)
+            skipSide = null
+        }
         Box(
             Modifier
                 .fillMaxSize()
-                .clickable(onClick = onToggleChrome),
+                .pointerInput(player) {
+                    detectTapGestures(
+                        onTap = { onToggleChrome() },
+                        onDoubleTap = { offset ->
+                            val side = videoSeekSide(offset.x, size.width.toFloat())
+                            val active = player
+                            if (side == VideoSeekSide.None || active == null) {
+                                onToggleChrome()
+                                return@detectTapGestures
+                            }
+                            val duration = active.duration.let { if (it < 0L) 0L else it }
+                            val delta = if (side == VideoSeekSide.Rewind) -SEEK_DELTA_MS else SEEK_DELTA_MS
+                            active.seekTo(clampedSeek(active.currentPosition, duration, delta))
+                            skipSide = side
+                        },
+                    )
+                },
+        )
+        if (showControls && player != null) {
+            CenterTransport(player, Modifier.align(Alignment.Center))
+        }
+        if (skipSide != null) {
+            Text(
+                text = pluralStringResource(R.plurals.seek_seconds, 5, 5),
+                color = Color.White,
+                fontSize = 16.sp,
+                fontWeight = FontWeight.Medium,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.align(Alignment.Center),
+            )
+        }
+    }
+}
+
+/** Hides video chrome after [VIDEO_CONTROLS_HIDE_MS] while playback is running. */
+@Composable
+internal fun VideoChromeAutoHide(enabled: Boolean, onHide: () -> Unit) {
+    LaunchedEffect(enabled) {
+        if (!enabled) return@LaunchedEffect
+        delay(VIDEO_CONTROLS_HIDE_MS)
+        onHide()
+    }
+}
+
+@Composable
+internal fun rememberPlaying(player: Player): Boolean {
+    var playing by remember(player) { mutableStateOf(player.isPlaying) }
+    DisposableEffect(player) {
+        val listener = object : Player.Listener {
+            override fun onIsPlayingChanged(isPlaying: Boolean) {
+                playing = isPlaying
+            }
+        }
+        player.addListener(listener)
+        playing = player.isPlaying
+        onDispose { player.removeListener(listener) }
+    }
+    return playing
+}
+
+@Composable
+private fun CenterTransport(player: Player, modifier: Modifier = Modifier) {
+    var showPause by remember(player) { mutableStateOf(false) }
+    DisposableEffect(player) {
+        val listener = object : Player.Listener {
+            override fun onEvents(player: Player, events: Player.Events) {
+                showPause = player.playWhenReady && player.playbackState != Player.STATE_ENDED
+            }
+        }
+        player.addListener(listener)
+        showPause = player.playWhenReady && player.playbackState != Player.STATE_ENDED
+        onDispose { player.removeListener(listener) }
+    }
+    Box(
+        modifier
+            .size(48.dp)
+            .clip(CircleShape)
+            .background(Color(0x89000000))
+            .clickable(onClick = { togglePlay(player) }),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            imageVector = if (showPause) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+            contentDescription = stringResource(if (showPause) R.string.pause else R.string.play),
+            tint = Color.White,
+            modifier = Modifier.size(24.dp),
         )
     }
 }
@@ -307,26 +453,26 @@ internal fun VideoControls(player: Player, modifier: Modifier = Modifier) {
             delay(200)
         }
     }
+    var speed by remember(player) { mutableFloatStateOf(player.playbackParameters.speed) }
+    var speedOpen by remember(player) { mutableStateOf(false) }
     val seekLabel = stringResource(R.string.seek)
+    val clock = MaterialTheme.typography.labelLarge.copy(
+        color = Color.White,
+        fontFeatureSettings = "tnum",
+    )
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .background(Color.Black.copy(alpha = 0.55f))
+            .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0x80000000))))
             .navigationBarsPadding()
-            .padding(horizontal = 4.dp),
+            .padding(start = 8.dp, end = 4.dp)
+            .height(48.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        IconButton(onClick = { togglePlay(player) }) {
-            Icon(
-                imageVector = if (showPause) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                contentDescription = stringResource(if (showPause) R.string.pause else R.string.play),
-                tint = Color.White,
-            )
-        }
         Text(
             text = formatClock(positionMs),
-            color = Color.White,
-            style = MaterialTheme.typography.labelLarge,
+            style = clock,
+            modifier = Modifier.padding(horizontal = 4.dp),
         )
         Slider(
             value = fraction,
@@ -344,17 +490,44 @@ internal fun VideoControls(player: Player, modifier: Modifier = Modifier) {
                 pull()
             },
             valueRange = 0f..1f,
+            colors = SliderDefaults.colors(
+                thumbColor = Color.White,
+                activeTrackColor = Color.White,
+                inactiveTrackColor = Color(0xFF9AA0A6),
+            ),
             modifier = Modifier
                 .weight(1f)
                 .semantics { contentDescription = seekLabel },
         )
         Text(
             text = formatClock(durationMs),
-            color = Color.White,
-            style = MaterialTheme.typography.labelLarge,
+            style = clock,
+            modifier = Modifier.padding(horizontal = 4.dp),
         )
+        val speedDescription = stringResource(R.string.playback_speed)
+        Box {
+            TextButton(
+                onClick = { speedOpen = true },
+                modifier = Modifier.semantics { contentDescription = speedDescription },
+            ) {
+                Text(speedLabel(speed), color = Color.White)
+            }
+            DropdownMenu(expanded = speedOpen, onDismissRequest = { speedOpen = false }) {
+                PLAYBACK_SPEEDS.forEach { rate ->
+                    DropdownMenuItem(
+                        text = { Text(speedLabel(rate)) },
+                        onClick = {
+                            speed = rate
+                            speedOpen = false
+                            player.playbackParameters = PlaybackParameters(rate, PLAYBACK_PITCH)
+                        },
+                    )
+                }
+            }
+        }
         IconButton(
             onClick = { player.volume = if (player.volume == 0f) 1f else 0f },
+            modifier = Modifier.size(48.dp),
         ) {
             Icon(
                 imageVector = if (muted) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
