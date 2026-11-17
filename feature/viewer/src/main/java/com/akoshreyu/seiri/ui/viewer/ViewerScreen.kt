@@ -455,10 +455,12 @@ fun ViewerContent(
     val pageSettled = !pagerState.isScrollInProgress
     val player = rememberViewerPlayer()
     BindViewerPlayback(player, pageItem, pageSettled)
+    val inPip = rememberViewerPictureInPicture(player, pageItem, pageSettled)
+    val showChrome = chromeVisible && !inPip
     SideEffect { onPageItem(pageItem) }
     ViewerScaffold(
         title = pageItem.displayName,
-        showChrome = chromeVisible,
+        showChrome = showChrome,
         snackbarHostState = snackbarHostState,
         onBack = onBack,
         onInfo = onInfo?.let { callback -> { callback(pageItem) } },
@@ -490,7 +492,7 @@ fun ViewerContent(
                     image(item, Modifier.fillMaxSize(), shareKey, onToggleChrome)
                 }
             }
-            if (chromeVisible && pageItem.isVideo) {
+            if (showChrome && pageItem.isVideo) {
                 VideoControls(
                     player = player,
                     modifier = Modifier.align(Alignment.BottomCenter),

@@ -32,6 +32,32 @@ class VideoPlayerTest {
         assertEquals("1:05", formatClock(65_000))
     }
 
+    @Test
+    fun pipAspectIsNullWhenEitherSideIsZeroAndClamps() {
+        assertEquals(null, pipAspect(0, 1080))
+        assertEquals(null, pipAspect(1920, 0))
+        assertEquals(PipAspect(16, 9), pipAspect(1920, 1080))
+        assertEquals(PipAspect(9, 16), pipAspect(1080, 1920))
+        assertEquals(PipAspect(239, 100), pipAspect(10_000, 100))
+        assertEquals(PipAspect(100, 239), pipAspect(100, 10_000))
+    }
+
+    @Test
+    fun pipAutoEnterIsTrueOnlyForAPlayingVideoPage() {
+        val video = item("video/mp4")
+        val photo = item("image/jpeg")
+        assertTrue(pipAutoEnter(video, pageSettled = true, isPlaying = true))
+        assertFalse(pipAutoEnter(video, pageSettled = true, isPlaying = false))
+        assertFalse(pipAutoEnter(video, pageSettled = false, isPlaying = true))
+        assertFalse(pipAutoEnter(photo, pageSettled = true, isPlaying = true))
+    }
+
+    @Test
+    fun pauseOnStopIsFalseWhileInPictureInPicture() {
+        assertFalse(pauseOnStop(inPip = true))
+        assertTrue(pauseOnStop(inPip = false))
+    }
+
     private fun item(mime: String) = MediaItem(
         id = 1,
         path = "/storage/emulated/0/DCIM/Camera/item",

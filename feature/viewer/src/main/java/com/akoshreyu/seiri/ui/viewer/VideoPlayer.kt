@@ -9,6 +9,17 @@
 
 package com.akoshreyu.seiri.ui.viewer
 
+import android.app.PendingIntent
+import android.app.PictureInPictureParams
+import android.app.RemoteAction
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.ContextWrapper
+import android.content.Intent
+import android.content.IntentFilter
+import android.graphics.drawable.Icon
+import android.util.Rational
+import androidx.activity.ComponentActivity
 import androidx.annotation.OptIn
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -33,6 +44,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -46,7 +58,12 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.core.app.PictureInPictureModeChangedInfo
 import androidx.core.net.toUri
+import androidx.core.util.Consumer
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.media3.common.MediaItem as PlaybackItem
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
@@ -57,9 +74,37 @@ import com.akoshreyu.seiri.viewer.R
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 
+private const val PIP_CONTROL = "com.akoshreyu.seiri.PIP_PLAY_PAUSE"
+
+/** Platform picture-in-picture window is limited to about 0.42–2.39. */
+private const val PIP_MAX_NUMERATOR = 239
+private const val PIP_MAX_DENOMINATOR = 100
+
 /** True only when the pager has settled on a video page. */
 internal fun shouldPlay(item: MediaItem, pageSettled: Boolean): Boolean =
     pageSettled && item.isVideo
+
+/** True only while that settled page is a video and playback is running. */
+internal fun pipAutoEnter(item: MediaItem, pageSettled: Boolean, isPlaying: Boolean): Boolean =
+    shouldPlay(item, pageSettled) && isPlaying
+
+/** Home leaves the activity stopped. PiP stays visible, so playback continues. */
+internal fun pauseOnStop(inPip: Boolean): Boolean = !inPip
+
+/** Width over height, reduced, or null when either side is 0. Clamped to 100:239–239:100. */
+internal fun pipAspect(width: Int, height: Int): PipAspect? {
+    if (width <= 0 || height <= 0) return null
+    if (width.toLong() * PIP_MAX_DENOMINATOR > PIP_MAX_NUMERATOR.toLong() * height) {
+        return PipAspect(PIP_MAX_NUMERATOR, PIP_MAX_DENOMINATOR)
+    }
+    if (width.toLong() * PIP_MAX_NUMERATOR < PIP_MAX_DENOMINATOR.toLong() * height) {
+        return PipAspect(PIP_MAX_DENOMINATOR, PIP_MAX_NUMERATOR)
+    }
+    val divisor = gcd(width, height)
+    return PipAspect(width / divisor, height / divisor)
+}
+
+internal data class PipAspect(val numerator: Int, val denominator: Int)
 
 /** Playback position as `m:ss`, or `h:mm:ss` once an hour is reached. */
 internal fun formatClock(positionMs: Long): String {
@@ -114,6 +159,80 @@ internal fun BindViewerPlayback(player: Player, item: MediaItem, pageSettled: Bo
     LaunchedEffect(item.id, item.contentUri, item.isVideo, pageSettled) {
         syncPlayback(player, item, pageSettled)
     }
+}
+
+/**
+ * Auto-enters only for a playing settled video. One play/pause action, registered here
+ * rather than in the manifest. Returns whether the activity is currently in PiP.
+ */
+@Composable
+internal fun rememberViewerPictureInPicture(
+    player: Player,
+    item: MediaItem,
+    pageSettled: Boolean,
+): Boolean {
+    val context = LocalContext.current
+    val activity = remember(context) { context.findActivity() }
+    var inPip by remember { mutableStateOf(activity?.isInPictureInPictureMode == true) }
+    if (activity == null) return inPip
+
+    var playing by remember(player) { mutableStateOf(player.isPlaying) }
+    var decodedWidth by remember(player) { mutableIntStateOf(player.videoSize.width) }
+    var decodedHeight by remember(player) { mutableIntStateOf(player.videoSize.height) }
+    DisposableEffect(player) {
+        val listener = object : Player.Listener {
+            override fun onEvents(player: Player, events: Player.Events) {
+                playing = player.isPlaying
+                decodedWidth = player.videoSize.width
+                decodedHeight = player.videoSize.height
+            }
+        }
+        player.addListener(listener)
+        onDispose { player.removeListener(listener) }
+    }
+    val aspect = pipAspect(item.width, item.height) ?: pipAspect(decodedWidth, decodedHeight)
+    val autoEnter = pipAutoEnter(item, pageSettled, playing)
+    val playLabel = stringResource(R.string.play)
+    val pauseLabel = stringResource(R.string.pause)
+    val control = remember(activity) {
+        PendingIntent.getBroadcast(
+            activity,
+            0,
+            Intent(PIP_CONTROL).setPackage(activity.packageName),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+    }
+    LaunchedEffect(activity, autoEnter, aspect, playing, playLabel, pauseLabel) {
+        activity.applyPipParams(
+            pipParams(activity, autoEnter, aspect, playing, playLabel, pauseLabel, control),
+        )
+    }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    DisposableEffect(activity, player, lifecycle) {
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) {
+                if (intent.action == PIP_CONTROL) togglePlay(player)
+            }
+        }
+        activity.registerReceiver(receiver, IntentFilter(PIP_CONTROL), Context.RECEIVER_NOT_EXPORTED)
+        val modeListener = Consumer<PictureInPictureModeChangedInfo> { info ->
+            inPip = info.isInPictureInPictureMode
+        }
+        activity.addOnPictureInPictureModeChangedListener(modeListener)
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP && pauseOnStop(activity.isInPictureInPictureMode)) {
+                player.pause()
+            }
+        }
+        lifecycle.addObserver(observer)
+        onDispose {
+            lifecycle.removeObserver(observer)
+            activity.removeOnPictureInPictureModeChangedListener(modeListener)
+            activity.unregisterReceiver(receiver)
+            activity.applyPipParams(PictureInPictureParams.Builder().setAutoEnterEnabled(false).build())
+        }
+    }
+    return inPip
 }
 
 @OptIn(UnstableApi::class)
@@ -235,6 +354,58 @@ internal fun VideoControls(player: Player, modifier: Modifier = Modifier) {
             )
         }
     }
+}
+
+private fun Context.findActivity(): ComponentActivity? {
+    var current: Context = this
+    while (current is ContextWrapper) {
+        if (current is ComponentActivity) return current
+        if (current.baseContext === current) return null
+        current = current.baseContext
+    }
+    return null
+}
+
+private fun ComponentActivity.applyPipParams(params: PictureInPictureParams) {
+    try {
+        setPictureInPictureParams(params)
+    } catch (_: IllegalStateException) {
+        // Host has not declared supportsPictureInPicture. Screenshot tests use one.
+    }
+}
+
+private fun pipParams(
+    context: Context,
+    autoEnter: Boolean,
+    aspect: PipAspect?,
+    playing: Boolean,
+    playLabel: String,
+    pauseLabel: String,
+    control: PendingIntent,
+): PictureInPictureParams {
+    val label = if (playing) pauseLabel else playLabel
+    val icon = Icon.createWithResource(
+        context,
+        if (playing) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play,
+    )
+    val builder = PictureInPictureParams.Builder()
+        .setAutoEnterEnabled(autoEnter)
+        .setActions(listOf(RemoteAction(icon, label, label, control)))
+    if (aspect != null) {
+        builder.setAspectRatio(Rational(aspect.numerator, aspect.denominator))
+    }
+    return builder.build()
+}
+
+private fun gcd(a: Int, b: Int): Int {
+    var x = a
+    var y = b
+    while (y != 0) {
+        val remainder = x % y
+        x = y
+        y = remainder
+    }
+    return x.coerceAtLeast(1)
 }
 
 private fun togglePlay(player: Player) {
