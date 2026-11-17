@@ -73,13 +73,37 @@ class SearchRunner(private val dao: LibraryDao) {
         return dao.searchCount(SimpleSQLiteQuery(compiled.countStatement, compiled.countArgs.toTypedArray())).count
     }
 
-    suspend fun suggest(category: String?, prefix: String, limit: Int = 8): List<TagSuggestion> {
+    suspend fun suggest(
+        category: String?,
+        prefix: String,
+        limit: Int = 8,
+        scope: SearchScope = SearchScope.Global,
+        folderId: Long? = null,
+    ): List<TagSuggestion> {
         val (prefixLike, wordLike) = SearchSql.suggestionLikes(prefix)
-        return dao.searchTagSuggestions(
+        val mode = when (scope) {
+            SearchScope.Favorites -> "favorites"
+            SearchScope.Trash -> "trash"
+            is SearchScope.Folder -> "folder"
+            SearchScope.Global, SearchScope.All -> null
+        }
+        if (mode == null) {
+            return dao.searchTagSuggestions(
+                category = category.orEmpty(),
+                prefix = prefix,
+                prefixLike = prefixLike,
+                wordLike = wordLike,
+                limit = limit,
+            )
+        }
+        if (mode == "folder" && folderId == null) return emptyList()
+        return dao.searchTagSuggestionsInScope(
             category = category.orEmpty(),
             prefix = prefix,
             prefixLike = prefixLike,
             wordLike = wordLike,
+            mode = mode,
+            folderId = folderId ?: -1L,
             limit = limit,
         )
     }

@@ -135,14 +135,19 @@ class SearchViewModel(
             }
         }
         viewModelScope.launch {
-            state.map { it.draft }.distinctUntilChanged().debounce(75).collect { draft ->
-                val query = SearchGrammar.suggestion(draft)
-                suggestions.value = if (query == null) {
-                    emptyList()
-                } else {
-                    repository.searchSuggestions(query.category, query.prefix)
+            combine(
+                state.map { it.draft }.distinctUntilChanged(),
+                scope,
+            ) { draft, current -> draft to current }
+                .debounce(75)
+                .collect { (draft, current) ->
+                    val query = SearchGrammar.suggestion(draft)
+                    suggestions.value = if (query == null) {
+                        emptyList()
+                    } else {
+                        repository.searchSuggestions(query.category, query.prefix, current)
+                    }
                 }
-            }
         }
     }
 
@@ -230,7 +235,7 @@ class SearchViewModel(
             sheetSuggestionState.value = if (query == null) {
                 emptyList()
             } else {
-                repository.searchSuggestions(query.category, query.prefix)
+                repository.searchSuggestions(query.category, query.prefix, scope.value)
             }
         }
     }

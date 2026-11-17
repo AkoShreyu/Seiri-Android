@@ -20,6 +20,9 @@ data class StoredFile(
     val trashed: Boolean,
 )
 
+/** An indexed item passed to a MediaStore favorite, trash, or delete request. */
+data class MediaRef(val id: Long, val mime: String)
+
 /** What the media store did, or a system request the screen still has to launch. */
 sealed interface MediaStep {
     data class Applied(val rows: List<StoredFile>) : MediaStep
@@ -46,9 +49,9 @@ interface MediaPort {
 
     fun snapshot(id: Long): StoredFile?
 
-    fun favorite(ids: List<Long>, favorite: Boolean): MediaStep
+    fun favorite(items: List<MediaRef>, favorite: Boolean): MediaStep
 
-    fun trash(ids: List<Long>, trash: Boolean): MediaStep
+    fun trash(items: List<MediaRef>, trash: Boolean): MediaStep
 
-    fun delete(ids: List<Long>): MediaStep
+    fun delete(items: List<MediaRef>): MediaStep
 }

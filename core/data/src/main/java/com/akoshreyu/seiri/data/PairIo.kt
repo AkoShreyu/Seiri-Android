@@ -22,6 +22,9 @@ import java.nio.file.StandardCopyOption
 interface PairIo {
     fun exists(path: String): Boolean
 
+    /** True when both paths name the same existing file or directory. */
+    fun sameFile(left: String, right: String): Boolean
+
     fun sidecarStat(mediaPath: String): SidecarStat
 
     /** Moves one file onto [to]. Fails when [to] already exists. */
@@ -44,6 +47,17 @@ interface PairIo {
 
 class JavaPairIo : PairIo {
     override fun exists(path: String): Boolean = File(path).exists()
+
+    override fun sameFile(left: String, right: String): Boolean {
+        val a = File(left)
+        val b = File(right)
+        if (!a.exists() || !b.exists()) return false
+        return try {
+            Files.isSameFile(a.toPath(), b.toPath())
+        } catch (_: IOException) {
+            false
+        }
+    }
 
     override fun sidecarStat(mediaPath: String): SidecarStat {
         val file = SidecarFiles.fileFor(mediaPath)

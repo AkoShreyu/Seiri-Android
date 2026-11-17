@@ -15,6 +15,7 @@ import com.akoshreyu.seiri.tags.TagNormalizer
 class SearchLexicon(
     tags: Collection<TagHit>,
     folders: Collection<String> = emptyList(),
+    private val folderLabels: Map<String, String> = emptyMap(),
 ) {
     data class TagHit(val name: String, val category: String)
 
@@ -67,8 +68,11 @@ class SearchLexicon(
         return folderNames.any { it.lowercase() == wanted }
     }
 
-    /** Visible folder names the filter sheet can toggle. */
+    /** Visible folder names the filter sheet can toggle. The value is the stored folder name. */
     fun folders(): List<String> = folderNames
+
+    /** Chip text for [name]. Storage roots use their volume label; other folders keep [name]. */
+    fun folderLabel(name: String): String = folderLabels[name] ?: name
 
     companion object {
         val EMPTY = SearchLexicon(emptyList())

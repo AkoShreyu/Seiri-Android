@@ -229,7 +229,7 @@ private fun FilterSheetBody(
                     FilterChip(
                         selected = selected,
                         onClick = { onChips(FilterSheet.toggleFolder(chips, name)) },
-                        label = { Text(name) },
+                        label = { Text(lexicon.folderLabel(name)) },
                     )
                 }
             }

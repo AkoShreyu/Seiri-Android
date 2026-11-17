@@ -221,6 +221,15 @@ interface LibraryDao {
     )
     suspend fun directItemIds(like: String, nested: String): List<Long>
 
+    @Query(
+        """
+        SELECT folders.path FROM items
+        INNER JOIN folders ON folders.id = items.folder_id
+        WHERE items.id IN (:ids)
+        """,
+    )
+    suspend fun folderPathsForItems(ids: List<Long>): List<String>
+
     @Query("SELECT * FROM folders WHERE path = :path OR path LIKE :like ESCAPE '\\'")
     suspend fun foldersUnder(path: String, like: String): List<FolderEntity>
 
@@ -282,6 +291,38 @@ interface LibraryDao {
         prefix: String,
         prefixLike: String,
         wordLike: String,
+        limit: Int,
+    ): List<TagSuggestion>
+
+    @Query(
+        """
+        SELECT tags.name AS name, tags.category AS category, CAST(COUNT(items.id) AS INTEGER) AS usage_count
+        FROM tags
+        INNER JOIN item_tags ON item_tags.tag_id = tags.id
+        INNER JOIN items ON items.id = item_tags.item_id
+        WHERE (:category = '' OR tags.category = :category)
+          AND (
+            :prefix = ''
+            OR tags.name LIKE :prefixLike ESCAPE '\'
+            OR tags.name LIKE :wordLike ESCAPE '\'
+          )
+          AND (
+            (:mode = 'favorites' AND items.is_trashed = 0 AND items.is_favorite = 1)
+            OR (:mode = 'trash' AND items.is_trashed = 1)
+            OR (:mode = 'folder' AND items.is_trashed = 0 AND items.folder_id = :folderId)
+          )
+        GROUP BY tags.id
+        ORDER BY usage_count DESC, tags.name ASC
+        LIMIT :limit
+        """,
+    )
+    suspend fun searchTagSuggestionsInScope(
+        category: String,
+        prefix: String,
+        prefixLike: String,
+        wordLike: String,
+        mode: String,
+        folderId: Long,
         limit: Int,
     ): List<TagSuggestion>
 

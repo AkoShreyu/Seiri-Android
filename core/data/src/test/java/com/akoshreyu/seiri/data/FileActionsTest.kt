@@ -385,6 +385,35 @@ class FileActionsTest {
     }
 
     @Test
+    fun caseOnlyAlbumRenameKeepsTheNewCasing() = runBlocking {
+        val album = File(root, "RenamedC")
+        val item = seed(24, "photo.jpg", "smile\n", directory = album)
+        val folding = CaseFoldDirs(files)
+        actions = FileActions(RoomActionIndex(database, SidecarEditor(database, FileSidecarStore)), folding, media)
+        media.scanId = item.id
+        val report = actions.renameFolder(album.path, "renamedc")
+        assertTrue(report.errors.toString(), report.errors.isEmpty())
+        assertEquals("renamedc", exactChild(root, "renamedc"))
+        assertEquals(File(root, "renamedc").path, database.library().item(item.id)!!.path.substringBeforeLast('/'))
+        assertTrue(root.list().orEmpty().none { it.startsWith(".seiri-rename-") })
+    }
+
+    @Test
+    fun caseOnlyAlbumRenameRestoresTheOriginalCasingWhenTheLibraryUpdateFails() = runBlocking {
+        val album = File(root, "RenamedC")
+        val item = seed(25, "photo.jpg", "keep\n", directory = album)
+        val real = RoomActionIndex(database, SidecarEditor(database, FileSidecarStore))
+        actions = FileActions(ThrowingFolderRename(real), CaseFoldDirs(files), media)
+        media.scanId = item.id
+        val report = actions.renameFolder(album.path, "renamedc")
+        assertEquals(FileActions.ROOM_ROLLBACK, report.errors.single().reason)
+        assertEquals("RenamedC", exactChild(root, "renamedc"))
+        assertEquals(album.path, database.library().item(item.id)!!.path.substringBeforeLast('/'))
+        assertEquals(album.path, database.library().allFolders().single { it.id == item.folderId }.path)
+        assertTrue(root.list().orEmpty().none { it.startsWith(".seiri-rename-") })
+    }
+
+    @Test
     fun albumDeleteTrashesDirectItemsAndLeavesTheDirectory() = runBlocking {
         val album = File(root, "Vacation")
         val direct = seed(30, "photo.jpg", "stay\n", directory = album)
@@ -497,24 +526,51 @@ class FileActionsTest {
 
         override fun snapshot(id: Long): StoredFile? = null
 
-        override fun favorite(ids: List<Long>, favorite: Boolean): MediaStep = MediaStep.Applied(
-            ids.map { StoredFile(it, "", "", favorite, false) },
+        override fun favorite(items: List<MediaRef>, favorite: Boolean): MediaStep = MediaStep.Applied(
+            items.map { StoredFile(it.id, "", "", favorite, false) },
         )
 
         var lastTrashIds: List<Long> = emptyList()
 
-        override fun trash(ids: List<Long>, trash: Boolean): MediaStep {
-            lastTrashIds = ids
+        override fun trash(items: List<MediaRef>, trash: Boolean): MediaStep {
+            lastTrashIds = items.map { it.id }
             return MediaStep.Applied(trashRows)
         }
 
-        override fun delete(ids: List<Long>): MediaStep = MediaStep.Applied(emptyList())
+        override fun delete(items: List<MediaRef>): MediaStep = MediaStep.Applied(emptyList())
     }
+
+    /** Case-insensitive exists, and a direct case-only directory move is refused. */
+    private class CaseFoldDirs(private val real: PairIo) : PairIo by real {
+        override fun exists(path: String): Boolean {
+            if (real.exists(path)) return true
+            val file = File(path)
+            val parent = file.parentFile ?: return false
+            return parent.list()?.any { it.equals(file.name, ignoreCase = true) } == true
+        }
+
+        override fun sameFile(left: String, right: String): Boolean {
+            if (left.equals(right, ignoreCase = true)) return exists(left)
+            return real.sameFile(left, right)
+        }
+
+        override fun moveDirectory(from: String, to: String) {
+            if (!from.equals(to) && from.equals(to, ignoreCase = true)) {
+                throw IOException("Already exists: $to")
+            }
+            real.moveDirectory(from, to)
+        }
+    }
+
+    private fun exactChild(parent: File, name: String): String? =
+        parent.list()?.singleOrNull { it.equals(name, ignoreCase = true) }
 
     private class FailTxtOnce(private val real: PairIo) : PairIo {
         private var armed = true
 
         override fun exists(path: String) = real.exists(path)
+
+        override fun sameFile(left: String, right: String) = real.sameFile(left, right)
 
         override fun sidecarStat(mediaPath: String) = real.sidecarStat(mediaPath)
 

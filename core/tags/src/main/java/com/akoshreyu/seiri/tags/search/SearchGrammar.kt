@@ -203,7 +203,16 @@ object SearchGrammar {
     fun label(chip: SearchChip, lexicon: SearchLexicon, zone: ZoneId = ZoneId.systemDefault()): String = when (chip) {
         is SearchChip.Invalid -> chip.text
         is SearchChip.Tag -> tagLabel(chip, lexicon)
+        is SearchChip.Folder -> folderLabel(chip, lexicon, zone)
         else -> token(chip, zone).removePrefix("-").removePrefix("~")
+    }
+
+    private fun folderLabel(chip: SearchChip.Folder, lexicon: SearchLexicon, zone: ZoneId): String {
+        val shown = lexicon.folderLabel(chip.name)
+        if (shown.equals(chip.name, ignoreCase = true)) {
+            return token(chip, zone).removePrefix("-").removePrefix("~")
+        }
+        return shown
     }
 
     private fun tagLabel(chip: SearchChip.Tag, lexicon: SearchLexicon): String {

@@ -11,7 +11,8 @@ package com.akoshreyu.seiri.data
 
 /**
  * MediaStore ids chosen from a grid.
- * Long-press turns selection on. Tap toggles only while it is on. Back or clear turns it off.
+ * Long-press turns selection on. Tap toggles only while it is on.
+ * Deselecting the last id, back, or clear turns it off.
  */
 data class ItemSelection(
     val active: Boolean = false,
@@ -22,6 +23,7 @@ data class ItemSelection(
     fun tap(id: Long): ItemSelection {
         if (!active) return this
         val next = if (id in ids) ids - id else ids + id
+        if (next.isEmpty()) return clear()
         return copy(ids = next)
     }
 
@@ -45,6 +47,7 @@ data class AlbumSelection(
     fun tap(path: String): AlbumSelection {
         if (!active) return this
         val next = if (path in paths) paths - path else paths + path
+        if (next.isEmpty()) return clear()
         return copy(paths = next)
     }
 

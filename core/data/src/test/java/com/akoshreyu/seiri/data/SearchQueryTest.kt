@@ -138,6 +138,24 @@ class SearchQueryTest {
                 rows.first { it.name == "blue eyes" }.usageCount >= rows.first { it.name == "long blue hair" }.usageCount
             })
         assertEquals(listOf("hatsune miku"), runner.suggest(TagCategory.CHARACTER, "hat", 8).map { it.name })
+        val smileLibrary = runner.suggest(TagCategory.GENERAL, "smile", 8).first { it.name == "smile" }
+        val twitter = "/storage/emulated/0/Pictures/Twitter"
+        val twitterId = database.library().folderId(twitter)!!
+        val smileInAlbum = runner.suggest(
+            TagCategory.GENERAL,
+            "smile",
+            8,
+            SearchScope.Folder(twitter),
+            twitterId,
+        ).first { it.name == "smile" }
+        assertEquals(1, smileInAlbum.usageCount)
+        assertTrue(smileLibrary.usageCount > smileInAlbum.usageCount)
+        val smileFavorites = runner.suggest(TagCategory.GENERAL, "smile", 8, SearchScope.Favorites)
+            .first { it.name == "smile" }
+        assertEquals(1, smileFavorites.usageCount)
+        val smileTrash = runner.suggest(TagCategory.GENERAL, "smile", 8, SearchScope.Trash)
+            .first { it.name == "smile" }
+        assertEquals(1, smileTrash.usageCount)
         val editor = database.library().tagsWithPrefix(TagCategory.GENERAL, "blue%", 8).map { it.name }
         assertEquals(listOf("blue eyes"), editor)
 

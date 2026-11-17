@@ -368,7 +368,14 @@ class FileActions(
         val parent = parentOf(folder) ?: return ActionReport(listOf(FileActionError(label, NO_FOLDER)))
         val dest = FolderRules.normalizeFolderPath("$parent/$clean")
         if (dest == folder) return ActionReport()
-        if (files.exists(dest)) return ActionReport(listOf(FileActionError(clean, COLLISION)))
+        val caseOnly = dest.equals(folder, ignoreCase = true)
+        if (caseOnly) {
+            if (files.exists(dest) && !files.sameFile(folder, dest)) {
+                return ActionReport(listOf(FileActionError(clean, COLLISION)))
+            }
+        } else if (files.exists(dest)) {
+            return ActionReport(listOf(FileActionError(clean, COLLISION)))
+        }
         val items = index.itemsUnder(folder)
         val errors = ArrayList<FileActionError>()
         val reloaded = ArrayList<Long>()
@@ -388,7 +395,7 @@ class FileActions(
             return ActionReport(errors, changed = reloaded.isNotEmpty(), affected = reloaded)
         }
         try {
-            files.moveDirectory(folder, dest)
+            relocateDirectory(folder, dest)
         } catch (_: IOException) {
             return ActionReport(listOf(FileActionError(clean, MEDIA_MOVE)))
         }
@@ -446,10 +453,46 @@ class FileActions(
     private fun restoreDirectory(from: String, to: String) {
         if (from == to || !files.exists(from)) return
         try {
-            files.moveDirectory(from, to)
+            relocateDirectory(from, to)
         } catch (_: IOException) {
             // The original error is the one the user sees.
         }
+    }
+
+    /**
+     * A case-only rename goes through a temporary sibling. On case-insensitive storage the
+     * destination already exists (it is this directory), so a direct move is refused, and a
+     * direct move back would not restore the original casing either.
+     */
+    private fun relocateDirectory(from: String, to: String) {
+        if (from == to) return
+        if (!from.equals(to, ignoreCase = true)) {
+            files.moveDirectory(from, to)
+            return
+        }
+        val parent = parentOf(from) ?: throw IOException("No folder for $from")
+        val temp = temporarySibling(parent)
+        files.moveDirectory(from, temp)
+        try {
+            files.moveDirectory(temp, to)
+        } catch (error: IOException) {
+            try {
+                files.moveDirectory(temp, from)
+            } catch (_: IOException) {
+                // The reported error is the failed rename. The temporary directory is where it stopped.
+            }
+            throw error
+        }
+    }
+
+    private fun temporarySibling(parent: String): String {
+        var n = 0
+        while (n < 100) {
+            val path = FolderRules.normalizeFolderPath("$parent/.seiri-rename-$n")
+            if (!files.exists(path)) return path
+            n += 1
+        }
+        throw IOException("No temporary name in $parent")
     }
 
     private suspend fun runEach(
@@ -639,9 +682,9 @@ class FileActions(
     }
 
     suspend fun favorite(ids: List<Long>, value: Boolean): ActionReport {
-        val known = knownIds(ids)
-        if (known.ids.isEmpty()) return ActionReport(known.errors)
-        return when (val step = media.favorite(known.ids, value)) {
+        val known = knownItems(ids)
+        if (known.items.isEmpty()) return ActionReport(known.errors)
+        return when (val step = media.favorite(known.items, value)) {
             is MediaStep.Launch -> ActionReport(known.errors, launch = step.sender, affected = known.ids)
             is MediaStep.Failed -> ActionReport(known.errors + FileActionError("", step.message))
             is MediaStep.Applied -> writeFavorites(step.rows, known.errors, known.ids)
@@ -659,9 +702,9 @@ class FileActions(
     }
 
     suspend fun trash(ids: List<Long>, trashed: Boolean): ActionReport {
-        val known = knownIds(ids)
-        if (known.ids.isEmpty()) return ActionReport(known.errors)
-        return when (val step = media.trash(known.ids, trashed)) {
+        val known = knownItems(ids)
+        if (known.items.isEmpty()) return ActionReport(known.errors)
+        return when (val step = media.trash(known.items, trashed)) {
             is MediaStep.Launch -> ActionReport(known.errors, launch = step.sender, affected = known.ids)
             is MediaStep.Failed -> ActionReport(known.errors + FileActionError("", step.message))
             is MediaStep.Applied -> writeTrashed(step.rows, known.errors, known.ids)
@@ -680,7 +723,7 @@ class FileActions(
 
     suspend fun delete(ids: List<Long>): ActionReport {
         val errors = ArrayList<FileActionError>()
-        val allowed = ArrayList<Long>()
+        val allowed = ArrayList<MediaRef>()
         var reloaded = false
         for (id in ids) {
             val item = index.item(id)
@@ -695,15 +738,16 @@ class FileActions(
                 errors += FileActionError(item.name, OUTSIDE)
                 continue
             }
-            allowed += id
+            allowed += MediaRef(item.id, item.mime)
         }
         if (allowed.isEmpty()) {
             return ActionReport(errors, changed = reloaded, affected = if (reloaded) ids else emptyList())
         }
+        val allowedIds = allowed.map { it.id }
         return when (val step = media.delete(allowed)) {
-            is MediaStep.Launch -> ActionReport(errors, changed = reloaded, launch = step.sender, affected = allowed)
+            is MediaStep.Launch -> ActionReport(errors, changed = reloaded, launch = step.sender, affected = allowedIds)
             is MediaStep.Failed -> ActionReport(errors + FileActionError("", step.message), changed = reloaded)
-            is MediaStep.Applied -> removeDeleted(allowed, errors)
+            is MediaStep.Applied -> removeDeleted(allowedIds, errors)
         }
     }
 
@@ -753,11 +797,12 @@ class FileActions(
         return ActionReport(errors, changed = true, affected = ids)
     }
 
-    private suspend fun knownIds(ids: List<Long>): Known {
+    private suspend fun knownItems(ids: List<Long>): Known {
         val errors = ArrayList<FileActionError>()
-        val kept = ArrayList<Long>()
+        val kept = ArrayList<MediaRef>()
         for (id in ids) {
-            if (index.item(id) == null) errors += FileActionError(id.toString(), MISSING) else kept += id
+            val item = index.item(id)
+            if (item == null) errors += FileActionError(id.toString(), MISSING) else kept += MediaRef(item.id, item.mime)
         }
         return Known(kept, errors)
     }
@@ -789,7 +834,9 @@ class FileActions(
 
     private fun missing(id: Long) = ActionReport(listOf(FileActionError(id.toString(), MISSING)))
 
-    private data class Known(val ids: List<Long>, val errors: List<FileActionError>)
+    private data class Known(val items: List<MediaRef>, val errors: List<FileActionError>) {
+        val ids: List<Long> get() = items.map { it.id }
+    }
 
     companion object {
         const val EMPTY_NAME = "The name is empty."

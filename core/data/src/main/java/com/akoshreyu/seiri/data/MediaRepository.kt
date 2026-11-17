@@ -22,6 +22,7 @@ import android.os.Looper
 import android.os.storage.StorageManager
 import android.provider.MediaStore
 import android.util.Log
+import androidx.paging.InvalidatingPagingSourceFactory
 import androidx.paging.Pager
 import androidx.paging.PagingConfig
 import androidx.paging.PagingData
@@ -41,6 +42,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import androidx.work.ExistingWorkPolicy
 import androidx.work.OneTimeWorkRequestBuilder
@@ -54,7 +56,10 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -246,19 +251,33 @@ class MediaRepository(
         scope.launch { preferences.setPinned(folder, nowPinned) }
     }
 
-    fun albumPages(albumKey: String, sort: SearchSort = SearchSort.Newest): Flow<PagingData<MediaItem>> =
-        generation.flatMapLatest {
-            val hidden = snapshot().hidden
-            Pager(
-                config = PagingConfig(
-                    pageSize = PAGE_SIZE,
-                    initialLoadSize = PAGE_SIZE,
-                    prefetchDistance = PAGE_SIZE / 2,
-                    enablePlaceholders = false,
-                ),
-                pagingSourceFactory = { AlbumPagingSource(mediaStore, albumKey, hidden, sort) },
-            ).flow
+    fun albumPages(albumKey: String, sort: SearchSort = SearchSort.Newest): Flow<PagingData<MediaItem>> = flow {
+        // One pager for the life of the collector. A new pager would load from offset 0 and the
+        // grid would clamp its saved index onto that first page.
+        val factory = InvalidatingPagingSourceFactory {
+            AlbumPagingSource(mediaStore, albumKey, snapshot().hidden, sort)
         }
+        coroutineScope {
+            val watch = launch {
+                generation.drop(1).collect { factory.invalidate() }
+            }
+            try {
+                emitAll(
+                    Pager(
+                        config = PagingConfig(
+                            pageSize = PAGE_SIZE,
+                            initialLoadSize = PAGE_SIZE,
+                            prefetchDistance = PAGE_SIZE / 2,
+                            enablePlaceholders = false,
+                        ),
+                        pagingSourceFactory = factory,
+                    ).flow,
+                )
+            } finally {
+                watch.cancel()
+            }
+        }
+    }
 
     fun searchPages(query: BoundQuery): Flow<PagingData<MediaItem>> =
         combine(generation, searchGeneration) { library, index -> library to index }
@@ -278,12 +297,25 @@ class MediaRepository(
 
     /** Folders the destination picker can offer. Hidden folders are left out. */
     suspend fun destinationFolders(): List<LibraryFolder> = kotlinx.coroutines.withContext(Dispatchers.IO) {
+        val volumes = readVolumeRoots()
+        val storageLabel = appContext.getString(R.string.internal_storage)
         database.library().allFolders()
             .asSequence()
             .filter { !it.hidden }
+            .map { folder ->
+                LibraryFolder(
+                    name = AlbumNames.displayName(folder.path, volumes, storageLabel),
+                    path = folder.path,
+                )
+            }
             .sortedWith(compareBy({ it.name.lowercase() }, { it.path }))
-            .map { LibraryFolder(it.name, it.path) }
             .toList()
+    }
+
+    /** Parent folder of each indexed item. Missing ids are left out. */
+    suspend fun itemFolderPaths(ids: Collection<Long>): List<String> = kotlinx.coroutines.withContext(Dispatchers.IO) {
+        if (ids.isEmpty()) return@withContext emptyList()
+        database.library().folderPathsForItems(ids.toList())
     }
 
     /** Direct files in each album. Nested albums are not included. */
@@ -454,8 +486,15 @@ class MediaRepository(
 
     suspend fun loadSearch(query: BoundQuery): List<MediaItem> = searchRunner.list(query)
 
-    suspend fun searchSuggestions(category: String?, prefix: String, limit: Int = 8): List<TagSuggestion> =
-        searchRunner.suggest(category, prefix, limit)
+    suspend fun searchSuggestions(
+        category: String?,
+        prefix: String,
+        scope: SearchScope = SearchScope.Global,
+        limit: Int = 8,
+    ): List<TagSuggestion> {
+        val scopedFolder = (scope as? SearchScope.Folder)?.let { folderId(it.path) }
+        return searchRunner.suggest(category, prefix, limit, scope, scopedFolder)
+    }
 
     suspend fun folderId(path: String): Long? =
         database.library().folderId(FolderRules.normalizeFolderPath(path))
@@ -479,8 +518,13 @@ class MediaRepository(
         lexiconCache?.takeIf { it.first == ticket }?.second?.let { return it }
         val dao = database.library()
         val tags = dao.tagKeys().map { SearchLexicon.TagHit(it.name, it.category) }
-        val folders = dao.allFolders().filter { !it.hidden }.map { it.name }
-        val lexicon = SearchLexicon(tags, folders)
+        val visible = dao.allFolders().filter { !it.hidden }
+        val volumes = readVolumeRoots()
+        val storageLabel = appContext.getString(R.string.internal_storage)
+        val labels = visible.groupBy { it.name }.mapValues { (name, rows) ->
+            AlbumNames.sharedDisplayName(name, rows.map { it.path }, volumes, storageLabel)
+        }
+        val lexicon = SearchLexicon(tags, visible.map { it.name }.distinct(), labels)
         lexiconCache = ticket to lexicon
         return lexicon
     }

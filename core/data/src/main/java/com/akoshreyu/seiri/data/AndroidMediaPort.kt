@@ -86,22 +86,22 @@ class AndroidMediaPort(context: Context) : MediaPort {
         }
     }
 
-    override fun favorite(ids: List<Long>, favorite: Boolean): MediaStep = request(ids) {
+    override fun favorite(items: List<MediaRef>, favorite: Boolean): MediaStep = request(items) {
         MediaStore.createFavoriteRequest(resolver, it, favorite).intentSender
     }
 
-    override fun trash(ids: List<Long>, trash: Boolean): MediaStep = request(ids) {
+    override fun trash(items: List<MediaRef>, trash: Boolean): MediaStep = request(items) {
         MediaStore.createTrashRequest(resolver, it, trash).intentSender
     }
 
-    override fun delete(ids: List<Long>): MediaStep = request(ids) {
+    override fun delete(items: List<MediaRef>): MediaStep = request(items) {
         MediaStore.createDeleteRequest(resolver, it).intentSender
     }
 
-    private fun request(ids: List<Long>, build: (List<android.net.Uri>) -> android.content.IntentSender): MediaStep {
-        if (ids.isEmpty()) return MediaStep.Applied(emptyList())
+    private fun request(items: List<MediaRef>, build: (List<android.net.Uri>) -> android.content.IntentSender): MediaStep {
+        if (items.isEmpty()) return MediaStep.Applied(emptyList())
         return try {
-            MediaStep.Launch(build(ids.map(::uri)))
+            MediaStep.Launch(build(items.map { MediaUris.request(it.id, it.mime) }))
         } catch (error: Exception) {
             MediaStep.Failed(error.message ?: "The media store rejected the request.")
         }

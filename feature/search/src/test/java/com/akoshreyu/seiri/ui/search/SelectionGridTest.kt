@@ -84,6 +84,28 @@ class SelectionGridTest {
     }
 
     @Test
+    fun deselectingTheLastPhotoLeavesSelection() {
+        var selection by mutableStateOf(ItemSelection())
+        rule.setContent {
+            SeiriTheme {
+                TwoCells(
+                    selection = selection,
+                    onLongPressItem = { selection = selection.longPress(it) },
+                    onToggleItem = { selection = selection.tap(it) },
+                    onClearSelection = { selection = selection.clear() },
+                )
+            }
+        }
+        rule.onNodeWithTag("cell-1").performTouchInput { longClick() }
+        rule.onNodeWithText("1 selected").assertIsDisplayed()
+        rule.onNodeWithTag("cell-1").performClick()
+        rule.onAllNodesWithText("0 selected").assertCountEquals(0)
+        rule.onAllNodesWithText("1 selected").assertCountEquals(0)
+        assertFalse(selection.active)
+        assertEquals(emptySet<Long>(), selection.ids)
+    }
+
+    @Test
     fun selectUntaggedTakesIdsFromTheRepository() {
         val repository = FakeUntagged(setOf(3L, 4L))
         var selection by mutableStateOf(ItemSelection(active = true))

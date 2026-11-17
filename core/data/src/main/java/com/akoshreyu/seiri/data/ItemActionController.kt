@@ -95,7 +95,7 @@ class ItemActionController(
                 channel.send(ActionPrompt.Message(FileActions.EMPTY_FOLDER))
                 return@launch
             }
-            channel.send(ActionPrompt.AskFolder(copy, ids, repository.destinationFolders()))
+            channel.send(ActionPrompt.AskFolder(copy, ids, destinationsFor(ids)))
         }
     }
 
@@ -103,9 +103,12 @@ class ItemActionController(
         val wanted = ids.toList()
         if (wanted.isEmpty()) return
         scope.launch {
-            channel.send(ActionPrompt.AskFolder(copy, wanted, repository.destinationFolders()))
+            channel.send(ActionPrompt.AskFolder(copy, wanted, destinationsFor(wanted)))
         }
     }
+
+    private suspend fun destinationsFor(ids: List<Long>): List<LibraryFolder> =
+        foldersExceptCurrent(repository.destinationFolders(), repository.itemFolderPaths(ids))
 
     fun favourite(ids: Collection<Long>) = run { repository.beginFavorite(ids.toList()) }
 
@@ -137,4 +140,15 @@ class ItemActionController(
 
 fun ActionReport.text(): String = errors.joinToString("\n") { error ->
     if (error.name.isEmpty()) error.reason else "${error.name}: ${error.reason}"
+}
+
+/** Drops a folder when every selected item already lives there. A mixed selection keeps every folder. */
+internal fun foldersExceptCurrent(
+    folders: List<LibraryFolder>,
+    itemFolderPaths: Collection<String>,
+): List<LibraryFolder> {
+    val homes = itemFolderPaths.map { FolderRules.normalizeFolderPath(it) }.filter { it.isNotEmpty() }.toSet()
+    if (homes.size != 1) return folders
+    val home = homes.single()
+    return folders.filter { FolderRules.normalizeFolderPath(it.path) != home }
 }

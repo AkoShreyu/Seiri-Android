@@ -383,12 +383,12 @@ private fun AlbumBrowseContent(
                     },
                 )
             }
+            val gridState = rememberPagingRevealState(revealItemId, pages)
             if (pages.itemCount == 0 && pages.loadState.refresh is LoadState.Loading) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator()
                 }
             } else {
-                val gridState = rememberPagingRevealState(revealItemId, pages)
                 LazyVerticalGrid(
                     columns = GridCells.Adaptive(100.dp),
                     state = gridState,

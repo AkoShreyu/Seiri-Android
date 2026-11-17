@@ -73,6 +73,30 @@ class AlbumNamesTest {
     }
 
     @Test
+    fun sharedChipLabelUsesInternalStorageOnlyWhenEveryPathAgrees() {
+        val volumes = listOf(
+            VolumeRoot("/storage/emulated/0", isPrimary = true, description = "Internal shared storage"),
+        )
+        assertEquals(
+            internal,
+            AlbumNames.sharedDisplayName("0", listOf("/storage/emulated/0"), volumes, internal),
+        )
+        assertEquals(
+            "0",
+            AlbumNames.sharedDisplayName("0", listOf("/Pictures/0"), volumes, internal),
+        )
+        assertEquals(
+            "0",
+            AlbumNames.sharedDisplayName(
+                "0",
+                listOf("/storage/emulated/0", "/Pictures/0"),
+                volumes,
+                internal,
+            ),
+        )
+    }
+
+    @Test
     fun groupingNamesAFileInThePrimaryVolumeRoot() {
         val item = MediaItem(
             id = 1,

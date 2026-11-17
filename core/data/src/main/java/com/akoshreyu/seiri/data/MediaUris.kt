@@ -10,6 +10,7 @@
 package com.akoshreyu.seiri.data
 
 import android.content.ContentUris
+import android.net.Uri
 import android.provider.MediaStore
 
 object MediaUris {
@@ -17,4 +18,17 @@ object MediaUris {
         MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL),
         id,
     ).toString()
+
+    /**
+     * Favorite, trash, and delete requests reject [MediaStore.Files] URIs.
+     * Images and videos each need their own collection, chosen from the mime type.
+     */
+    fun request(id: Long, mime: String): Uri {
+        val collection = if (mime.startsWith("video/", ignoreCase = true)) {
+            MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL)
+        } else {
+            MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL)
+        }
+        return ContentUris.withAppendedId(collection, id)
+    }
 }

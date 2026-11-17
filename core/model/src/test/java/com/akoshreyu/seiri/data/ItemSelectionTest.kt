@@ -41,6 +41,13 @@ class ItemSelectionTest {
     }
 
     @Test
+    fun tapOnTheLastIdLeavesSelection() {
+        val cleared = ItemSelection().longPress(1L).tap(2L).tap(1L).tap(2L)
+        assertEquals(ItemSelection(), cleared)
+        assertFalse(cleared.active)
+    }
+
+    @Test
     fun selectAddsIdsThatAreNotOnScreen() {
         val selected = ItemSelection().longPress(1L).select(setOf(8L, 9L))
         assertEquals(setOf(1L, 8L, 9L), selected.ids)
@@ -64,6 +71,13 @@ class ItemSelectionTest {
         val idle = AlbumSelection().tap("/albums/a")
         assertFalse(idle.active)
         assertTrue(idle.paths.isEmpty())
+    }
+
+    @Test
+    fun albumTapOnTheLastPathLeavesSelection() {
+        val cleared = AlbumSelection().longPress("/albums/a").tap("/albums/a")
+        assertEquals(AlbumSelection(), cleared)
+        assertFalse(cleared.active)
     }
 
     @Test

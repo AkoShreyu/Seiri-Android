@@ -43,4 +43,18 @@ object AlbumNames {
         if (volume.isPrimary) return internalStorageLabel.ifBlank { folderName }
         return volume.description.trim().ifEmpty { folderName }
     }
+
+    /**
+     * One chip label for every folder that shares [rawName].
+     * Mixed labels, such as the primary volume and another folder both named "0", keep [rawName].
+     */
+    fun sharedDisplayName(
+        rawName: String,
+        paths: Collection<String>,
+        volumes: List<VolumeRoot>,
+        internalStorageLabel: String,
+    ): String {
+        val labels = paths.map { displayName(it, volumes, internalStorageLabel) }.distinct()
+        return labels.singleOrNull() ?: rawName
+    }
 }
