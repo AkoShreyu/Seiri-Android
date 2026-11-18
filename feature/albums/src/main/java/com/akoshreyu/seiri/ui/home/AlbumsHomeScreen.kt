@@ -779,7 +779,9 @@ private fun PinnedPill(
             modifier = Modifier
                 .padding(start = 10.dp)
                 .weight(1f),
-            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+            fontFamily = Lora,
+            fontWeight = FontWeight.Bold,
+            style = MaterialTheme.typography.bodyMedium,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
@@ -848,8 +850,9 @@ private fun DeviceAlbumCard(
         ) {
             Text(
                 text = album.name,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.Medium,
+                fontFamily = Lora,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Bold,
                 lineHeight = 20.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,

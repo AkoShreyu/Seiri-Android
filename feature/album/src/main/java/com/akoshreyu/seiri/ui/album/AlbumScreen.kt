@@ -37,6 +37,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Sort
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.outlined.Settings
@@ -44,6 +45,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import com.akoshreyu.seiri.ui.ClipboardCopy
 import com.akoshreyu.seiri.ui.Lora
+import androidx.compose.material3.HorizontalDivider
+import com.akoshreyu.seiri.tags.search.SearchSort
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.flatMapLatest
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -75,6 +80,7 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
@@ -118,7 +124,6 @@ import com.akoshreyu.seiri.ui.DatePill
 import com.akoshreyu.seiri.ui.DateScrubber
 import com.akoshreyu.seiri.ui.DateSectionHeader
 import com.akoshreyu.seiri.ui.GridHeaderMotion
-import com.akoshreyu.seiri.ui.GridLevelOverlay
 import com.akoshreyu.seiri.ui.GridSlot
 import com.akoshreyu.seiri.ui.SectionGeometry
 import com.akoshreyu.seiri.ui.SectionGrain
@@ -232,6 +237,12 @@ internal fun albumHeader(key: String, browse: LibraryBrowse): AlbumHeaderState {
     }
 }
 
+enum class AlbumGrouping {
+    Day,
+    Month,
+    None,
+}
+
 class AlbumViewModel(
     private val repository: MediaRepository,
     private val albumKey: String,
@@ -240,7 +251,24 @@ class AlbumViewModel(
         .map { albumHeader(albumKey, it) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), albumHeader(albumKey, repository.browse.value))
 
-    val pages = repository.albumPages(albumKey).cachedIn(viewModelScope)
+    private val sortState = MutableStateFlow(SearchSort.Newest)
+    val sort: StateFlow<SearchSort> = sortState.asStateFlow()
+
+    private val groupingState = MutableStateFlow(AlbumGrouping.Day)
+    val grouping: StateFlow<AlbumGrouping> = groupingState.asStateFlow()
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val pages = sortState.flatMapLatest { sortOrder ->
+        repository.albumPages(albumKey, sortOrder)
+    }.cachedIn(viewModelScope)
+
+    fun setSort(newSort: SearchSort) {
+        sortState.value = newSort
+    }
+
+    fun setGrouping(newGrouping: AlbumGrouping) {
+        groupingState.value = newGrouping
+    }
 
     val badges: StateFlow<Map<Long, TagBadge>> = repository.tagBadges
 
@@ -378,6 +406,8 @@ fun AlbumScreen(
         key = albumKey,
         factory = AlbumViewModel.factory(graph.repository, albumKey),
     )
+    val currentSort by viewModel.sort.collectAsStateWithLifecycle()
+    val currentGrouping by viewModel.grouping.collectAsStateWithLifecycle()
     val header by viewModel.header.collectAsStateWithLifecycle()
     val pages = viewModel.pages.collectAsLazyPagingItems()
     val badges by viewModel.badges.collectAsStateWithLifecycle()
@@ -471,6 +501,10 @@ fun AlbumScreen(
         showUntagged = showUntagged,
         showCountBadges = showCountBadges,
         gridSpacing = gridSpacing,
+        currentSort = currentSort,
+        currentGrouping = currentGrouping,
+        onSort = viewModel::setSort,
+        onGrouping = viewModel::setGrouping,
     )
 }
 
@@ -512,6 +546,10 @@ private fun AlbumBrowseContent(
     showUntagged: Boolean = false,
     showCountBadges: Boolean = false,
     gridSpacing: Int = 3,
+    currentSort: SearchSort = SearchSort.Newest,
+    currentGrouping: AlbumGrouping = AlbumGrouping.Day,
+    onSort: (SearchSort) -> Unit = {},
+    onGrouping: (AlbumGrouping) -> Unit = {},
 ) {
     ClearSelectionOnBack(selection.active, onClearSelection)
     val cover = header.cover
@@ -526,10 +564,8 @@ private fun AlbumBrowseContent(
                     title = if (!showBack) stringResource(UiR.string.app_display_name) else header.title.text(),
                     onBack = if (showBack) onBack else null,
                 ) {
+                    SortGroupMenu(currentSort, currentGrouping, onSort, onGrouping)
                     if (!showBack) {
-                        IconButton(onClick = onSearch) {
-                            Icon(Icons.AutoMirrored.Filled.Sort, contentDescription = stringResource(UiR.string.search))
-                        }
                         IconButton(onClick = { onOpenSettings?.invoke() }) {
                             Icon(Icons.Outlined.Settings, contentDescription = stringResource(UiR.string.settings))
                         }
@@ -580,10 +616,8 @@ private fun AlbumBrowseContent(
                     title = if (!showBack) stringResource(UiR.string.app_display_name) else "",
                     onBack = if (showBack) onBack else null,
                 ) {
+                    SortGroupMenu(currentSort, currentGrouping, onSort, onGrouping)
                     if (!showBack) {
-                        IconButton(onClick = onSearch) {
-                            Icon(Icons.AutoMirrored.Filled.Sort, contentDescription = stringResource(UiR.string.search))
-                        }
                         IconButton(onClick = { onOpenSettings?.invoke() }) {
                             Icon(Icons.Outlined.Settings, contentDescription = stringResource(UiR.string.settings))
                         }
@@ -627,7 +661,100 @@ private fun AlbumBrowseContent(
                 showUntagged = showUntagged,
                 showCountBadges = showCountBadges,
                 gridSpacing = gridSpacing,
+                grouping = currentGrouping,
                 modifier = Modifier.fillMaxWidth().weight(1f),
+            )
+        }
+    }
+}
+
+@Composable
+private fun SortGroupMenu(
+    currentSort: SearchSort,
+    currentGrouping: AlbumGrouping,
+    onSort: (SearchSort) -> Unit,
+    onGrouping: (AlbumGrouping) -> Unit,
+) {
+    var sortMenuOpen by remember { mutableStateOf(false) }
+    Box {
+        IconButton(onClick = { sortMenuOpen = true }) {
+            Icon(
+                Icons.AutoMirrored.Filled.Sort,
+                contentDescription = stringResource(R.string.menu_sort),
+            )
+        }
+        DropdownMenu(
+            expanded = sortMenuOpen,
+            onDismissRequest = { sortMenuOpen = false },
+        ) {
+            Text(
+                text = stringResource(R.string.sort_section),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+            )
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.sort_newest)) },
+                leadingIcon = if (currentSort == SearchSort.Newest) { { Icon(Icons.Filled.Check, null) } } else null,
+                onClick = {
+                    onSort(SearchSort.Newest)
+                    sortMenuOpen = false
+                },
+            )
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.sort_oldest)) },
+                leadingIcon = if (currentSort == SearchSort.Oldest) { { Icon(Icons.Filled.Check, null) } } else null,
+                onClick = {
+                    onSort(SearchSort.Oldest)
+                    sortMenuOpen = false
+                },
+            )
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.sort_name)) },
+                leadingIcon = if (currentSort == SearchSort.Name) { { Icon(Icons.Filled.Check, null) } } else null,
+                onClick = {
+                    onSort(SearchSort.Name)
+                    sortMenuOpen = false
+                },
+            )
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.sort_size)) },
+                leadingIcon = if (currentSort == SearchSort.Size) { { Icon(Icons.Filled.Check, null) } } else null,
+                onClick = {
+                    onSort(SearchSort.Size)
+                    sortMenuOpen = false
+                },
+            )
+            HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+            Text(
+                text = stringResource(R.string.group_section),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+            )
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.group_day)) },
+                leadingIcon = if (currentGrouping == AlbumGrouping.Day) { { Icon(Icons.Filled.Check, null) } } else null,
+                onClick = {
+                    onGrouping(AlbumGrouping.Day)
+                    sortMenuOpen = false
+                },
+            )
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.group_month)) },
+                leadingIcon = if (currentGrouping == AlbumGrouping.Month) { { Icon(Icons.Filled.Check, null) } } else null,
+                onClick = {
+                    onGrouping(AlbumGrouping.Month)
+                    sortMenuOpen = false
+                },
+            )
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.group_none)) },
+                leadingIcon = if (currentGrouping == AlbumGrouping.None) { { Icon(Icons.Filled.Check, null) } } else null,
+                onClick = {
+                    onGrouping(AlbumGrouping.None)
+                    sortMenuOpen = false
+                },
             )
         }
     }
@@ -654,6 +781,7 @@ private fun AlbumPagesGrid(
     showUntagged: Boolean = false,
     showCountBadges: Boolean = false,
     gridSpacing: Int = 3,
+    grouping: AlbumGrouping = AlbumGrouping.Day,
 ) {
     val config = LocalConfiguration.current
     val density = LocalDensity.current
@@ -687,12 +815,16 @@ private fun AlbumPagesGrid(
         )
     }
     val daySpans = remember(snapshot, scrubTimes, zone, pageCount) { sectionSpans(buckets(SectionGrain.Day)) }
-    val monthSpans = if (shown == GridZoomLevel.Month || trackingPinch) {
+    val monthSpans = if (shown == GridZoomLevel.Month || trackingPinch || grouping == AlbumGrouping.Month) {
         remember(snapshot, scrubTimes, zone, pageCount) { sectionSpans(buckets(SectionGrain.Month)) }
     } else {
         emptyList()
     }
-    val spans = if (shown == GridZoomLevel.Month) monthSpans else daySpans
+    val spans = when (grouping) {
+        AlbumGrouping.None -> emptyList()
+        AlbumGrouping.Month -> monthSpans
+        AlbumGrouping.Day -> if (shown == GridZoomLevel.Month) monthSpans else daySpans
+    }
     val aspects = if (comfortable || trackingPinch) {
         remember(snapshot) {
             List(pageCount) { index ->
@@ -824,8 +956,6 @@ private fun AlbumPagesGrid(
     } else {
         frame
     }
-    val overlayLevel = hold?.sourceLevel ?: shown
-    val overlayScroll = hold?.scrollY ?: scrollY
     LaunchedEffect(hold?.generation, shown) {
         val pending = hold ?: return@LaunchedEffect
         if (pending.level != shown) return@LaunchedEffect
@@ -850,10 +980,21 @@ private fun AlbumPagesGrid(
             Modifier
                 .fillMaxSize()
                 .graphicsLayer {
-                    alpha = if (drawn.progress > 0.001f) 0f else 1f
-                    val scale = if (drawn.progress <= 0.001f) drawn.rubber else 1f
+                    val scale = if (drawn.active && drawn.scale > 0f) {
+                        drawn.scale
+                    } else if (drawn.progress <= 0.001f) {
+                        drawn.rubber
+                    } else {
+                        1f
+                    }
                     scaleX = scale
                     scaleY = scale
+                    if (viewportWidth > 0f && viewportHeight > 0f && drawn.centroid != Offset.Zero) {
+                        transformOrigin = TransformOrigin(
+                            (drawn.centroid.x / viewportWidth).coerceIn(0f, 1f),
+                            (drawn.centroid.y / viewportHeight).coerceIn(0f, 1f),
+                        )
+                    }
                 },
         ) {
             if (pages.itemCount == 0 && pages.loadState.refresh is LoadState.Loading) {
@@ -960,36 +1101,6 @@ private fun AlbumPagesGrid(
                     }
                 }
             }
-        }
-        val overlayNeighbour = gridLevelNeighbour(overlayLevel, drawn.towardLarger)
-        GridLevelOverlay(
-            frame = drawn,
-            level = overlayLevel,
-            smallestWidthDp = config.smallestScreenWidthDp,
-            widthPx = widthPx,
-            heightPx = heightPx,
-            viewportWidthPx = viewportWidth,
-            viewportHeightPx = viewportHeight,
-            scrollY = overlayScroll,
-            count = pages.itemCount,
-            aspects = aspects,
-            daySpans = daySpans,
-            monthSpans = monthSpans,
-            headerPx = headerPx,
-        ) { index ->
-            PagingCell(
-                item = pages.itemSnapshotList.getOrNull(index),
-                index = index,
-                badges = badges,
-                selection = selection,
-                onOpenItem = onOpenItem,
-                onToggleItem = onToggleItem,
-                square = overlayLevel != GridZoomLevel.Comfortable &&
-                    overlayNeighbour != GridZoomLevel.Comfortable,
-                clicksEnabled = false,
-                showUntagged = showUntagged,
-                showCountBadges = showCountBadges,
-            )
         }
         AlbumDateChrome(
             geometry = geometry,

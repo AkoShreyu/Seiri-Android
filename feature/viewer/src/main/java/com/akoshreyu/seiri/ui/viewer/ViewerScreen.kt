@@ -341,6 +341,7 @@ fun ViewerScreen(
             ClipboardCopy.copyMedia(context, item)
             scope.launch { snackbarHostState.showSnackbar(copiedMessage) }
         },
+        onOpenInfo = { infoItem = current },
         onMore = { menuOpen = true },
         moreMenu = {
             val item = current
@@ -492,6 +493,7 @@ fun ViewerContent(
     onFavourite: (Long) -> Unit = {},
     onDelete: (MediaItem) -> Unit = {},
     onCopy: (MediaItem) -> Unit = {},
+    onOpenInfo: (() -> Unit)? = null,
     onMore: (() -> Unit)? = null,
     moreMenu: @Composable () -> Unit = {},
     thumbnail: @Composable (MediaItem, Modifier, String?) -> Unit = { item, page, shareKey ->
@@ -584,7 +586,7 @@ fun ViewerContent(
                 .filmstripGesture(
                     enabled = atFit && !inPip,
                     screenHeightPx = screenHeightPx,
-                    openInfo = null,
+                    openInfo = onOpenInfo,
                     onPose = { dismissPose = it },
                     onDragActive = { dismissing = it },
                     onClose = { closeHandoff = true },
@@ -710,12 +712,14 @@ private fun ViewerBottomBar(
                     tint = Color.White,
                 )
             }
-            IconButton(onClick = onCopy) {
-                Icon(
-                    Icons.Outlined.ContentCopy,
-                    contentDescription = stringResource(UiR.string.action_copy),
-                    tint = Color.White,
-                )
+            if (!item.isVideo) {
+                IconButton(onClick = onCopy) {
+                    Icon(
+                        Icons.Outlined.ContentCopy,
+                        contentDescription = stringResource(UiR.string.action_copy),
+                        tint = Color.White,
+                    )
+                }
             }
             Box {
                 IconButton(onClick = onMore) {

@@ -64,11 +64,23 @@ class SettingsViewModel(private val preferences: UserPreferences) : ViewModel() 
     val gridSpacingDp: StateFlow<Int> = preferences.gridSpacingDp
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 3)
 
+    val albumGrouping: StateFlow<String> = preferences.albumGrouping
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), "day")
+
     val showUntaggedCounts: StateFlow<Boolean> = preferences.showUntaggedCounts
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
 
     val showTagCountBadges: StateFlow<Boolean> = preferences.showTagCountBadges
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
+
+    val tagDefaultSort: StateFlow<String> = preferences.tagDefaultSort
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), "count")
+
+    val tagShowCounts: StateFlow<Boolean> = preferences.tagShowCounts
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), true)
+
+    val searchSaveHistory: StateFlow<Boolean> = preferences.searchSaveHistory
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), true)
 
     val videoMuted: StateFlow<Boolean> = preferences.videoMuted
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
@@ -79,6 +91,9 @@ class SettingsViewModel(private val preferences: UserPreferences) : ViewModel() 
     val hiddenShortcuts: StateFlow<Set<String>> = preferences.hiddenShortcuts
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptySet())
 
+    val viewerQuickActions: StateFlow<List<String>> = preferences.viewerQuickActions
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), listOf("share", "favorite", "delete", "copy"))
+
     fun setThemePalette(palette: String) {
         viewModelScope.launch { preferences.setThemePalette(palette) }
     }
@@ -87,12 +102,28 @@ class SettingsViewModel(private val preferences: UserPreferences) : ViewModel() 
         viewModelScope.launch { preferences.setGridSpacingDp(dp) }
     }
 
+    fun setAlbumGrouping(grouping: String) {
+        viewModelScope.launch { preferences.setAlbumGrouping(grouping) }
+    }
+
     fun setShowUntaggedCounts(show: Boolean) {
         viewModelScope.launch { preferences.setShowUntaggedCounts(show) }
     }
 
     fun setShowTagCountBadges(show: Boolean) {
         viewModelScope.launch { preferences.setShowTagCountBadges(show) }
+    }
+
+    fun setTagDefaultSort(sort: String) {
+        viewModelScope.launch { preferences.setTagDefaultSort(sort) }
+    }
+
+    fun setTagShowCounts(show: Boolean) {
+        viewModelScope.launch { preferences.setTagShowCounts(show) }
+    }
+
+    fun setSearchSaveHistory(save: Boolean) {
+        viewModelScope.launch { preferences.setSearchSaveHistory(save) }
     }
 
     fun setVideoMuted(muted: Boolean) {
@@ -105,6 +136,23 @@ class SettingsViewModel(private val preferences: UserPreferences) : ViewModel() 
 
     fun setShortcutHidden(key: String, hidden: Boolean) {
         viewModelScope.launch { preferences.setShortcutHidden(key, hidden) }
+    }
+
+    fun toggleViewerQuickAction(action: String) {
+        viewModelScope.launch {
+            val current = viewerQuickActions.value.toMutableList()
+            if (action in current) {
+                if (current.size > 1) {
+                    current.remove(action)
+                    preferences.setViewerQuickActions(current)
+                }
+            } else {
+                if (current.size < 4) {
+                    current.add(action)
+                    preferences.setViewerQuickActions(current)
+                }
+            }
+        }
     }
 
     companion object {
@@ -123,26 +171,41 @@ fun SettingsScreen(
     val viewModel: SettingsViewModel = viewModel(factory = SettingsViewModel.factory(graph.preferences))
     val palette by viewModel.themePalette.collectAsStateWithLifecycle()
     val gridSpacing by viewModel.gridSpacingDp.collectAsStateWithLifecycle()
+    val albumGrouping by viewModel.albumGrouping.collectAsStateWithLifecycle()
     val showUntagged by viewModel.showUntaggedCounts.collectAsStateWithLifecycle()
     val showTagCountBadges by viewModel.showTagCountBadges.collectAsStateWithLifecycle()
+    val tagDefaultSort by viewModel.tagDefaultSort.collectAsStateWithLifecycle()
+    val tagShowCounts by viewModel.tagShowCounts.collectAsStateWithLifecycle()
+    val searchSaveHistory by viewModel.searchSaveHistory.collectAsStateWithLifecycle()
     val videoMuted by viewModel.videoMuted.collectAsStateWithLifecycle()
     val confirmTrash by viewModel.confirmTrash.collectAsStateWithLifecycle()
     val hiddenShortcuts by viewModel.hiddenShortcuts.collectAsStateWithLifecycle()
+    val viewerQuickActions by viewModel.viewerQuickActions.collectAsStateWithLifecycle()
     SettingsContent(
         palette = palette,
         gridSpacingDp = gridSpacing,
+        albumGrouping = albumGrouping,
         showUntaggedCounts = showUntagged,
         showTagCountBadges = showTagCountBadges,
+        tagDefaultSort = tagDefaultSort,
+        tagShowCounts = tagShowCounts,
+        searchSaveHistory = searchSaveHistory,
         videoMuted = videoMuted,
         confirmTrash = confirmTrash,
         hiddenShortcuts = hiddenShortcuts,
+        viewerQuickActions = viewerQuickActions,
         onThemePalette = viewModel::setThemePalette,
         onGridSpacingDp = viewModel::setGridSpacingDp,
+        onAlbumGrouping = viewModel::setAlbumGrouping,
         onShowUntaggedCounts = viewModel::setShowUntaggedCounts,
         onShowTagCountBadges = viewModel::setShowTagCountBadges,
+        onTagDefaultSort = viewModel::setTagDefaultSort,
+        onTagShowCounts = viewModel::setTagShowCounts,
+        onSearchSaveHistory = viewModel::setSearchSaveHistory,
         onVideoMuted = viewModel::setVideoMuted,
         onConfirmTrash = viewModel::setConfirmTrash,
         onShortcutHidden = viewModel::setShortcutHidden,
+        onToggleViewerQuickAction = viewModel::toggleViewerQuickAction,
         onOpenHiddenFolders = onOpenHiddenFolders,
         onBack = onBack,
     )
@@ -152,20 +215,30 @@ fun SettingsScreen(
 fun SettingsContent(
     palette: String,
     gridSpacingDp: Int,
-    showUntaggedCounts: Boolean,
-    showTagCountBadges: Boolean,
-    videoMuted: Boolean,
-    confirmTrash: Boolean,
-    hiddenShortcuts: Set<String>,
-    onThemePalette: (String) -> Unit,
-    onGridSpacingDp: (Int) -> Unit,
-    onShowUntaggedCounts: (Boolean) -> Unit,
-    onShowTagCountBadges: (Boolean) -> Unit,
-    onVideoMuted: (Boolean) -> Unit,
-    onConfirmTrash: (Boolean) -> Unit,
-    onShortcutHidden: (String, Boolean) -> Unit,
-    onOpenHiddenFolders: () -> Unit,
-    onBack: () -> Unit,
+    albumGrouping: String = "day",
+    showUntaggedCounts: Boolean = false,
+    showTagCountBadges: Boolean = false,
+    tagDefaultSort: String = "count",
+    tagShowCounts: Boolean = true,
+    searchSaveHistory: Boolean = true,
+    videoMuted: Boolean = false,
+    confirmTrash: Boolean = false,
+    hiddenShortcuts: Set<String> = emptySet(),
+    viewerQuickActions: List<String> = listOf("share", "favorite", "delete", "copy"),
+    onThemePalette: (String) -> Unit = {},
+    onGridSpacingDp: (Int) -> Unit = {},
+    onAlbumGrouping: (String) -> Unit = {},
+    onShowUntaggedCounts: (Boolean) -> Unit = {},
+    onShowTagCountBadges: (Boolean) -> Unit = {},
+    onTagDefaultSort: (String) -> Unit = {},
+    onTagShowCounts: (Boolean) -> Unit = {},
+    onSearchSaveHistory: (Boolean) -> Unit = {},
+    onVideoMuted: (Boolean) -> Unit = {},
+    onConfirmTrash: (Boolean) -> Unit = {},
+    onShortcutHidden: (String, Boolean) -> Unit = { _, _ -> },
+    onToggleViewerQuickAction: (String) -> Unit = {},
+    onOpenHiddenFolders: () -> Unit = {},
+    onBack: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     Scaffold(
@@ -244,6 +317,33 @@ fun SettingsContent(
 
             item { SettingsSection(stringResource(R.string.settings_section_photos)) }
             item {
+                Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) {
+                    Text(
+                        text = stringResource(R.string.settings_default_grouping),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    androidx.compose.foundation.layout.Spacer(Modifier.padding(top = 8.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        val groupings = listOf(
+                            "day" to stringResource(R.string.settings_group_days),
+                            "month" to stringResource(R.string.settings_group_months),
+                            "none" to stringResource(R.string.settings_group_none),
+                        )
+                        groupings.forEach { (key, label) ->
+                            FilterChip(
+                                selected = albumGrouping == key,
+                                onClick = { onAlbumGrouping(key) },
+                                label = { Text(label) },
+                            )
+                        }
+                    }
+                }
+            }
+            item {
                 SettingsSwitch(
                     title = stringResource(R.string.settings_untagged),
                     supporting = stringResource(R.string.settings_untagged_detail),
@@ -285,6 +385,52 @@ fun SettingsContent(
                 ShortcutSwitch(AlbumSources.TRASH, UiR.string.shortcut_trash, hiddenShortcuts, onShortcutHidden)
             }
 
+            item { SettingsSection(stringResource(R.string.settings_section_tags)) }
+            item {
+                Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) {
+                    Text(
+                        text = stringResource(R.string.settings_tags_default_sort),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    androidx.compose.foundation.layout.Spacer(Modifier.padding(top = 8.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        val tagSorts = listOf(
+                            "count" to stringResource(R.string.settings_tags_sort_count),
+                            "name" to stringResource(R.string.settings_tags_sort_name),
+                        )
+                        tagSorts.forEach { (key, label) ->
+                            FilterChip(
+                                selected = tagDefaultSort == key,
+                                onClick = { onTagDefaultSort(key) },
+                                label = { Text(label) },
+                            )
+                        }
+                    }
+                }
+            }
+            item {
+                SettingsSwitch(
+                    title = stringResource(R.string.settings_tags_show_counts),
+                    supporting = stringResource(R.string.settings_tags_show_counts_detail),
+                    checked = tagShowCounts,
+                    onCheckedChange = onTagShowCounts,
+                )
+            }
+
+            item { SettingsSection(stringResource(R.string.settings_section_search)) }
+            item {
+                SettingsSwitch(
+                    title = stringResource(R.string.settings_search_save_history),
+                    supporting = stringResource(R.string.settings_search_save_history_detail),
+                    checked = searchSaveHistory,
+                    onCheckedChange = onSearchSaveHistory,
+                )
+            }
+
             item { SettingsSection(stringResource(R.string.settings_section_viewer)) }
             item {
                 SettingsSwitch(
@@ -301,6 +447,39 @@ fun SettingsContent(
                     checked = confirmTrash,
                     onCheckedChange = onConfirmTrash,
                 )
+            }
+            item {
+                Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) {
+                    Text(
+                        text = stringResource(R.string.settings_viewer_quick_actions),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Text(
+                        text = stringResource(R.string.settings_viewer_quick_actions_detail),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    androidx.compose.foundation.layout.Spacer(Modifier.padding(top = 8.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        val actions = listOf(
+                            "share" to "Share",
+                            "favorite" to "Favorite",
+                            "delete" to "Delete",
+                            "copy" to "Copy",
+                        )
+                        actions.forEach { (key, label) ->
+                            FilterChip(
+                                selected = key in viewerQuickActions,
+                                onClick = { onToggleViewerQuickAction(key) },
+                                label = { Text(label) },
+                            )
+                        }
+                    }
+                }
             }
         }
     }

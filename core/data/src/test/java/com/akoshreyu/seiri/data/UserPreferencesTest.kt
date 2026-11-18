@@ -12,6 +12,7 @@ package com.akoshreyu.seiri.data
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Test
@@ -81,6 +82,35 @@ class UserPreferencesTest {
                 listOf(HomePin.Favorites, HomePin.Tag("general", "solo")),
                 preferences.currentHomePins(),
             )
+        } finally {
+            directory.toFile().deleteRecursively()
+        }
+    }
+
+    @Test
+    fun newPreferencesRoundTripCorrectly() = runBlocking {
+        val directory = Files.createTempDirectory("seiri-new-prefs")
+        try {
+            val file = directory.resolve("seiri.preferences_pb").toFile()
+            val preferences = UserPreferences(
+                PreferenceDataStoreFactory.create(scope = CoroutineScope(Dispatchers.Unconfined)) { file },
+            )
+            preferences.setAlbumGrouping("month")
+            assertEquals("month", preferences.albumGrouping.first())
+            preferences.setAlbumGrouping("day")
+            assertEquals("day", preferences.albumGrouping.first())
+
+            preferences.setTagDefaultSort("name")
+            assertEquals("name", preferences.tagDefaultSort.first())
+
+            preferences.setTagShowCounts(false)
+            assertEquals(false, preferences.tagShowCounts.first())
+
+            preferences.setSearchSaveHistory(false)
+            assertEquals(false, preferences.searchSaveHistory.first())
+
+            preferences.setViewerQuickActions(listOf("share", "copy"))
+            assertEquals(listOf("share", "copy"), preferences.viewerQuickActions.first())
         } finally {
             directory.toFile().deleteRecursively()
         }

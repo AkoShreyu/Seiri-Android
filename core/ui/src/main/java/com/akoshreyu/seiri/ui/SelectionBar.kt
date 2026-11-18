@@ -10,33 +10,38 @@
 package com.akoshreyu.seiri.ui
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.layout.Box
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.automirrored.filled.DriveFileMove
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.PushPin
-import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.DriveFileRenameOutline
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FileCopy
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.RestoreFromTrash
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.Wallpaper
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 
 /** System back leaves selection before it pops the screen. */
 @Composable
@@ -44,7 +49,7 @@ fun ClearSelectionOnBack(active: Boolean, onClear: () -> Unit) {
     BackHandler(enabled = active, onBack = onClear)
 }
 
-/** Count, select-all-untagged, clear, and the file actions that exist in this phase. */
+/** Count, select-all-untagged, clear, and the file actions in a single compact bar. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SelectionBar(
@@ -62,58 +67,94 @@ fun SelectionBar(
     inTrash: Boolean = false,
     onSetBackdrop: (() -> Unit)? = null,
 ) {
-    Column(modifier) {
-        TopAppBar(
-            title = { Text(pluralStringResource(R.plurals.selection_count, count, count)) },
-            navigationIcon = {
-                IconButton(onClick = onClear) {
-                    Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.selection_clear))
-                }
-            },
-            actions = {
-                TextButton(onClick = onSelectUntagged) {
-                    Text(stringResource(R.string.selection_untagged))
-                }
-            },
-        )
-        Row(Modifier.horizontalScroll(rememberScrollState())) {
-            IconButton(onClick = onFavourite) {
-                Icon(Icons.Filled.Favorite, contentDescription = stringResource(R.string.action_favourite))
+    var menuOpen by remember { mutableStateOf(false) }
+    TopAppBar(
+        modifier = modifier,
+        title = {
+            Text(
+                text = pluralStringResource(R.plurals.selection_count, count, count),
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+            )
+        },
+        navigationIcon = {
+            IconButton(onClick = onClear) {
+                Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.selection_clear))
             }
-            if (onRename != null) {
-                IconButton(onClick = onRename) {
-                    Icon(Icons.Filled.DriveFileRenameOutline, contentDescription = stringResource(R.string.action_rename))
-                }
-            }
-            IconButton(onClick = onMove) {
-                Icon(Icons.AutoMirrored.Filled.DriveFileMove, contentDescription = stringResource(R.string.action_move))
-            }
-            IconButton(onClick = onCopy) {
-                Icon(Icons.Filled.FileCopy, contentDescription = stringResource(R.string.action_copy))
-            }
-            IconButton(onClick = onTrash) {
-                if (inTrash) {
-                    Icon(Icons.Filled.RestoreFromTrash, contentDescription = stringResource(R.string.action_restore))
-                } else {
-                    Icon(Icons.Filled.Delete, contentDescription = stringResource(R.string.action_trash))
-                }
-            }
-            IconButton(onClick = onDelete) {
-                Icon(Icons.Filled.DeleteForever, contentDescription = stringResource(R.string.action_delete))
-            }
+        },
+        actions = {
             IconButton(onClick = onShare) {
                 Icon(Icons.Filled.Share, contentDescription = stringResource(R.string.action_share))
             }
-            if (onSetBackdrop != null) {
-                IconButton(onClick = onSetBackdrop) {
-                    Icon(Icons.Filled.Wallpaper, contentDescription = stringResource(R.string.action_backdrop))
+            IconButton(onClick = onFavourite) {
+                Icon(Icons.Filled.Favorite, contentDescription = stringResource(R.string.action_favourite))
+            }
+            if (inTrash) {
+                IconButton(onClick = onTrash) {
+                    Icon(Icons.Filled.RestoreFromTrash, contentDescription = stringResource(R.string.action_restore))
+                }
+                IconButton(onClick = onDelete) {
+                    Icon(Icons.Filled.DeleteForever, contentDescription = stringResource(R.string.action_delete))
+                }
+            } else {
+                IconButton(onClick = onTrash) {
+                    Icon(Icons.Filled.Delete, contentDescription = stringResource(R.string.action_trash))
                 }
             }
-        }
-    }
+            Box {
+                IconButton(onClick = { menuOpen = true }) {
+                    Icon(Icons.Filled.MoreVert, contentDescription = stringResource(R.string.action_more))
+                }
+                DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.selection_untagged)) },
+                        onClick = {
+                            menuOpen = false
+                            onSelectUntagged()
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.action_move)) },
+                        leadingIcon = { Icon(Icons.AutoMirrored.Filled.DriveFileMove, null) },
+                        onClick = {
+                            menuOpen = false
+                            onMove()
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.action_copy)) },
+                        leadingIcon = { Icon(Icons.Filled.FileCopy, null) },
+                        onClick = {
+                            menuOpen = false
+                            onCopy()
+                        },
+                    )
+                    if (onRename != null) {
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.action_rename)) },
+                            leadingIcon = { Icon(Icons.Filled.DriveFileRenameOutline, null) },
+                            onClick = {
+                                menuOpen = false
+                                onRename()
+                            },
+                        )
+                    }
+                    if (onSetBackdrop != null) {
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.action_backdrop)) },
+                            leadingIcon = { Icon(Icons.Filled.Wallpaper, null) },
+                            onClick = {
+                                menuOpen = false
+                                onSetBackdrop()
+                            },
+                        )
+                    }
+                }
+            }
+        },
+    )
 }
 
-/** Home album selection: move, copy, rename, trash, pin, and hide. */
+/** Home album selection: move, copy, rename, trash, pin, and hide in a single compact bar. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AlbumSelectionBar(
@@ -128,29 +169,25 @@ fun AlbumSelectionBar(
     modifier: Modifier = Modifier,
     onRename: (() -> Unit)? = null,
 ) {
-    Column(modifier) {
-        TopAppBar(
-            title = { Text(pluralStringResource(R.plurals.selection_count, count, count)) },
-            navigationIcon = {
-                IconButton(onClick = onClear) {
-                    Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.selection_clear))
-                }
-            },
-        )
-        Row(Modifier.horizontalScroll(rememberScrollState())) {
+    var menuOpen by remember { mutableStateOf(false) }
+    TopAppBar(
+        modifier = modifier,
+        title = {
+            Text(
+                text = pluralStringResource(R.plurals.selection_count, count, count),
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+            )
+        },
+        navigationIcon = {
+            IconButton(onClick = onClear) {
+                Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.selection_clear))
+            }
+        },
+        actions = {
             if (onRename != null) {
                 IconButton(onClick = onRename) {
                     Icon(Icons.Filled.DriveFileRenameOutline, contentDescription = stringResource(R.string.action_rename))
                 }
-            }
-            IconButton(onClick = onMove) {
-                Icon(Icons.AutoMirrored.Filled.DriveFileMove, contentDescription = stringResource(R.string.action_move))
-            }
-            IconButton(onClick = onCopy) {
-                Icon(Icons.Filled.FileCopy, contentDescription = stringResource(R.string.action_copy))
-            }
-            IconButton(onClick = onTrash) {
-                Icon(Icons.Filled.Delete, contentDescription = stringResource(R.string.action_trash))
             }
             IconButton(onClick = onPin) {
                 Icon(
@@ -161,6 +198,37 @@ fun AlbumSelectionBar(
             IconButton(onClick = onHide) {
                 Icon(Icons.Filled.VisibilityOff, contentDescription = stringResource(R.string.action_hide))
             }
-        }
-    }
+            Box {
+                IconButton(onClick = { menuOpen = true }) {
+                    Icon(Icons.Filled.MoreVert, contentDescription = stringResource(R.string.action_more))
+                }
+                DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.action_move)) },
+                        leadingIcon = { Icon(Icons.AutoMirrored.Filled.DriveFileMove, null) },
+                        onClick = {
+                            menuOpen = false
+                            onMove()
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.action_copy)) },
+                        leadingIcon = { Icon(Icons.Filled.FileCopy, null) },
+                        onClick = {
+                            menuOpen = false
+                            onCopy()
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.action_trash)) },
+                        leadingIcon = { Icon(Icons.Filled.Delete, null) },
+                        onClick = {
+                            menuOpen = false
+                            onTrash()
+                        },
+                    )
+                }
+            }
+        },
+    )
 }

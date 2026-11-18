@@ -27,6 +27,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -140,6 +141,7 @@ class SelectionGridTest {
                 )
             }
         }
+        rule.onNodeWithContentDescription("More").performClick()
         rule.onNodeWithText("Select untagged").performClick()
         assertEquals(setOf(3L, 4L), selection.ids)
         rule.onNodeWithText("2 selected").assertIsDisplayed()

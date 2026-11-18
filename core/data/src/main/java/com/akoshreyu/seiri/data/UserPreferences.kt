@@ -73,6 +73,22 @@ class UserPreferences private constructor(
         dataStore.data.map { it[GRID_SPACING_DP] ?: 3 }.distinctUntilChanged()
     }
 
+    val albumGrouping: Flow<String> by lazy {
+        dataStore.data.map { it[ALBUM_GROUPING] ?: "day" }.distinctUntilChanged()
+    }
+
+    val tagDefaultSort: Flow<String> by lazy {
+        dataStore.data.map { it[TAG_DEFAULT_SORT] ?: "count" }.distinctUntilChanged()
+    }
+
+    val tagShowCounts: Flow<Boolean> by lazy {
+        dataStore.data.map { it[TAG_SHOW_COUNTS] ?: true }.distinctUntilChanged()
+    }
+
+    val searchSaveHistory: Flow<Boolean> by lazy {
+        dataStore.data.map { it[SEARCH_SAVE_HISTORY] ?: true }.distinctUntilChanged()
+    }
+
     val themePalette: Flow<String> by lazy {
         dataStore.data.map { it[THEME_PALETTE] ?: "system" }.distinctUntilChanged()
     }
@@ -134,6 +150,30 @@ class UserPreferences private constructor(
     suspend fun setGridSpacingDp(dp: Int) {
         dataStore.edit { prefs ->
             if (dp == 3) prefs.remove(GRID_SPACING_DP) else prefs[GRID_SPACING_DP] = dp
+        }
+    }
+
+    suspend fun setAlbumGrouping(grouping: String) {
+        dataStore.edit { prefs ->
+            if (grouping == "day") prefs.remove(ALBUM_GROUPING) else prefs[ALBUM_GROUPING] = grouping
+        }
+    }
+
+    suspend fun setTagDefaultSort(sort: String) {
+        dataStore.edit { prefs ->
+            if (sort == "count") prefs.remove(TAG_DEFAULT_SORT) else prefs[TAG_DEFAULT_SORT] = sort
+        }
+    }
+
+    suspend fun setTagShowCounts(show: Boolean) {
+        dataStore.edit { prefs ->
+            if (show) prefs.remove(TAG_SHOW_COUNTS) else prefs[TAG_SHOW_COUNTS] = false
+        }
+    }
+
+    suspend fun setSearchSaveHistory(save: Boolean) {
+        dataStore.edit { prefs ->
+            if (save) prefs.remove(SEARCH_SAVE_HISTORY) else prefs[SEARCH_SAVE_HISTORY] = false
         }
     }
 
@@ -278,6 +318,10 @@ class UserPreferences private constructor(
         private val VIDEO_MUTED = booleanPreferencesKey("video_muted")
         private val SHOW_TAG_BADGES = booleanPreferencesKey("show_tag_count_badges")
         private val GRID_SPACING_DP = intPreferencesKey("grid_spacing_dp")
+        private val ALBUM_GROUPING = stringPreferencesKey("album_grouping")
+        private val TAG_DEFAULT_SORT = stringPreferencesKey("tag_default_sort")
+        private val TAG_SHOW_COUNTS = booleanPreferencesKey("tag_show_counts")
+        private val SEARCH_SAVE_HISTORY = booleanPreferencesKey("search_save_history")
         private val THEME_PALETTE = stringPreferencesKey("theme_palette")
         private val VIEWER_ACTIONS = stringPreferencesKey("viewer_quick_actions")
         private val HIDDEN_SHORTCUTS = stringSetPreferencesKey("hidden_shortcuts")

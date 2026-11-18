@@ -5,4 +5,14 @@
     <string name="columns_auto">Auto</string>
     <string name="columns_count">%1$d columns</string>
     <string name="menu_clear_backdrop">Clear backdrop</string>
+    <string name="menu_sort">Sort &amp; group</string>
+    <string name="sort_section">Sort by</string>
+    <string name="sort_newest">Newest first</string>
+    <string name="sort_oldest">Oldest first</string>
+    <string name="sort_name">Name (A–Z)</string>
+    <string name="sort_size">Size (Largest)</string>
+    <string name="group_section">Group by</string>
+    <string name="group_day">Days</string>
+    <string name="group_month">Months</string>
+    <string name="group_none">No grouping (Flat grid)</string>
 </resources>
