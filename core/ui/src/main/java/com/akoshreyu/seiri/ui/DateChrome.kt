@@ -209,7 +209,7 @@ fun DatePill(
 fun DateScrubber(
     visible: Boolean,
     dragging: Boolean,
-    fraction: Float,
+    fraction: () -> Float,
     bubble: String?,
     onDragStart: (Float) -> Unit,
     onDrag: (Float) -> Unit,
@@ -227,9 +227,6 @@ fun DateScrubber(
     val thumbWidth = with(density) { GridHeaderMotion.SCRUBBER_THUMB_WIDTH_DP.dp.toPx() }
     val inset = with(density) { GridHeaderMotion.SCRUBBER_BOTTOM_INSET_DP.dp.toPx() }
     val inboard = with(density) { GridHeaderMotion.SCRUBBER_BUBBLE_INBOARD_DP.dp.toPx() }
-    val travel = scrubberTravelPx(trackHeight, thumbHeight, inset)
-    val thumbTop = fraction.coerceIn(0f, 1f) * travel
-    val hitTop = frozenThumbTop ?: thumbTop
     val slide by animateDpAsState(
         targetValue = if (visible) 0.dp else GridHeaderMotion.SCRUBBER_THUMB_WIDTH_DP.dp,
         animationSpec = tween(GridHeaderMotion.SCRUBBER_SLIDE_MS, easing = LinearEasing),
@@ -258,6 +255,8 @@ fun DateScrubber(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
                     .offset {
+                        val travel = scrubberTravelPx(trackHeight, thumbHeight, inset)
+                        val thumbTop = fraction().coerceIn(0f, 1f) * travel
                         IntOffset(
                             x = -(thumbWidth + inboard).roundToInt(),
                             y = (thumbTop + thumbHeight / 2f).roundToInt() - 20,
@@ -275,14 +274,19 @@ fun DateScrubber(
                 ),
             )
         }
-        val anchorState = rememberUpdatedState(hitTop)
         val trackState = rememberUpdatedState(trackHeight)
         val freezeState = rememberUpdatedState<(Float?) -> Unit> { frozenThumbTop = it }
+        val fractionState = rememberUpdatedState(fraction)
         if (visible || frozenThumbTop != null) {
             Box(
                 Modifier
                     .align(Alignment.TopEnd)
-                    .offset { IntOffset(slide.roundToPx(), hitTop.roundToInt()) }
+                    .offset {
+                        val travel = scrubberTravelPx(trackHeight, thumbHeight, inset)
+                        val thumbTop = fraction().coerceIn(0f, 1f) * travel
+                        val hitTop = frozenThumbTop ?: thumbTop
+                        IntOffset(slide.roundToPx(), hitTop.roundToInt())
+                    }
                     .size(
                         GridHeaderMotion.SCRUBBER_THUMB_WIDTH_DP.dp,
                         GridHeaderMotion.SCRUBBER_THUMB_HEIGHT_DP.dp,
@@ -296,8 +300,9 @@ fun DateScrubber(
                             val down = first.changes.firstOrNull { it.pressed && !it.previousPressed }
                                 ?: return@awaitEachGesture
                             if (!visibleState.value) return@awaitEachGesture
-                            val anchorTop = anchorState.value
                             val travelPx = scrubberTravelPx(trackState.value, thumb, insetPx)
+                            val currentTop = fractionState.value().coerceIn(0f, 1f) * travelPx
+                            val anchorTop = frozenThumbTop ?: currentTop
                             // Keep this box put so local y stays in the track space captured at down.
                             freezeState.value(anchorTop)
                             var armed = false
@@ -335,6 +340,8 @@ fun DateScrubber(
             Box(
                 Modifier
                     .offset {
+                        val travel = scrubberTravelPx(trackHeight, thumbHeight, inset)
+                        val thumbTop = fraction().coerceIn(0f, 1f) * travel
                         IntOffset(slide.roundToPx(), thumbTop.roundToInt())
                     }
                     .size(
@@ -346,4 +353,27 @@ fun DateScrubber(
             )
         }
     }
+}
+
+@Composable
+fun DateScrubber(
+    visible: Boolean,
+    dragging: Boolean,
+    fraction: Float,
+    bubble: String?,
+    onDragStart: (Float) -> Unit,
+    onDrag: (Float) -> Unit,
+    onDragEnd: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    DateScrubber(
+        visible = visible,
+        dragging = dragging,
+        fraction = { fraction },
+        bubble = bubble,
+        onDragStart = onDragStart,
+        onDrag = onDrag,
+        onDragEnd = onDragEnd,
+        modifier = modifier,
+    )
 }

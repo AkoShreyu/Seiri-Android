@@ -119,7 +119,7 @@ class RoomActionIndex(
     override suspend fun ensureFolder(path: String): Long {
         val normalized = FolderRules.normalizeFolderPath(path)
         dao.folderId(normalized)?.let { return it }
-        val name = normalized.substringAfterLast('/').ifEmpty { normalized }
+        val name = File(normalized).name.ifEmpty { normalized }
         return dao.insertFolder(
             FolderEntity(
                 path = normalized,
@@ -338,7 +338,7 @@ class FileActions(
         val stored = StoredFile(
             id = mediaId,
             path = mediaPath,
-            name = mediaPath.substringAfterLast('/'),
+            name = File(mediaPath).name,
             favorite = viaStore?.favorite ?: item.isFavorite,
             trashed = viaStore?.trashed ?: item.isTrashed,
         )
@@ -371,7 +371,7 @@ class FileActions(
      */
     suspend fun renameFolder(path: String, newName: String): ActionReport {
         val folder = FolderRules.normalizeFolderPath(path)
-        val label = folder.substringAfterLast('/')
+        val label = File(folder).name
         val clean = newName.trim()
         if (clean.isEmpty() || clean == "." || clean == ".." || '/' in clean || '\\' in clean) {
             return ActionReport(listOf(FileActionError(label, EMPTY_NAME)))
@@ -423,7 +423,7 @@ class FileActions(
                 stored = StoredFile(
                     id = scanned.id,
                     path = newPath,
-                    name = newPath.substringAfterLast('/'),
+                    name = File(newPath).name,
                     favorite = item.isFavorite,
                     trashed = item.isTrashed,
                 ),
@@ -454,7 +454,7 @@ class FileActions(
         val ids = paths.flatMap { path -> index.directItemIds(path) }.distinct()
         if (ids.isEmpty()) {
             val label = paths.singleOrNull()
-                ?.let { FolderRules.normalizeFolderPath(it).substringAfterLast('/') }
+                ?.let { File(FolderRules.normalizeFolderPath(it)).name }
                 .orEmpty()
             return ActionReport(listOf(FileActionError(label, EMPTY_FOLDER)))
         }
@@ -585,7 +585,7 @@ class FileActions(
         val stored = StoredFile(
             id = mediaId,
             path = mediaPath,
-            name = mediaPath.substringAfterLast('/'),
+            name = File(mediaPath).name,
             favorite = if (copying) false else item.isFavorite,
             trashed = item.isTrashed,
         )
@@ -655,7 +655,7 @@ class FileActions(
             restoreFile(mediaPath, item.path)
             return
         }
-        val current = StoredFile(mediaId, mediaPath, mediaPath.substringAfterLast('/'), item.isFavorite, item.isTrashed)
+        val current = StoredFile(mediaId, mediaPath, File(mediaPath).name, item.isFavorite, item.isTrashed)
         rollbackStore(current, item)
     }
 
@@ -898,7 +898,7 @@ class FileActions(
         }
 
         fun parentOf(path: String): String? {
-            val slash = path.lastIndexOf('/')
+            val slash = maxOf(path.lastIndexOf('/'), path.lastIndexOf('\\'))
             if (slash <= 0) return null
             return path.substring(0, slash)
         }

@@ -165,16 +165,16 @@ class FileActionsTest {
         assertTrue(report.errors.isEmpty())
         val stored = database.library().item(item.id)!!
         assertTrue(stored.isTrashed)
-        assertEquals(trashedPath, stored.path)
+        assertEquals(File(trashedPath).invariantSeparatorsPath, File(stored.path).invariantSeparatorsPath)
         assertEquals(item.folderId, stored.folderId)
-        assertEquals(SidecarFiles.fileFor(item.path).path, stored.sidecarPath)
+        assertEquals(SidecarFiles.fileFor(item.path).invariantSeparatorsPath, File(stored.sidecarPath!!).invariantSeparatorsPath)
         assertTrue(SidecarFiles.fileFor(item.path).exists())
         assertEquals(listOf(tagId), database.library().itemTagIds(item.id))
         media.trashRows = listOf(StoredFile(item.id, item.path, item.name, favorite = false, trashed = false))
         actions.trash(listOf(item.id), false)
         val restored = database.library().item(item.id)!!
         assertFalse(restored.isTrashed)
-        assertEquals(item.path, restored.path)
+        assertEquals(File(item.path).invariantSeparatorsPath, File(restored.path).invariantSeparatorsPath)
         assertEquals(item.folderId, restored.folderId)
         assertEquals(SidecarFiles.fileFor(item.path).path, restored.sidecarPath)
         assertEquals(listOf(tagId), database.library().itemTagIds(item.id))
@@ -227,7 +227,7 @@ class FileActionsTest {
         assertEquals(listOf(tagId), database.library().itemTagIds(70))
         assertEquals(listOf(tagId), database.library().itemTagIds(item.id))
         assertEquals(2, usage(tagId))
-        assertEquals(database.library().folderId(dest.path), copied.folderId)
+        assertEquals(database.library().folderId(FolderRules.normalizeFolderPath(dest.path)), copied.folderId)
         assertTrue(dest.listFiles()!!.none { it.name.endsWith(JavaPairIo.TEMP_SUFFIX) })
     }
 
@@ -276,11 +276,11 @@ class FileActionsTest {
         assertEquals("bytes-1", moved.readText())
         assertEquals("done\n", SidecarFiles.fileFor(moved.path).readText())
         assertFalse(File(first.path).exists())
-        assertEquals(moved.path, database.library().item(first.id)!!.path)
+        assertEquals(moved.invariantSeparatorsPath, File(database.library().item(first.id)!!.path).invariantSeparatorsPath)
         assertFalse(File(dest, "later.jpg").exists())
         assertTrue(File(second.path).exists())
         assertEquals("later\n", SidecarFiles.fileFor(second.path).readText())
-        assertEquals(second.path, database.library().item(second.id)!!.path)
+        assertEquals(File(second.path).invariantSeparatorsPath, File(database.library().item(second.id)!!.path).invariantSeparatorsPath)
     }
 
     @Test
@@ -299,7 +299,7 @@ class FileActionsTest {
         assertTrue(moved.isFavorite)
         assertEquals(listOf(tagId), database.library().itemTagIds(99))
         assertTrue(database.library().itemTagIds(7).isEmpty())
-        assertEquals(File(dest, "photo.jpg").path, moved.path)
+        assertEquals(File(dest, "photo.jpg").invariantSeparatorsPath, File(moved.path).invariantSeparatorsPath)
         assertEquals("smile\n", SidecarFiles.fileFor(moved.path).readText())
         assertFalse(File(item.path).exists())
         assertEquals(1, usage(tagId))
@@ -313,9 +313,10 @@ class FileActionsTest {
         val dest = File(root, "dest").apply { mkdirs() }
         actions = FileActions(RoomActionIndex(database, SidecarEditor(database, FileSidecarStore)), FailTxtOnce(files), media)
         media.scanIds = { path ->
+            val norm = path.replace('\\', '/')
             when {
-                path.endsWith("done.jpg") -> first.id
-                path.endsWith("mid.jpg") -> mid.id
+                norm.endsWith("done.jpg") -> first.id
+                norm.endsWith("mid.jpg") -> mid.id
                 else -> later.id
             }
         }
@@ -326,14 +327,14 @@ class FileActionsTest {
         }
         assertEquals(FileActions.SIDECAR_ROLLBACK, report.errors.single().reason)
         assertEquals("bytes-1", File(dest, "done.jpg").readText())
-        assertEquals(File(dest, "done.jpg").path, database.library().item(first.id)!!.path)
+        assertEquals(File(dest, "done.jpg").invariantSeparatorsPath, File(database.library().item(first.id)!!.path).invariantSeparatorsPath)
         assertEquals("bytes-2", File(mid.path).readText())
         assertEquals("mid\n", SidecarFiles.fileFor(mid.path).readText())
         assertFalse(File(dest, "mid.jpg").exists())
-        assertEquals(mid.path, database.library().item(mid.id)!!.path)
+        assertEquals(File(mid.path).invariantSeparatorsPath, File(database.library().item(mid.id)!!.path).invariantSeparatorsPath)
         assertFalse(File(dest, "later.jpg").exists())
         assertEquals("later\n", SidecarFiles.fileFor(later.path).readText())
-        assertEquals(later.path, database.library().item(later.id)!!.path)
+        assertEquals(File(later.path).invariantSeparatorsPath, File(database.library().item(later.id)!!.path).invariantSeparatorsPath)
     }
 
     @Test
@@ -342,32 +343,33 @@ class FileActionsTest {
         val direct = seed(21, "photo.jpg", "smile\n", directory = album)
         val nested = seed(22, "inner.jpg", "nest\n", directory = File(album, "nested"))
         media.scanIds = { path ->
+            val norm = path.replace('\\', '/')
             when {
-                path.endsWith("/photo.jpg") -> direct.id
-                path.endsWith("/inner.jpg") -> nested.id
+                norm.endsWith("/photo.jpg") -> direct.id
+                norm.endsWith("/inner.jpg") -> nested.id
                 else -> error(path)
             }
         }
         val holiday = File(root, "Holiday")
         val report = actions.renameFolder(album.path, "Holiday")
         assertTrue(report.errors.toString(), report.errors.isEmpty())
-        assertEquals(listOf(album.path to holiday.path), report.movedFolders)
+        assertEquals(listOf(album.invariantSeparatorsPath to holiday.invariantSeparatorsPath), report.movedFolders)
         assertFalse(album.exists())
         assertTrue(holiday.isDirectory)
         val moved = database.library().item(direct.id)!!
-        assertEquals(File(holiday, "photo.jpg").path, moved.path)
+        assertEquals(File(holiday, "photo.jpg").invariantSeparatorsPath, File(moved.path).invariantSeparatorsPath)
         assertEquals(direct.folderId, moved.folderId)
         assertEquals("smile\n", SidecarFiles.fileFor(moved.path).readText())
         assertFalse(SidecarFiles.fileFor(direct.path).exists())
         val movedNested = database.library().item(nested.id)!!
-        assertEquals(File(holiday, "nested/inner.jpg").path, movedNested.path)
+        assertEquals(File(holiday, "nested/inner.jpg").invariantSeparatorsPath, File(movedNested.path).invariantSeparatorsPath)
         assertEquals("nest\n", SidecarFiles.fileFor(movedNested.path).readText())
         val folders = database.library().allFolders()
         val renamed = folders.single { it.id == direct.folderId }
-        assertEquals(holiday.path, renamed.path)
+        assertEquals(holiday.invariantSeparatorsPath, renamed.path)
         assertEquals("Holiday", renamed.name)
         val renamedNested = folders.single { it.id == nested.folderId }
-        assertEquals(File(holiday, "nested").path, renamedNested.path)
+        assertEquals(File(holiday, "nested").invariantSeparatorsPath, renamedNested.path)
         assertEquals("nested", renamedNested.name)
     }
 
@@ -386,8 +388,8 @@ class FileActionsTest {
         assertFalse(File(root, "Holiday").exists())
         assertEquals("bytes-23", File(album, "photo.jpg").readText())
         assertEquals("keep\n", SidecarFiles.fileFor(item.path).readText())
-        assertEquals(item.path, database.library().item(item.id)!!.path)
-        assertEquals(album.path, database.library().allFolders().single { it.id == item.folderId }.path)
+        assertEquals(item.path.replace('\\', '/'), database.library().item(item.id)!!.path)
+        assertEquals(album.invariantSeparatorsPath, database.library().allFolders().single { it.id == item.folderId }.path)
     }
 
     @Test
@@ -400,7 +402,7 @@ class FileActionsTest {
         val report = actions.renameFolder(album.path, "renamedc")
         assertTrue(report.errors.toString(), report.errors.isEmpty())
         assertEquals("renamedc", exactChild(root, "renamedc"))
-        assertEquals(File(root, "renamedc").path, database.library().item(item.id)!!.path.substringBeforeLast('/'))
+        assertEquals(FolderRules.normalizeFolderPath(File(root, "renamedc").path), FolderRules.normalizeFolderPath(database.library().item(item.id)!!.path).substringBeforeLast('/'))
         assertTrue(root.list().orEmpty().none { it.startsWith(".seiri-rename-") })
     }
 
@@ -414,8 +416,8 @@ class FileActionsTest {
         val report = actions.renameFolder(album.path, "renamedc")
         assertEquals(FileActions.ROOM_ROLLBACK, report.errors.single().reason)
         assertEquals("RenamedC", exactChild(root, "renamedc"))
-        assertEquals(album.path, database.library().item(item.id)!!.path.substringBeforeLast('/'))
-        assertEquals(album.path, database.library().allFolders().single { it.id == item.folderId }.path)
+        assertEquals(FolderRules.normalizeFolderPath(album.path), FolderRules.normalizeFolderPath(database.library().item(item.id)!!.path).substringBeforeLast('/'))
+        assertEquals(FolderRules.normalizeFolderPath(album.path), database.library().allFolders().single { it.id == item.folderId }.path)
         assertTrue(root.list().orEmpty().none { it.startsWith(".seiri-rename-") })
     }
 
@@ -475,9 +477,10 @@ class FileActionsTest {
             file
         }
         val dao = database.library()
-        val folderId = dao.folderId(directory.path) ?: dao.insertFolder(
+        val normalizedDir = FolderRules.normalizeFolderPath(directory.path)
+        val folderId = dao.folderId(normalizedDir) ?: dao.insertFolder(
             FolderEntity(
-                path = directory.path,
+                path = normalizedDir,
                 name = directory.name,
                 hidden = false,
                 pinned = false,
@@ -491,7 +494,7 @@ class FileActionsTest {
         )
         val entity = ItemEntity(
             id = id,
-            path = mediaFile.path,
+            path = mediaFile.invariantSeparatorsPath,
             folderId = folderId,
             name = name,
             mime = "image/jpeg",
@@ -502,7 +505,7 @@ class FileActionsTest {
             dateTaken = id,
             dateModified = id,
             duration = 0,
-            sidecarPath = side?.path,
+            sidecarPath = side?.invariantSeparatorsPath,
             sidecarMtime = indexedMtime ?: side?.lastModified() ?: 0L,
             sidecarSize = side?.length() ?: 0L,
             rating = null,
@@ -525,7 +528,7 @@ class FileActionsTest {
         override fun scan(path: String): StoredFile = StoredFile(
             id = scanIds(path),
             path = path,
-            name = path.substringAfterLast('/'),
+            name = File(path).name,
             favorite = false,
             trashed = false,
         )

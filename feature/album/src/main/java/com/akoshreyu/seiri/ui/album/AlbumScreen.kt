@@ -55,6 +55,7 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -643,6 +644,7 @@ private fun AlbumPagesGrid(
     val comfortable = fixedColumns == null && shown == GridZoomLevel.Comfortable
     var frame by remember { mutableStateOf(GridPinchFrame()) }
     var anchor by remember { mutableStateOf<PinchAnchor?>(null) }
+    val trackingPinch = frame.active || frame.progress > 0f || anchor != null
     var pinchGeneration by remember { mutableIntStateOf(0) }
     var viewportWidth by remember { mutableFloatStateOf(0f) }
     var viewportHeight by remember { mutableFloatStateOf(0f) }
@@ -663,13 +665,21 @@ private fun AlbumPagesGrid(
         )
     }
     val daySpans = remember(snapshot, scrubTimes, zone, pageCount) { sectionSpans(buckets(SectionGrain.Day)) }
-    val monthSpans = remember(snapshot, scrubTimes, zone, pageCount) { sectionSpans(buckets(SectionGrain.Month)) }
+    val monthSpans = if (shown == GridZoomLevel.Month || trackingPinch) {
+        remember(snapshot, scrubTimes, zone, pageCount) { sectionSpans(buckets(SectionGrain.Month)) }
+    } else {
+        emptyList()
+    }
     val spans = if (shown == GridZoomLevel.Month) monthSpans else daySpans
-    val aspects = remember(snapshot) {
-        List(pageCount) { index ->
-            val item = snapshot.getOrNull(index)
-            if (item == null) 1f else item.comfortableAspect()
+    val aspects = if (comfortable || trackingPinch) {
+        remember(snapshot) {
+            List(pageCount) { index ->
+                val item = snapshot.getOrNull(index)
+                if (item == null) 1f else item.comfortableAspect()
+            }
         }
+    } else {
+        emptyList()
     }
     val squareGeometry = if (comfortable) SectionGeometry.Empty else remember(spans, columns, viewportWidth, gapPx, headerPx) { layoutSquareSections(
         spans,
@@ -706,7 +716,6 @@ private fun AlbumPagesGrid(
         val top = geometry.slotTops.getOrNull(first.index) ?: return 0f
         return top - first.offset.y
     }
-    val trackingPinch = frame.active || frame.progress > 0f || anchor != null
     val scrollY = if (trackingPinch) contentScrollY() else 0f
     fun anchorIndex(): Int? = cellAt(
         geometry.cellRects,
@@ -836,7 +845,11 @@ private fun AlbumPagesGrid(
                     contentPadding = PaddingValues(bottom = bottomContentPadding),
                     verticalArrangement = Arrangement.spacedBy(GridZoomMotion.COMFORTABLE_GUTTER_DP.dp),
                 ) {
-                    items(count = geometry.slots.size, key = { slotKey(geometry.slots[it], snapshot) }) { index ->
+                    items(
+                        count = geometry.slots.size,
+                        key = { slotKey(geometry.slots[it], snapshot) },
+                        contentType = { slotContentType(geometry.slots[it]) },
+                    ) { index ->
                         when (val slot = geometry.slots[index]) {
                             is GridSlot.Header -> SectionHeaderSlot(
                                 span = spans[slot.section],
@@ -896,6 +909,7 @@ private fun AlbumPagesGrid(
                                 GridItemSpan(1)
                             }
                         },
+                        contentType = { slotContentType(geometry.slots[it]) },
                     ) { index ->
                         when (val slot = geometry.slots[index]) {
                             is GridSlot.Header -> SectionHeaderSlot(
@@ -975,6 +989,12 @@ private fun slotKey(slot: GridSlot, snapshot: List<MediaItem?>): Any = when (slo
     is GridSlot.Row -> "r${slot.media.first}"
 }
 
+private fun slotContentType(slot: GridSlot): String = when (slot) {
+    is GridSlot.Header -> "header"
+    is GridSlot.Cell -> "cell"
+    is GridSlot.Row -> "row"
+}
+
 @Composable
 private fun SectionHeaderSlot(
     span: SectionSpan,
@@ -1007,22 +1027,29 @@ private fun AlbumDateChrome(
     zone: java.time.ZoneId,
     onScrub: (Int) -> Unit,
 ) {
-    val y = scrollY()
-    val section = activeSectionIndex(geometry.headerTops, y)
-    val headerY = if (section >= 0) geometry.headerTops[section] - y else 0f
-    val threshold = with(LocalDensity.current) { GridHeaderMotion.PILL_HIDE_DP.dp.toPx() }
-    val labels = geometry.spans.map { span ->
-        val bucket = span.bucket ?: return@map null
-        sectionTitleText(sectionTitle(bucket, grain, today))
+    val density = LocalDensity.current
+    val threshold = with(density) { GridHeaderMotion.PILL_HIDE_DP.dp.toPx() }
+    val todayText = stringResource(com.akoshreyu.seiri.ui.R.string.date_today)
+    val yesterdayText = stringResource(com.akoshreyu.seiri.ui.R.string.date_yesterday)
+    val labels = remember(geometry.spans, grain, today, todayText, yesterdayText) {
+        geometry.spans.map { span ->
+            val bucket = span.bucket ?: return@map null
+            sectionTitleLabel(sectionTitle(bucket, grain, today), todayText, yesterdayText)
+        }
     }
-    val pill = if (section >= 0 && datePillVisible(headerY, threshold, selectionActive)) labels.getOrNull(section) else null
+    val pill by remember(geometry.headerTops, scrollY, selectionActive, threshold, labels) {
+        derivedStateOf {
+            val y = scrollY()
+            val section = activeSectionIndex(geometry.headerTops, y)
+            val headerY = if (section >= 0) geometry.headerTops[section] - y else 0f
+            if (section >= 0 && datePillVisible(headerY, threshold, selectionActive)) labels.getOrNull(section) else null
+        }
+    }
     var visible by remember { mutableStateOf(false) }
     var dragging by remember { mutableStateOf(false) }
     var dragFraction by remember { mutableFloatStateOf(0f) }
     var bubble by remember { mutableStateOf<String?>(null) }
     val view = LocalView.current
-    val todayText = stringResource(com.akoshreyu.seiri.ui.R.string.date_today)
-    val yesterdayText = stringResource(com.akoshreyu.seiri.ui.R.string.date_yesterday)
     val totalMedia = maxOf(scrubTimes.size, geometry.cellRects.size)
     LaunchedEffect(scrolling, dragging) {
         if (dragging || scrolling) {
@@ -1050,9 +1077,10 @@ private fun AlbumDateChrome(
     }
     fun scrubMedia(fraction: Float): Int = scrubMediaIndex(fraction, geometry.cellRects.size, scrubTimes.size)
     Box(Modifier.fillMaxSize()) {
-        if (pill != null) {
+        val currentPill = pill
+        if (currentPill != null) {
             DatePill(
-                pill,
+                currentPill,
                 Modifier
                     .align(Alignment.TopStart)
                     .padding(GridHeaderMotion.PILL_MARGIN_DP.dp),
@@ -1061,10 +1089,8 @@ private fun AlbumDateChrome(
         DateScrubber(
             visible = visible,
             dragging = dragging,
-            fraction = if (dragging) {
-                dragFraction
-            } else {
-                scrollFraction(y, geometry.contentHeight, viewportHeight)
+            fraction = {
+                if (dragging) dragFraction else scrollFraction(scrollY(), geometry.contentHeight, viewportHeight)
             },
             bubble = bubble,
             onDragStart = { fraction ->
@@ -1209,7 +1235,11 @@ fun AlbumContent(
                 horizontalArrangement = Arrangement.spacedBy(GridZoomMotion.GUTTER_DP.dp),
                 verticalArrangement = Arrangement.spacedBy(GridZoomMotion.GUTTER_DP.dp),
             ) {
-                itemsIndexed(state.items, key = { _, item -> item.id }) { index, item ->
+                itemsIndexed(
+                    items = state.items,
+                    key = { _, item -> item.id },
+                    contentType = { _, _ -> "cell" },
+                ) { index, item ->
                     MediaGridCell(
                         item = item,
                         onClick = { onOpenItem(index) },

@@ -485,7 +485,11 @@ internal fun SearchContent(
                         horizontalArrangement = Arrangement.spacedBy(GridZoomMotion.GUTTER_DP.dp),
                         verticalArrangement = Arrangement.spacedBy(GridZoomMotion.GUTTER_DP.dp),
                     ) {
-                        items(count = pages.itemCount, key = pages.itemKey { it.id }) { index ->
+                        items(
+                            count = pages.itemCount,
+                            key = pages.itemKey { it.id },
+                            contentType = { "cell" },
+                        ) { index ->
                             val item = pages[index]
                             if (item == null) {
                                 Box(Modifier.aspectRatio(1f).background(gridPlaceholderColor()))

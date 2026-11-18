@@ -503,7 +503,11 @@ fun AlbumsHomeContent(
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        items(state.albums, key = { it.path }) { album ->
+                        items(
+                            items = state.albums,
+                            key = { it.path },
+                            contentType = { "album" },
+                        ) { album ->
                             DeviceAlbumCard(
                                 album = album,
                                 showUntagged = state.showUntaggedCounts,
@@ -536,7 +540,11 @@ fun AlbumsHomeContent(
                         contentPadding = PaddingValues(horizontal = 16.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        items(layout.pinned, key = { it.id }) { entry ->
+                        items(
+                            items = layout.pinned,
+                            key = { it.id },
+                            contentType = { "pinned" },
+                        ) { entry ->
                             val folderPath = when (entry) {
                                 is PinnedEntry.Folder -> entry.album.path
                                 is PinnedEntry.ScreenshotsAlbum -> entry.album.path
@@ -589,7 +597,11 @@ fun AlbumsHomeContent(
                                 contentPadding = PaddingValues(horizontal = 16.dp),
                                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                             ) {
-                                items(layout.deviceAlbums, key = { it.path }) { album ->
+                                items(
+                                    items = layout.deviceAlbums,
+                                    key = { it.path },
+                                    contentType = { "device_album" },
+                                ) { album ->
                                     DeviceAlbumCard(
                                         album = album,
                                         showUntagged = state.showUntaggedCounts,
@@ -1022,7 +1034,11 @@ private fun HomePinEditor(
                 style = MaterialTheme.typography.titleMedium,
             )
         }
-        itemsIndexed(rows.pinned, key = { _, pin -> HomePins.encode(pin) }) { index, pin ->
+        itemsIndexed(
+            items = rows.pinned,
+            key = { _, pin -> HomePins.encode(pin) },
+            contentType = { _, _ -> "pinned_row" },
+        ) { index, pin ->
             PinnedEditorRow(
                 label = pinLabel(pin, albums),
                 moveUpEnabled = index > 0,
@@ -1050,13 +1066,25 @@ private fun HomePinEditor(
                 label = { Text(stringResource(R.string.pin_search_tags)) },
             )
         }
-        items(rows.shortcuts, key = { HomePins.encode(it) }) { pin ->
+        items(
+            items = rows.shortcuts,
+            key = { HomePins.encode(it) },
+            contentType = { "shortcut_row" },
+        ) { pin ->
             PinAddRow(pinLabel(pin, albums)) { onChange(HomePins.toggle(pins, pin)) }
         }
-        items(rows.albums, key = { HomePins.encode(it) }) { pin ->
+        items(
+            items = rows.albums,
+            key = { HomePins.encode(it) },
+            contentType = { "album_row" },
+        ) { pin ->
             PinAddRow(pinLabel(pin, albums)) { onChange(HomePins.toggle(pins, pin)) }
         }
-        items(rows.tags, key = { HomePins.encode(it) }) { pin ->
+        items(
+            items = rows.tags,
+            key = { HomePins.encode(it) },
+            contentType = { "tag_row" },
+        ) { pin ->
             PinAddRow(pinLabel(pin, albums)) { onChange(HomePins.toggle(pins, pin)) }
         }
     }

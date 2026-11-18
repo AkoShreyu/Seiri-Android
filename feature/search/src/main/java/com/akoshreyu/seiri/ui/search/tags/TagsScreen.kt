@@ -338,7 +338,7 @@ private fun TagGrid(
         modifier = Modifier.fillMaxSize(),
     ) {
         if (chips.isNotEmpty()) {
-            item(span = { GridItemSpan(maxLineSpan) }) {
+            item(span = { GridItemSpan(maxLineSpan) }, contentType = "chips") {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -371,7 +371,11 @@ private fun TagGrid(
                 }
             }
         }
-        items(tiles.size, key = { tiles[it].key.let { key -> "${key.category}:${key.name}" } }) { index ->
+        items(
+            count = tiles.size,
+            key = { tiles[it].key.let { key -> "${key.category}:${key.name}" } },
+            contentType = { "tile" },
+        ) { index ->
             val tag = tiles[index]
             TagTileCard(
                 tag = tag,
