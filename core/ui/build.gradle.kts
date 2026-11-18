@@ -40,6 +40,7 @@ dependencies {
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.activity.compose)
     implementation(libs.coil.compose)
+    implementation(libs.coil.gif)
     implementation(libs.androidx.paging.compose)
     implementation(libs.androidx.compose.material.icons.extended)
     implementation("androidx.compose.ui:ui-tooling-preview")

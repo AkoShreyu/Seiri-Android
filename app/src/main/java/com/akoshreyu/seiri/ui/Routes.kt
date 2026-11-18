@@ -38,6 +38,7 @@ data class SearchRoute(
     val albumKey: String = "",
     val query: String = "",
     val sort: String = "newest",
+    val openFilters: Boolean = false,
 )
 
 @Serializable
@@ -47,6 +48,7 @@ data class ViewerRoute(
     val fromSearch: Boolean = false,
     val query: String = "",
     val sort: String = "newest",
+    val initialItemId: Long = -1L,
 )
 
 

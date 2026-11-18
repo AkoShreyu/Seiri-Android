@@ -82,6 +82,22 @@ internal sealed interface PinnedEntry {
     data class TagPin(val category: String, val name: String) : PinnedEntry {
         override val id: String get() = HomePins.encode(HomePin.Tag(category, name))
     }
+
+    data object All : PinnedEntry {
+        override val id: String get() = HomePins.ALL
+    }
+
+    data object Videos : PinnedEntry {
+        override val id: String get() = HomePins.VIDEOS
+    }
+
+    data object Untagged : PinnedEntry {
+        override val id: String get() = HomePins.UNTAGGED
+    }
+
+    data object HiddenFolders : PinnedEntry {
+        override val id: String get() = HomePins.HIDDEN_FOLDERS
+    }
 }
 
 internal enum class OtherKind { All, Favorites, Trash, Videos, Untagged, HiddenFolders }
@@ -131,7 +147,15 @@ internal fun pinEditorRows(
     tagCandidates: List<HomePin.Tag>,
 ): PinEditorRows {
     val pinnedSet = pins.toSet()
-    val shortcuts = listOf(HomePin.Favorites, HomePin.Screenshots, HomePin.Trash).filter { it !in pinnedSet }
+    val shortcuts = listOf(
+        HomePin.Favorites,
+        HomePin.Screenshots,
+        HomePin.Trash,
+        HomePin.All,
+        HomePin.Videos,
+        HomePin.Untagged,
+        HomePin.HiddenFolders,
+    ).filter { it !in pinnedSet }
     val albumPins = albums.map { HomePin.Folder(it.path) }.filter { it !in pinnedSet }
     val tags = tagCandidates.filter { it !in pinnedSet }.distinct().take(PinTagCandidateLimit)
     return PinEditorRows(pins, shortcuts, albumPins, tags)
@@ -146,6 +170,10 @@ internal fun pinnedRow(
         HomePin.Favorites -> shortcuts.find { it.key == AlbumSources.FAVORITES }?.let { PinnedEntry.Library(it) }
         HomePin.Trash -> shortcuts.find { it.key == AlbumSources.TRASH }?.let { PinnedEntry.Library(it) }
         HomePin.Screenshots -> albums.firstOrNull { isScreenshotsFolder(it.name) }?.let { PinnedEntry.ScreenshotsAlbum(it) }
+        HomePin.All -> PinnedEntry.All
+        HomePin.Videos -> PinnedEntry.Videos
+        HomePin.Untagged -> PinnedEntry.Untagged
+        HomePin.HiddenFolders -> PinnedEntry.HiddenFolders
         is HomePin.Folder -> albums.find { it.path == pin.path }?.let { PinnedEntry.Folder(it) }
         is HomePin.Tag -> PinnedEntry.TagPin(pin.category, pin.name)
     }
@@ -170,6 +198,10 @@ internal fun PinnedEntry.toHomePin(): HomePin? = when (this) {
     is PinnedEntry.ScreenshotsAlbum -> HomePin.Screenshots
     is PinnedEntry.Folder -> HomePin.Folder(album.path)
     is PinnedEntry.TagPin -> HomePin.Tag(category, name)
+    PinnedEntry.All -> HomePin.All
+    PinnedEntry.Videos -> HomePin.Videos
+    PinnedEntry.Untagged -> HomePin.Untagged
+    PinnedEntry.HiddenFolders -> HomePin.HiddenFolders
 }
 
 internal fun applyUntagged(albums: List<Album>, untagged: Map<String, Int>): List<Album> {

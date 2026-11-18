@@ -48,6 +48,8 @@
     <string name="delete_title">Delete permanently?</string>
     <string name="delete_body">Delete %1$d items and their tag files? This cannot be undone.</string>
     <string name="delete_one">Delete this item and its tag file? This cannot be undone.</string>
+    <string name="copied_to_clipboard">Copied to clipboard</string>
+    <string name="action_info_tags">Info &amp; tags</string>
     <string name="delete_confirm">Delete</string>
     <string name="trash_title">Move to trash?</string>
     <string name="trash_one">Move this item to trash?</string>

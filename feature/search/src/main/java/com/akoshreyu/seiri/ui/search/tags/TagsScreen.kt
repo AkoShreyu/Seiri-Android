@@ -37,6 +37,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.outlined.Settings
@@ -76,6 +77,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.akoshreyu.seiri.search.R
 import com.akoshreyu.seiri.tags.TagCategory
+import com.akoshreyu.seiri.ui.Lora
 import com.akoshreyu.seiri.ui.LocalSeiriGraph
 import com.akoshreyu.seiri.ui.MediaThumbnail
 import com.akoshreyu.seiri.ui.R as UiR
@@ -167,7 +169,14 @@ internal fun TagsContent(
         modifier = modifier.fillMaxSize(),
         topBar = {
             TopAppBar(
-                title = { Text(stringResource(UiR.string.app_display_name)) },
+                title = {
+                    Text(
+                        text = stringResource(UiR.string.app_display_name),
+                        fontFamily = Lora,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 24.sp,
+                    )
+                },
                 actions = {
                     IconButton(onClick = onOpenSettings) {
                         Icon(
@@ -277,19 +286,14 @@ private fun FilterRow(
                 )
             }
         }
-        TextButton(onClick = onToggleSort) {
-            AnimatedContent(
-                targetState = sort,
-                transitionSpec = { fadeIn(Short2) togetherWith fadeOut(Short2) },
-                label = "tag-sort",
-            ) { mode ->
-                Text(
-                    text = stringResource(
-                        if (mode == TagSort.Count) R.string.tags_sort_count else R.string.tags_sort_name,
-                    ),
-                    style = LabelMedium,
-                )
-            }
+        IconButton(onClick = onToggleSort) {
+            Icon(
+                imageVector = Icons.AutoMirrored.Filled.Sort,
+                contentDescription = stringResource(
+                    if (sort == TagSort.Count) R.string.tags_sort_count else R.string.tags_sort_name,
+                ),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
     }
 }
@@ -331,7 +335,7 @@ private fun TagGrid(
     bottomContentPadding: Dp,
 ) {
     LazyVerticalGrid(
-        columns = GridCells.Adaptive(160.dp),
+        columns = GridCells.Adaptive(minSize = 130.dp),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 16.dp + bottomContentPadding),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -374,10 +378,10 @@ private fun TagGrid(
         items(
             count = tiles.size,
             key = { tiles[it].key.let { key -> "${key.category}:${key.name}" } },
-            contentType = { "tile" },
+            contentType = { "chip" },
         ) { index ->
             val tag = tiles[index]
-            TagTileCard(
+            TagChipItem(
                 tag = tag,
                 selected = tag.key in selected,
                 onClick = {
@@ -390,16 +394,18 @@ private fun TagGrid(
 }
 
 @Composable
-private fun TagTileCard(
+private fun TagChipItem(
     tag: TagTile,
     selected: Boolean,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val view = LocalView.current
     Surface(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
+            .height(38.dp)
             .semantics { this.selected = selected }
             .combinedClickable(
                 onClick = onClick,
@@ -408,78 +414,52 @@ private fun TagTileCard(
                     onLongClick()
                 },
             ),
-        shape = TileShape,
+        shape = RoundedCornerShape(10.dp),
         color = if (selected) {
             MaterialTheme.colorScheme.secondaryContainer
         } else {
             MaterialTheme.colorScheme.surfaceContainerLow
         },
     ) {
-        Column {
-            Box {
-                val cover = tag.cover
-                if (cover == null) {
-                    Box(
-                        Modifier
-                            .fillMaxWidth()
-                            .aspectRatio(1f)
-                            .background(gridPlaceholderColor()),
-                    )
-                } else {
-                    MediaThumbnail(
-                        item = cover,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .aspectRatio(1f)
-                            .clip(RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp)),
-                    )
-                }
-                if (selected) {
-                    Icon(
-                        imageVector = Icons.Filled.Check,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                        modifier = Modifier
-                            .align(Alignment.TopStart)
-                            .padding(4.dp)
-                            .size(24.dp),
-                    )
-                }
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            if (selected) {
+                Icon(
+                    imageVector = Icons.Filled.Check,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                    modifier = Modifier
+                        .size(16.dp)
+                        .padding(end = 4.dp),
+                )
             }
             Text(
                 text = tag.displayName,
-                style = TitleSmall,
+                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
                 color = if (selected) {
                     MaterialTheme.colorScheme.onSecondaryContainer
                 } else {
                     MaterialTheme.colorScheme.onSurface
                 },
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(start = 8.dp, end = 8.dp, top = 7.dp),
-            )
-            Text(
-                text = TagCategoryLabel(tag.category),
-                style = LabelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(start = 8.dp, end = 8.dp, top = 2.dp),
+                modifier = Modifier.weight(1f, fill = false),
             )
+            androidx.compose.foundation.layout.Spacer(Modifier.size(4.dp))
             Text(
                 text = tag.count.toString(),
-                style = LabelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(start = 8.dp, end = 8.dp, top = 2.dp, bottom = 8.dp),
+                style = MaterialTheme.typography.labelSmall,
+                color = if (selected) {
+                    MaterialTheme.colorScheme.onSecondaryContainer
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
             )
         }
     }
-}
-
-@Composable
-private fun TagCategoryLabel(category: String): String = when (category) {
-    TagCategory.CHARACTER -> stringResource(R.string.tag_category_character)
-    TagCategory.GENERAL -> stringResource(R.string.tag_category_general)
-    TagCategory.RATING -> stringResource(R.string.tag_category_rating)
-    else -> category
 }

@@ -14,6 +14,8 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.akoshreyu.seiri.di.AppContainer
 import com.akoshreyu.seiri.ui.LocalSeiriGraph
 import com.akoshreyu.seiri.ui.SeiriNavHost
@@ -28,7 +30,8 @@ class MainActivity : ComponentActivity() {
         container = (application as SeiriApplication).container
         setContent {
             CompositionLocalProvider(LocalSeiriGraph provides container) {
-                SeiriTheme {
+                val palette by container.preferences.themePalette.collectAsStateWithLifecycle("system")
+                SeiriTheme(palette = palette) {
                     SeiriNavHost()
                 }
             }

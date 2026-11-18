@@ -36,11 +36,13 @@ internal fun searchRoute(
     albumKey: String = "",
     query: String = "",
     sort: String = "newest",
+    openFilters: Boolean = false,
 ): SearchRoute = SearchRoute(
     scope = SearchArgs.pack(scope),
     albumKey = SearchArgs.pack(albumKey),
     query = query,
     sort = sort,
+    openFilters = openFilters,
 )
 
 internal fun SearchRoute.unpacked(): SearchRoute = copy(

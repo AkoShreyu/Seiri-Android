@@ -136,7 +136,8 @@ fun SearchScreen(
     initialSort: String,
     revealed: Pair<String, Long>?,
     onBack: () -> Unit,
-    onOpenItem: (index: Int, scopeKey: String, query: String, sortKey: String) -> Unit,
+    onOpenItem: (index: Int, scopeKey: String, query: String, sortKey: String, itemId: Long) -> Unit,
+    initialOpenFilters: Boolean = false,
 ) {
     val graph = LocalSeiriGraph.current
     val repository = graph.repository
@@ -144,6 +145,11 @@ fun SearchScreen(
         key = "$initialScope:$albumKey:$initialQuery:$initialSort",
         factory = SearchViewModel.factory(repository, albumKey, initialScope, initialQuery, initialSort),
     )
+    if (initialOpenFilters) {
+        LaunchedEffect(Unit) {
+            viewModel.openFilters()
+        }
+    }
     val editor by viewModel.editor.collectAsStateWithLifecycle()
     val scope by viewModel.scopeState.collectAsStateWithLifecycle()
     val sort by viewModel.sortState.collectAsStateWithLifecycle()
@@ -246,8 +252,8 @@ fun SearchScreen(
         },
         onDelete = { confirmDelete = true },
         onShare = viewModel::shareSelection,
-        onOpenItem = { indexInGrid ->
-            onOpenItem(indexInGrid, SearchScope.keyOf(scope), viewModel.canonicalQuery(), SearchSort.keyOf(sort))
+        onOpenItem = { indexInGrid, itemId ->
+            onOpenItem(indexInGrid, SearchScope.keyOf(scope), viewModel.canonicalQuery(), SearchSort.keyOf(sort), itemId)
         },
     )
 }
@@ -283,7 +289,7 @@ internal fun SearchContent(
     onRemove: (Int) -> Unit,
     onScope: (SearchScope) -> Unit,
     onSort: (SearchSort) -> Unit,
-    onOpenItem: (Int) -> Unit,
+    onOpenItem: (Int, Long) -> Unit,
     formats: List<String> = emptyList(),
     sheetSuggestions: List<SuggestionRow> = emptyList(),
     onReplaceChips: (List<SearchChip>) -> Unit = {},
@@ -390,28 +396,30 @@ internal fun SearchContent(
                         ) { Text(albumScope.title(), maxLines = 1, overflow = TextOverflow.Ellipsis) }
                     }
                 }
-                FlowRow(
+                SearchDraftField(
+                    draft = editor.draft,
+                    onDraft = onDraft,
+                    onBackspace = onBackspace,
+                    onEnter = onEnter,
+                    focusOnStart = focusOnStart,
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    editor.chips.forEachIndexed { index, chip ->
-                        QueryChip(
-                            chip = chip,
-                            lexicon = lexicon,
-                            selected = editor.selected == index,
-                            onPolarity = { onPolarity(index, it) },
-                            onRemove = { onRemove(index) },
-                        )
+                )
+                if (editor.chips.isNotEmpty()) {
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        editor.chips.forEachIndexed { index, chip ->
+                            QueryChip(
+                                chip = chip,
+                                lexicon = lexicon,
+                                selected = editor.selected == index,
+                                onPolarity = { onPolarity(index, it) },
+                                onRemove = { onRemove(index) },
+                            )
+                        }
                     }
-                    SearchDraftField(
-                        draft = editor.draft,
-                        onDraft = onDraft,
-                        onBackspace = onBackspace,
-                        onEnter = onEnter,
-                        focusOnStart = focusOnStart,
-                        modifier = Modifier.weight(1f).fillMaxWidth(),
-                    )
                 }
                 suggestions.forEach { row ->
                     TextButton(onClick = { onPick(row.name, row.category) }, modifier = Modifier.fillMaxWidth()) {
@@ -499,7 +507,7 @@ internal fun SearchContent(
                                     item = item,
                                     selectionActive = selection.active,
                                     onClick = {
-                                        if (selection.active) onToggleItem(item.id) else onOpenItem(index)
+                                        if (selection.active) onToggleItem(item.id) else onOpenItem(index, item.id)
                                     },
                                     selected = item.id in selection.ids,
                                     thumbnail = { thumb, itemModifier ->

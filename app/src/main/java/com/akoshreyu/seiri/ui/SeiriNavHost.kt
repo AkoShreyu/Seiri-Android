@@ -145,6 +145,7 @@ fun SeiriNavHost(
                             },
                             selectionActive = selecting,
                             onSearch = { navController.navigate(searchRoute()) },
+                            onSearchLongClick = { navController.navigate(searchRoute(openFilters = true)) },
                         ) {
                             AlbumScreen(
                                 albumKey = AlbumSources.ALL,
@@ -156,8 +157,8 @@ fun SeiriNavHost(
                                 revealItemId = revealed?.takeIf { it.first == AlbumSources.ALL }?.second,
                                 onSearch = { navController.navigate(searchRoute()) },
                                 onOpenSettings = { navController.navigate(SettingsRoute) },
-                                onOpenItem = { index ->
-                                    navController.navigate(ViewerRoute(AlbumSources.ALL, index))
+                                onOpenItem = { index, itemId ->
+                                    navController.navigate(ViewerRoute(AlbumSources.ALL, index, initialItemId = itemId))
                                 },
                             )
                         }
@@ -174,6 +175,7 @@ fun SeiriNavHost(
                             },
                             selectionActive = selecting,
                             onSearch = { navController.navigate(searchRoute()) },
+                            onSearchLongClick = { navController.navigate(searchRoute(openFilters = true)) },
                         ) {
                             AlbumsHomeScreen(
                                 onOpenAlbum = { key ->
@@ -202,6 +204,7 @@ fun SeiriNavHost(
                             },
                             selectionActive = selecting,
                             onSearch = { navController.navigate(searchRoute()) },
+                            onSearchLongClick = { navController.navigate(searchRoute(openFilters = true)) },
                         ) {
                             TagsScreen(
                                 onOpenSearch = { query -> navController.navigate(searchRoute(query = query)) },
@@ -219,7 +222,10 @@ fun SeiriNavHost(
                 }
                 composable<SettingsRoute> {
                     ProvideTransition {
-                        SettingsScreen(onBack = { navController.popBackStack() })
+                        SettingsScreen(
+                            onBack = { navController.popBackStack() },
+                            onOpenHiddenFolders = { navController.navigate(HiddenFoldersRoute) },
+                        )
                     }
                 }
                 composable<AlbumRoute> { entry ->
@@ -232,8 +238,8 @@ fun SeiriNavHost(
                             onSearch = {
                                 navController.navigate(searchRoute(scope = route.albumKey, albumKey = route.albumKey))
                             },
-                            onOpenItem = { index ->
-                                navController.navigate(ViewerRoute(route.albumKey, index))
+                            onOpenItem = { index, itemId ->
+                                navController.navigate(ViewerRoute(route.albumKey, index, initialItemId = itemId))
                             },
                         )
                     }
@@ -246,9 +252,10 @@ fun SeiriNavHost(
                             albumKey = route.albumKey,
                             initialQuery = route.query,
                             initialSort = route.sort,
+                            initialOpenFilters = route.openFilters,
                             revealed = revealed,
                             onBack = { navController.popBackStack() },
-                            onOpenItem = { index, scopeKey, query, sortKey ->
+                            onOpenItem = { index, scopeKey, query, sortKey, itemId ->
                                 navController.navigate(
                                     ViewerRoute(
                                         albumKey = scopeKey,
@@ -256,6 +263,7 @@ fun SeiriNavHost(
                                         fromSearch = true,
                                         query = query,
                                         sort = sortKey,
+                                        initialItemId = itemId,
                                     ),
                                 )
                             },

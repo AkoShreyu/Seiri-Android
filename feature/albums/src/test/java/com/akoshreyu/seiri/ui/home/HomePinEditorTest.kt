@@ -100,11 +100,11 @@ class HomePinEditorTest {
         rule.onAllNodesWithContentDescription("Move up")[1].performClick()
         rule.waitForIdle()
         assertEquals(listOf(HomePins.move(pins, 1, 0)), saved)
+        val list = rule.onNode(hasScrollToIndexAction())
+        list.performScrollToNode(hasSetTextAction())
         rule.onNode(hasSetTextAction()).performTextInput("miku")
         rule.waitForIdle()
         assertTrue(queries.contains("miku"))
-
-        val list = rule.onNode(hasScrollToIndexAction())
         list.performScrollToNode(hasText("zz001"))
         rule.onNodeWithText("zz001").assertIsDisplayed()
         val shown = rule.onAllNodesWithText("zz", substring = true).fetchSemanticsNodes().size

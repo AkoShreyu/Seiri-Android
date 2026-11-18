@@ -9,10 +9,14 @@
 
 package com.akoshreyu.seiri.ui
 
+import android.view.HapticFeedbackConstants
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -43,6 +47,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.input.pointer.PointerEventTimeoutCancellationException
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -134,6 +142,7 @@ fun FloatingTabBar(
     onSearch: () -> Unit,
     modifier: Modifier = Modifier,
     hidden: Boolean = false,
+    onSearchLongClick: (() -> Unit)? = null,
 ) {
     val density = LocalDensity.current
     val navPx = WindowInsets.navigationBars.getBottom(density)
@@ -169,6 +178,7 @@ fun FloatingTabBar(
                     selected = selected,
                     onSelect = onSelect,
                     onSearch = onSearch,
+                    onSearchLongClick = onSearchLongClick,
                     photos = photos,
                     collections = collections,
                     tags = tags,
@@ -210,6 +220,7 @@ private fun TabBarRow(
     selected: SeiriTab,
     onSelect: (SeiriTab) -> Unit,
     onSearch: () -> Unit,
+    onSearchLongClick: (() -> Unit)?,
     photos: String,
     collections: String,
     tags: String,
@@ -218,6 +229,9 @@ private fun TabBarRow(
     labelDp: Int,
     enabled: Boolean,
 ) {
+    val view = LocalView.current
+    val currentOnSearch by rememberUpdatedState(onSearch)
+    val currentOnLongClick by rememberUpdatedState(onSearchLongClick)
     Row(
         horizontalArrangement = Arrangement.spacedBy(FloatingTabMetrics.SearchGapDp.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -247,7 +261,27 @@ private fun TabBarRow(
             Box(
                 Modifier
                     .fillMaxSize()
-                    .clickable(enabled = enabled, role = Role.Button, onClick = onSearch),
+                    .pointerInput(enabled) {
+                        if (!enabled) return@pointerInput
+                        awaitEachGesture {
+                            awaitFirstDown(requireUnconsumed = false)
+                            var longPressed = false
+                            try {
+                                withTimeout(2000L) {
+                                    waitForUpOrCancellation()
+                                }
+                            } catch (e: PointerEventTimeoutCancellationException) {
+                                longPressed = true
+                                if (currentOnLongClick != null) {
+                                    view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                                    currentOnLongClick?.invoke()
+                                }
+                            }
+                            if (!longPressed) {
+                                currentOnSearch()
+                            }
+                        }
+                    },
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(

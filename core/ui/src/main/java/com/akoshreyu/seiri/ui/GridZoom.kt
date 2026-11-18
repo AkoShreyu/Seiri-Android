@@ -51,14 +51,12 @@ object GridZoomMotion {
 
 fun dayColumnCount(smallestWidthDp: Int): Int = when {
     smallestWidthDp >= GridZoomMotion.SW_LARGE_DP -> 5
-    smallestWidthDp >= GridZoomMotion.SW_MEDIUM_DP -> 4
     else -> 3
 }
 
 fun monthColumnCount(smallestWidthDp: Int): Int = when {
     smallestWidthDp >= GridZoomMotion.SW_LARGE_DP -> 7
-    smallestWidthDp >= GridZoomMotion.SW_MEDIUM_DP -> 5
-    else -> 4
+    else -> 5
 }
 
 /** Landscape count truncates. A 3-column phone at 800×360 px is 6. */

@@ -17,6 +17,7 @@ import coil3.PlatformContext
 import coil3.SingletonImageLoader
 import coil3.disk.DiskCache
 import coil3.disk.directory
+import coil3.gif.AnimatedImageDecoder
 import coil3.memory.MemoryCache
 import coil3.request.crossfade
 import coil3.video.VideoFrameDecoder
@@ -70,6 +71,7 @@ class SeiriApplication : Application(), SingletonImageLoader.Factory {
             .components {
                 add(MediaStoreThumbFetcher.Factory(context))
                 add(VideoFrameDecoder.Factory())
+                add(AnimatedImageDecoder.Factory())
             }
             .build()
     }

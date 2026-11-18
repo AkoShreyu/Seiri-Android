@@ -36,9 +36,14 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import com.akoshreyu.seiri.ui.ClipboardCopy
+import com.akoshreyu.seiri.ui.Lora
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -352,7 +357,7 @@ class AlbumViewModel(
 fun AlbumScreen(
     albumKey: String,
     onBack: () -> Unit,
-    onOpenItem: (Int) -> Unit,
+    onOpenItem: (Int, Long) -> Unit,
     onSearch: () -> Unit,
     revealItemId: Long? = null,
     showBack: Boolean = true,
@@ -362,6 +367,13 @@ fun AlbumScreen(
     onOpenSettings: (() -> Unit)? = null,
 ) {
     val graph = LocalSeiriGraph.current
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val preferences = graph.preferences
+    val showUntagged by preferences.showUntaggedCounts.collectAsStateWithLifecycle(false)
+    val showCountBadges by preferences.showTagCountBadges.collectAsStateWithLifecycle(false)
+    val gridSpacing by preferences.gridSpacingDp.collectAsStateWithLifecycle(3)
+    val copiedMessage = stringResource(UiR.string.copied_to_clipboard)
     val viewModel: AlbumViewModel = viewModel(
         key = albumKey,
         factory = AlbumViewModel.factory(graph.repository, albumKey),
@@ -430,7 +442,12 @@ fun AlbumScreen(
         onFavourite = viewModel::favouriteSelection,
         onRename = if (selection.ids.size == 1) viewModel::requestRename else null,
         onMove = viewModel::requestMove,
-        onCopy = viewModel::requestCopy,
+        onCopy = {
+            val items = pages.itemSnapshotList.filterNotNull().filter { it.id in selection.ids }
+            ClipboardCopy.copyMediaList(context, items)
+            viewModel.clearSelection()
+            scope.launch { snackbarHostState.showSnackbar(copiedMessage) }
+        },
         onTrash = {
             if (trashNeedsConfirm(confirmTrash, restoring = viewModel.inTrash)) {
                 confirmTrashOpen = true
@@ -445,14 +462,15 @@ fun AlbumScreen(
         } else {
             null
         },
-        onColumns = if (header.folderPath != null) viewModel::setColumns else null,
-        onClearBackdrop = if (header.folderPath != null && header.backdropItemId != null) viewModel::clearBackdrop else null,
         level = zoomLevel.value,
         onLevel = { zoomLevel.value = it },
         showBack = showBack,
         showCoverHeader = showCoverHeader,
         bottomContentPadding = bottomContentPadding,
         onOpenSettings = onOpenSettings,
+        showUntagged = showUntagged,
+        showCountBadges = showCountBadges,
+        gridSpacing = gridSpacing,
     )
 }
 
@@ -466,7 +484,7 @@ private fun AlbumBrowseContent(
     selection: ItemSelection,
     scrubTimes: LongArray,
     onBack: () -> Unit,
-    onOpenItem: (Int) -> Unit,
+    onOpenItem: (Int, Long) -> Unit,
     onSearch: () -> Unit,
     onLongPressItem: (Long) -> Unit,
     onDrag: (List<Long>, Long) -> Unit,
@@ -485,14 +503,15 @@ private fun AlbumBrowseContent(
     onDelete: () -> Unit,
     onShare: () -> Unit,
     onSetBackdrop: (() -> Unit)?,
-    onColumns: ((Int?) -> Unit)?,
-    onClearBackdrop: (() -> Unit)?,
     level: GridZoomLevel,
     onLevel: (GridZoomLevel) -> Unit,
     showBack: Boolean = true,
     showCoverHeader: Boolean = true,
     bottomContentPadding: Dp = 0.dp,
     onOpenSettings: (() -> Unit)? = null,
+    showUntagged: Boolean = false,
+    showCountBadges: Boolean = false,
+    gridSpacing: Int = 3,
 ) {
     ClearSelectionOnBack(selection.active, onClearSelection)
     val cover = header.cover
@@ -508,6 +527,9 @@ private fun AlbumBrowseContent(
                     onBack = if (showBack) onBack else null,
                 ) {
                     if (!showBack) {
+                        IconButton(onClick = onSearch) {
+                            Icon(Icons.AutoMirrored.Filled.Sort, contentDescription = stringResource(UiR.string.search))
+                        }
                         IconButton(onClick = { onOpenSettings?.invoke() }) {
                             Icon(Icons.Outlined.Settings, contentDescription = stringResource(UiR.string.settings))
                         }
@@ -553,17 +575,19 @@ private fun AlbumBrowseContent(
                     inTrash = inTrash,
                     onSetBackdrop = onSetBackdrop,
                 )
-            } else if (!showCoverHeader || cover == null) {
+            } else {
                 LibraryTopBar(
-                    title = if (!showBack) stringResource(UiR.string.app_display_name) else header.title.text(),
+                    title = if (!showBack) stringResource(UiR.string.app_display_name) else "",
                     onBack = if (showBack) onBack else null,
                 ) {
                     if (!showBack) {
+                        IconButton(onClick = onSearch) {
+                            Icon(Icons.AutoMirrored.Filled.Sort, contentDescription = stringResource(UiR.string.search))
+                        }
                         IconButton(onClick = { onOpenSettings?.invoke() }) {
                             Icon(Icons.Outlined.Settings, contentDescription = stringResource(UiR.string.settings))
                         }
                     } else {
-                        AlbumLayoutMenu(onColumns, onClearBackdrop)
                         IconButton(onClick = onSearch) {
                             Icon(Icons.Filled.Search, contentDescription = stringResource(UiR.string.search))
                         }
@@ -578,18 +602,10 @@ private fun AlbumBrowseContent(
                 .fillMaxSize()
                 .padding(innerPadding),
         ) {
-            if (!selection.active && showCoverHeader && cover != null) {
-                AlbumHeader(
+            if (!selection.active && showBack) {
+                CompactAlbumHeader(
                     title = header.title.text(),
                     summary = summary,
-                    cover = cover,
-                    onBack = onBack,
-                    showBack = showBack,
-                    onSearch = onSearch,
-                    thumbnail = { item, itemModifier -> MediaThumbnail(item, itemModifier) },
-                    shareKey = SeiriShare.album(albumKey),
-                    onColumns = onColumns,
-                    onClearBackdrop = onClearBackdrop,
                 )
             }
             AlbumPagesGrid(
@@ -599,7 +615,7 @@ private fun AlbumBrowseContent(
                 selection = selection,
                 scrubTimes = scrubTimes,
                 level = level,
-                fixedColumns = header.columns,
+                fixedColumns = null,
                 onLevel = onLevel,
                 onOpenItem = onOpenItem,
                 onToggleItem = onToggleItem,
@@ -608,6 +624,9 @@ private fun AlbumBrowseContent(
                 onDragEnd = onDragEnd,
                 onSelectSection = onSelectSection,
                 bottomContentPadding = bottomContentPadding,
+                showUntagged = showUntagged,
+                showCountBadges = showCountBadges,
+                gridSpacing = gridSpacing,
                 modifier = Modifier.fillMaxWidth().weight(1f),
             )
         }
@@ -624,7 +643,7 @@ private fun AlbumPagesGrid(
     level: GridZoomLevel,
     fixedColumns: Int?,
     onLevel: (GridZoomLevel) -> Unit,
-    onOpenItem: (Int) -> Unit,
+    onOpenItem: (Int, Long) -> Unit,
     onToggleItem: (Long) -> Unit,
     onLongPressItem: (Long) -> Unit,
     onDrag: (List<Long>, Long) -> Unit,
@@ -632,6 +651,9 @@ private fun AlbumPagesGrid(
     onSelectSection: (List<Long>) -> Unit,
     modifier: Modifier = Modifier,
     bottomContentPadding: Dp = 0.dp,
+    showUntagged: Boolean = false,
+    showCountBadges: Boolean = false,
+    gridSpacing: Int = 3,
 ) {
     val config = LocalConfiguration.current
     val density = LocalDensity.current
@@ -648,7 +670,7 @@ private fun AlbumPagesGrid(
     var pinchGeneration by remember { mutableIntStateOf(0) }
     var viewportWidth by remember { mutableFloatStateOf(0f) }
     var viewportHeight by remember { mutableFloatStateOf(0f) }
-    val gapPx = with(density) { GridZoomMotion.GUTTER_DP.dp.toPx() }
+    val gapPx = with(density) { gridSpacing.dp.toPx() }
     val zone = remember { java.time.ZoneId.systemDefault() }
     val today = remember(zone) { java.time.LocalDate.now(zone) }
     val headerPx = with(density) { GridHeaderMotion.HEIGHT_DP.dp.toPx() }
@@ -882,6 +904,8 @@ private fun AlbumPagesGrid(
                                             onOpenItem,
                                             onToggleItem,
                                             square = false,
+                                            showUntagged = showUntagged,
+                                            showCountBadges = showCountBadges,
                                         )
                                     }
                                 }
@@ -896,8 +920,8 @@ private fun AlbumPagesGrid(
                     state = gridState,
                     modifier = Modifier.fillMaxSize().then(dragModifier),
                     contentPadding = PaddingValues(bottom = bottomContentPadding),
-                    horizontalArrangement = Arrangement.spacedBy(GridZoomMotion.GUTTER_DP.dp),
-                    verticalArrangement = Arrangement.spacedBy(GridZoomMotion.GUTTER_DP.dp),
+                    horizontalArrangement = Arrangement.spacedBy(gridSpacing.dp),
+                    verticalArrangement = Arrangement.spacedBy(gridSpacing.dp),
                 ) {
                     items(
                         count = geometry.slots.size,
@@ -928,6 +952,8 @@ private fun AlbumPagesGrid(
                                 onOpenItem = onOpenItem,
                                 onToggleItem = onToggleItem,
                                 square = true,
+                                showUntagged = showUntagged,
+                                showCountBadges = showCountBadges,
                             )
                             is GridSlot.Row -> Unit
                         }
@@ -961,6 +987,8 @@ private fun AlbumPagesGrid(
                 square = overlayLevel != GridZoomLevel.Comfortable &&
                     overlayNeighbour != GridZoomLevel.Comfortable,
                 clicksEnabled = false,
+                showUntagged = showUntagged,
+                showCountBadges = showCountBadges,
             )
         }
         AlbumDateChrome(
@@ -1134,10 +1162,12 @@ private fun PagingCell(
     index: Int,
     badges: Map<Long, TagBadge>,
     selection: ItemSelection,
-    onOpenItem: (Int) -> Unit,
+    onOpenItem: (Int, Long) -> Unit,
     onToggleItem: (Long) -> Unit,
     square: Boolean,
     clicksEnabled: Boolean = true,
+    showUntagged: Boolean = false,
+    showCountBadges: Boolean = false,
 ) {
     if (item == null) {
         Box(
@@ -1154,7 +1184,7 @@ private fun PagingCell(
         selectionActive = selection.active,
         clicksEnabled = clicksEnabled,
         onClick = {
-            if (selection.active) onToggleItem(item.id) else onOpenItem(index)
+            if (selection.active) onToggleItem(item.id) else onOpenItem(index, item.id)
         },
         selected = item.id in selection.ids,
         thumbnail = { thumb, itemModifier ->
@@ -1165,6 +1195,8 @@ private fun PagingCell(
         },
         badge = badge,
         showTags = badge != null,
+        showUntaggedStatus = showUntagged,
+        showCountBadge = showCountBadges,
     )
 }
 
@@ -1172,10 +1204,12 @@ private fun PagingCell(
 fun AlbumContent(
     state: AlbumUiState,
     onBack: () -> Unit,
-    onOpenItem: (Int) -> Unit,
+    onOpenItem: (Int, Long) -> Unit,
     onSearch: () -> Unit = {},
     modifier: Modifier = Modifier,
     columns: Int? = null,
+    showTagCountBadges: Boolean = false,
+    showUntaggedCounts: Boolean = false,
     thumbnail: @Composable (MediaItem, Modifier) -> Unit = { item, itemModifier ->
         MediaThumbnail(item, itemModifier)
     },
@@ -1218,14 +1252,9 @@ fun AlbumContent(
                 .fillMaxSize()
                 .padding(innerPadding),
         ) {
-            AlbumHeader(
+            CompactAlbumHeader(
                 title = state.title.text(),
                 summary = summary,
-                cover = state.items.first(),
-                onBack = onBack,
-                onSearch = onSearch,
-                thumbnail = thumbnail,
-                shareKey = null,
             )
             val dayColumns = rememberSquareColumns(GridZoomLevel.Day)
             LazyVerticalGrid(
@@ -1242,7 +1271,9 @@ fun AlbumContent(
                 ) { index, item ->
                     MediaGridCell(
                         item = item,
-                        onClick = { onOpenItem(index) },
+                        onClick = { onOpenItem(index, item.id) },
+                        showUntaggedStatus = showUntaggedCounts,
+                        showCountBadge = showTagCountBadges,
                         thumbnail = { thumb, itemModifier ->
                             thumbnail(thumb, itemModifier.sharedTransitionKey(SeiriShare.media(thumb.id)))
                         },
@@ -1266,13 +1297,17 @@ private fun LibraryTopBar(
             containerColor = MaterialTheme.colorScheme.surface,
         ),
         title = {
-            Text(
-                text = title,
-                fontSize = 20.sp,
-                lineHeight = 28.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            if (title.isNotEmpty()) {
+                Text(
+                    text = title,
+                    fontFamily = if (onBack == null) Lora else null,
+                    fontWeight = if (onBack == null) FontWeight.Bold else FontWeight.Medium,
+                    fontSize = if (onBack == null) 24.sp else 20.sp,
+                    lineHeight = 28.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         },
         navigationIcon = {
             if (onBack != null) {
@@ -1286,113 +1321,29 @@ private fun LibraryTopBar(
 }
 
 @Composable
-private fun AlbumLayoutMenu(
-    onColumns: ((Int?) -> Unit)?,
-    onClearBackdrop: (() -> Unit)?,
-    iconTint: Color = Color.Unspecified,
-) {
-    if (onColumns == null && onClearBackdrop == null) return
-    var open by remember { mutableStateOf(false) }
-    Box {
-        IconButton(onClick = { open = true }) {
-            Icon(Icons.Filled.MoreVert, contentDescription = stringResource(R.string.album_more), tint = iconTint)
-        }
-        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-        if (onColumns != null) {
-            DropdownMenuItem(
-                text = { Text(stringResource(R.string.columns_auto)) },
-                onClick = {
-                    open = false
-                    onColumns(null)
-                },
-            )
-            for (count in 2..8) {
-                DropdownMenuItem(
-                    text = { Text(stringResource(R.string.columns_count, count)) },
-                    onClick = {
-                        open = false
-                        onColumns(count)
-                    },
-                )
-            }
-        }
-        if (onClearBackdrop != null) {
-            DropdownMenuItem(
-                text = { Text(stringResource(R.string.menu_clear_backdrop)) },
-                onClick = {
-                    open = false
-                    onClearBackdrop()
-                },
-            )
-        }
-        }
-    }
-}
-
-@Composable
-private fun AlbumHeader(
+private fun CompactAlbumHeader(
     title: String,
     summary: String,
-    cover: MediaItem,
-    onBack: () -> Unit,
-    showBack: Boolean = true,
-    onSearch: () -> Unit,
-    thumbnail: @Composable (MediaItem, Modifier) -> Unit,
-    shareKey: String? = null,
-    onColumns: ((Int?) -> Unit)? = null,
-    onClearBackdrop: (() -> Unit)? = null,
+    modifier: Modifier = Modifier,
 ) {
-    Box(
-        modifier = Modifier
+    Column(
+        modifier = modifier
             .fillMaxWidth()
-            .height(188.dp),
+            .padding(horizontal = 20.dp, vertical = 8.dp),
     ) {
-        thumbnail(cover, Modifier.fillMaxSize().sharedTransitionKey(shareKey))
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
-                        listOf(Color.Black.copy(alpha = 0.25f), Color.Transparent, Color.Black.copy(alpha = 0.72f)),
-                    ),
-                ),
+        Text(
+            text = title,
+            fontFamily = Lora,
+            fontWeight = FontWeight.Bold,
+            style = MaterialTheme.typography.headlineMedium,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
         )
-        if (showBack) {
-            IconButton(onClick = onBack, modifier = Modifier.align(Alignment.TopStart)) {
-                Icon(
-                    Icons.AutoMirrored.Filled.ArrowBack,
-                    contentDescription = stringResource(UiR.string.back),
-                    tint = Color.White,
-                )
-            }
-        }
-        Row(Modifier.align(Alignment.TopEnd), verticalAlignment = Alignment.CenterVertically) {
-            AlbumLayoutMenu(onColumns, onClearBackdrop, iconTint = Color.White)
-            IconButton(onClick = onSearch) {
-                Icon(
-                    Icons.Filled.Search,
-                    contentDescription = stringResource(UiR.string.search),
-                    tint = Color.White,
-                )
-            }
-        }
-        Column(
-            modifier = Modifier
-                .align(Alignment.BottomStart)
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-        ) {
-            Text(
-                text = title,
-                color = Color.White,
-                style = MaterialTheme.typography.headlineSmall,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                text = summary,
-                color = Color.White,
-                style = MaterialTheme.typography.bodyMedium,
-            )
-        }
+        Text(
+            text = summary,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(top = 4.dp),
+        )
     }
 }

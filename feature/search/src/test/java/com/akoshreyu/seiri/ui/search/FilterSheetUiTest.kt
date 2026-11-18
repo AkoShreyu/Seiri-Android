@@ -63,7 +63,7 @@ class FilterSheetUiTest {
                     onRemove = {},
                     onScope = {},
                     onSort = {},
-                    onOpenItem = {},
+                    onOpenItem = { _, _ -> },
                     onReplaceChips = { chips = it },
                 )
             }

@@ -163,7 +163,17 @@ class AlbumsHomeMappingTest {
         } + kept
         val rows = pinEditorRows(pins, listOf(vacation), tags)
         assertEquals(pins, rows.pinned)
-        assertEquals(listOf(HomePin.Screenshots, HomePin.Trash), rows.shortcuts)
+        assertEquals(
+            listOf(
+                HomePin.Screenshots,
+                HomePin.Trash,
+                HomePin.All,
+                HomePin.Videos,
+                HomePin.Untagged,
+                HomePin.HiddenFolders,
+            ),
+            rows.shortcuts,
+        )
         assertTrue(rows.albums.isEmpty())
         assertEquals(PinTagCandidateLimit, rows.tags.size)
         assertEquals(HomePin.Tag("general", "tag-0"), rows.tags.first())

@@ -28,6 +28,7 @@ internal fun HomeShell(
     onTab: (SeiriTab) -> Unit,
     selectionActive: Boolean,
     onSearch: () -> Unit,
+    onSearchLongClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit,
 ) {
@@ -37,6 +38,7 @@ internal fun HomeShell(
             selected = tab,
             onSelect = onTab,
             onSearch = onSearch,
+            onSearchLongClick = onSearchLongClick,
             hidden = selectionActive,
             modifier = Modifier
                 .align(Alignment.BottomCenter)

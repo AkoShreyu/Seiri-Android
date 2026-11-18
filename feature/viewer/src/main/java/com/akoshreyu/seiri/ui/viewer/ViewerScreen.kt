@@ -32,7 +32,17 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.outlined.Info
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.FavoriteBorder
+import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material3.Surface
+import com.akoshreyu.seiri.ui.ClipboardCopy
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -121,6 +131,7 @@ class ViewerViewModel(
     private val fromSearch: Boolean,
     private val query: String,
     private val sortKey: String,
+    val initialItemId: Long = -1L,
 ) : ViewModel() {
     private val _uiState = MutableStateFlow(ViewerUiState(loading = true, items = emptyList()))
     val uiState: StateFlow<ViewerUiState> = _uiState.asStateFlow()
@@ -132,6 +143,14 @@ class ViewerViewModel(
     val actionPrompts = actions.prompts
 
     init {
+        if (initialItemId > 0L) {
+            viewModelScope.launch {
+                val seed = repository.item(initialItemId)
+                if (seed != null && _uiState.value.items.isEmpty()) {
+                    _uiState.value = ViewerUiState(loading = true, items = listOf(seed))
+                }
+            }
+        }
         viewModelScope.launch { reload() }
     }
 
@@ -197,8 +216,9 @@ class ViewerViewModel(
             fromSearch: Boolean,
             query: String,
             sortKey: String,
+            initialItemId: Long = -1L,
         ): ViewModelProvider.Factory = viewModelFactory {
-            initializer { ViewerViewModel(repository, albumKey, initialIndex, fromSearch, query, sortKey) }
+            initializer { ViewerViewModel(repository, albumKey, initialIndex, fromSearch, query, sortKey, initialItemId) }
         }
     }
 }
@@ -211,13 +231,14 @@ fun ViewerScreen(
     fromSearch: Boolean = false,
     query: String = "",
     sort: String = "newest",
+    initialItemId: Long = -1L,
     onVisibleItem: (Long) -> Unit = {},
     onSearchTag: (category: String, name: String, everywhere: Boolean) -> Unit = { _, _, _ -> },
 ) {
     val graph = LocalSeiriGraph.current
     val viewModel: ViewerViewModel = viewModel(
-        key = "$albumKey:$initialIndex:$fromSearch:$query:$sort",
-        factory = ViewerViewModel.factory(graph.repository, albumKey, initialIndex, fromSearch, query, sort),
+        key = "$albumKey:$initialIndex:$fromSearch:$query:$sort:$initialItemId",
+        factory = ViewerViewModel.factory(graph.repository, albumKey, initialIndex, fromSearch, query, sort, initialItemId),
     )
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     var chromeVisible by rememberSaveable { mutableStateOf(true) }
@@ -228,10 +249,12 @@ fun ViewerScreen(
     var confirmDelete by remember { mutableStateOf(false) }
     var confirmTrashOpen by remember { mutableStateOf(false) }
     val confirmTrash by graph.preferences.confirmTrash.collectAsStateWithLifecycle(false)
+    val videoMuted by graph.preferences.videoMuted.collectAsStateWithLifecycle(false)
     var restoreGeneration by remember { mutableIntStateOf(0) }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val noHandler = stringResource(R.string.no_handler)
+    val copiedMessage = stringResource(UiR.string.copied_to_clipboard)
     val editLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         viewModel.refreshAfterEdit()
     }
@@ -301,18 +324,27 @@ fun ViewerScreen(
             onVisibleItem(page.id)
             if (infoItem != null && infoItem?.id != page.id) infoItem = null
         },
-        onInfo = { infoItem = it },
+        videoMuted = videoMuted,
+        onToggleMute = { muted ->
+            scope.launch { graph.preferences.setVideoMuted(muted) }
+        },
+        onShare = { id -> viewModel.share(id) },
+        onFavourite = { id -> viewModel.favourite(id) },
+        onDelete = { item ->
+            if (trashNeedsConfirm(confirmTrash, restoring = item.isTrashed)) {
+                confirmTrashOpen = true
+            } else {
+                viewModel.trash(item.id, trashed = !item.isTrashed)
+            }
+        },
+        onCopy = { item ->
+            ClipboardCopy.copyMedia(context, item)
+            scope.launch { snackbarHostState.showSnackbar(copiedMessage) }
+        },
         onMore = { menuOpen = true },
         moreMenu = {
             val item = current
             DropdownMenu(expanded = menuOpen && item != null, onDismissRequest = { menuOpen = false }) {
-                DropdownMenuItem(
-                    text = { Text(stringResource(UiR.string.action_rename)) },
-                    onClick = {
-                        menuOpen = false
-                        item?.let { viewModel.requestRename(it.id) }
-                    },
-                )
                 DropdownMenuItem(
                     text = { Text(stringResource(UiR.string.action_move)) },
                     onClick = {
@@ -320,60 +352,8 @@ fun ViewerScreen(
                         item?.let { viewModel.requestMove(it.id) }
                     },
                 )
-                DropdownMenuItem(
-                    text = { Text(stringResource(UiR.string.action_copy)) },
-                    onClick = {
-                        menuOpen = false
-                        item?.let { viewModel.requestCopy(it.id) }
-                    },
-                )
-                DropdownMenuItem(
-                    text = { Text(stringResource(UiR.string.action_favourite)) },
-                    onClick = {
-                        menuOpen = false
-                        item?.let { viewModel.favourite(it.id) }
-                    },
-                )
-                DropdownMenuItem(
-                    text = {
-                        Text(stringResource(if (item?.isTrashed == true) UiR.string.action_restore else UiR.string.action_trash))
-                    },
-                    onClick = {
-                        menuOpen = false
-                        item?.let {
-                            if (trashNeedsConfirm(confirmTrash, restoring = it.isTrashed)) {
-                                confirmTrashOpen = true
-                            } else {
-                                viewModel.trash(it.id, trashed = !it.isTrashed)
-                            }
-                        }
-                    },
-                )
-                DropdownMenuItem(
-                    text = { Text(stringResource(UiR.string.action_delete)) },
-                    onClick = {
-                        menuOpen = false
-                        confirmDelete = true
-                    },
-                )
-                DropdownMenuItem(
-                    text = { Text(stringResource(UiR.string.action_share)) },
-                    onClick = {
-                        menuOpen = false
-                        item?.let { viewModel.share(it.id) }
-                    },
-                )
                 val setAs = item?.let(::setAsIntent)
                 val edit = item?.let(::editIntent)
-                if (setAs != null) {
-                    DropdownMenuItem(
-                        text = { Text(stringResource(R.string.action_set_as)) },
-                        onClick = {
-                            menuOpen = false
-                            openExternal(setAs, refreshAfter = false)
-                        },
-                    )
-                }
                 if (edit != null) {
                     DropdownMenuItem(
                         text = { Text(stringResource(R.string.action_edit)) },
@@ -383,6 +363,29 @@ fun ViewerScreen(
                         },
                     )
                 }
+                if (setAs != null) {
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.action_set_as)) },
+                        onClick = {
+                            menuOpen = false
+                            openExternal(setAs, refreshAfter = false)
+                        },
+                    )
+                }
+                DropdownMenuItem(
+                    text = { Text(stringResource(UiR.string.action_info_tags)) },
+                    onClick = {
+                        menuOpen = false
+                        infoItem = item
+                    },
+                )
+                DropdownMenuItem(
+                    text = { Text(stringResource(UiR.string.action_rename)) },
+                    onClick = {
+                        menuOpen = false
+                        item?.let { viewModel.requestRename(it.id) }
+                    },
+                )
             }
         },
     )
@@ -483,7 +486,12 @@ fun ViewerContent(
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
     onPageItem: (MediaItem) -> Unit = {},
-    onInfo: ((MediaItem) -> Unit)? = null,
+    videoMuted: Boolean = false,
+    onToggleMute: (Boolean) -> Unit = {},
+    onShare: (Long) -> Unit = {},
+    onFavourite: (Long) -> Unit = {},
+    onDelete: (MediaItem) -> Unit = {},
+    onCopy: (MediaItem) -> Unit = {},
     onMore: (() -> Unit)? = null,
     moreMenu: @Composable () -> Unit = {},
     thumbnail: @Composable (MediaItem, Modifier, String?) -> Unit = { item, page, shareKey ->
@@ -522,12 +530,16 @@ fun ViewerContent(
     )
     LaunchedEffect(items.size) {
         val last = items.lastIndex
-        if (pagerState.currentPage > last) pagerState.scrollToPage(last)
+        if (items.size > 1 && pagerState.currentPage == 0 && initialIndex in 0..last) {
+            pagerState.scrollToPage(initialIndex)
+        } else if (pagerState.currentPage > last) {
+            pagerState.scrollToPage(last)
+        }
     }
     val pageItem = items[pagerState.currentPage.coerceIn(0, items.lastIndex)]
     val pageSettled = !pagerState.isScrollInProgress
     val player = rememberViewerPlayer()
-    BindViewerPlayback(player, pageItem, pageSettled)
+    BindViewerPlayback(player, pageItem, pageSettled, videoMuted)
     val inPip = rememberViewerPictureInPicture(player, pageItem, pageSettled)
     val showChrome = chromeVisible && !inPip
     var userZoom by remember { mutableFloatStateOf(1f) }
@@ -561,9 +573,6 @@ fun ViewerContent(
         chromeAlpha = dismissPose.chrome,
         snackbarHostState = snackbarHostState,
         onBack = onBack,
-        onInfo = onInfo?.let { callback -> { callback(pageItem) } },
-        onMore = onMore,
-        moreMenu = moreMenu,
         modifier = modifier,
     ) { _ ->
         Box(
@@ -575,7 +584,7 @@ fun ViewerContent(
                 .filmstripGesture(
                     enabled = atFit && !inPip,
                     screenHeightPx = screenHeightPx,
-                    openInfo = onInfo?.let { callback -> { callback(pageItem) } },
+                    openInfo = null,
                     onPose = { dismissPose = it },
                     onDragActive = { dismissing = it },
                     onClose = { closeHandoff = true },
@@ -627,11 +636,96 @@ fun ViewerContent(
                     }
                 }
             }
-            if (showChrome && pageItem.isVideo) {
-                VideoControls(
-                    player = player,
-                    modifier = Modifier.align(Alignment.BottomCenter),
+            if (showChrome) {
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .navigationBarsPadding()
+                        .padding(bottom = 16.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    if (pageItem.isVideo) {
+                        VideoControls(
+                            player = player,
+                            isMuted = videoMuted,
+                            onToggleMute = onToggleMute,
+                        )
+                    }
+                    ViewerBottomBar(
+                        item = pageItem,
+                        onShare = { onShare(pageItem.id) },
+                        onFavorite = { onFavourite(pageItem.id) },
+                        onDelete = { onDelete(pageItem) },
+                        onCopy = { onCopy(pageItem) },
+                        onMore = { onMore?.invoke() },
+                        moreMenu = moreMenu,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ViewerBottomBar(
+    item: MediaItem,
+    onShare: () -> Unit,
+    onFavorite: () -> Unit,
+    onDelete: () -> Unit,
+    onCopy: () -> Unit,
+    onMore: () -> Unit,
+    moreMenu: @Composable () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        modifier = modifier,
+        shape = CircleShape,
+        color = Color(0xCC1E1E1E),
+        shadowElevation = 6.dp,
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            IconButton(onClick = onShare) {
+                Icon(
+                    Icons.Outlined.Share,
+                    contentDescription = stringResource(UiR.string.action_share),
+                    tint = Color.White,
                 )
+            }
+            IconButton(onClick = onFavorite) {
+                Icon(
+                    if (item.isFavorite) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
+                    contentDescription = stringResource(UiR.string.action_favourite),
+                    tint = if (item.isFavorite) Color(0xFFFF5252) else Color.White,
+                )
+            }
+            IconButton(onClick = onDelete) {
+                Icon(
+                    Icons.Outlined.Delete,
+                    contentDescription = stringResource(UiR.string.action_delete),
+                    tint = Color.White,
+                )
+            }
+            IconButton(onClick = onCopy) {
+                Icon(
+                    Icons.Outlined.ContentCopy,
+                    contentDescription = stringResource(UiR.string.action_copy),
+                    tint = Color.White,
+                )
+            }
+            Box {
+                IconButton(onClick = onMore) {
+                    Icon(
+                        Icons.Filled.MoreVert,
+                        contentDescription = stringResource(UiR.string.action_more),
+                        tint = Color.White,
+                    )
+                }
+                moreMenu()
             }
         }
     }
@@ -645,9 +739,6 @@ private fun ViewerScaffold(
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
     chromeAlpha: Float = 1f,
-    onInfo: (() -> Unit)? = null,
-    onMore: (() -> Unit)? = null,
-    moreMenu: @Composable () -> Unit = {},
     content: @Composable (androidx.compose.foundation.layout.PaddingValues) -> Unit,
 ) {
     Scaffold(
@@ -677,27 +768,6 @@ private fun ViewerScaffold(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f),
                     )
-                    if (onInfo != null) {
-                        IconButton(onClick = onInfo) {
-                            Icon(
-                                Icons.Outlined.Info,
-                                contentDescription = stringResource(R.string.info),
-                                tint = Color.White,
-                            )
-                        }
-                    }
-                    if (onMore != null) {
-                        Box {
-                            IconButton(onClick = onMore) {
-                                Icon(
-                                    Icons.Filled.MoreVert,
-                                    contentDescription = stringResource(UiR.string.action_more),
-                                    tint = Color.White,
-                                )
-                            }
-                            moreMenu()
-                        }
-                    }
                 }
             }
         },

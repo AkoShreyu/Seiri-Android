@@ -7,6 +7,8 @@
  * (at your option) any later version.
  */
 
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+
 package com.akoshreyu.seiri.ui
 
 import android.Manifest
@@ -36,6 +38,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.akoshreyu.seiri.data.ActionPrompt
 import com.akoshreyu.seiri.data.LibraryFolder
 import kotlinx.coroutines.flow.Flow
@@ -101,14 +104,15 @@ fun FileActionHost(
     }
     val picking = folder
     if (picking != null) {
-        FolderPickerDialog(
-            copy = picking.copy,
-            folders = picking.folders,
+        val graph = LocalSeiriGraph.current
+        val browse by graph.repository.browse.collectAsStateWithLifecycle()
+        AlbumPickerSheet(
+            albums = browse.albums,
             onDismiss = { folder = null },
             onPick = { path ->
                 val request = picking
                 folder = null
-                onRelocate(request.copy, request.ids, path)
+                onRelocate(false, request.ids, path)
             },
         )
     }

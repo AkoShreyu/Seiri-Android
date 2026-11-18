@@ -162,7 +162,9 @@ class GalleryScreenshotTest {
                         totalSizeBytes = albumItems().sumOf { it.sizeBytes },
                     ),
                     onBack = {},
-                    onOpenItem = {},
+                    onOpenItem = { _, _ -> },
+                    showTagCountBadges = true,
+                    showUntaggedCounts = true,
                     thumbnail = { item, modifier -> Swatch(item, modifier) },
                 )
             }
@@ -195,7 +197,7 @@ class GalleryScreenshotTest {
                 )
             }
         }
-        rule.onAllNodesWithText(video.displayName).assertCountEquals(2)
+        rule.onAllNodesWithText(video.displayName)[0].assertIsDisplayed()
         rule.waitForIdle()
         rule.onNodeWithContentDescription("Pause").assertIsDisplayed()
         rule.onRoot().captureRoboImage()
@@ -218,7 +220,7 @@ class GalleryScreenshotTest {
                 )
             }
         }
-        rule.onAllNodesWithText(image.displayName).assertCountEquals(2)
+        rule.onAllNodesWithText(image.displayName)[0].assertIsDisplayed()
         rule.onAllNodesWithContentDescription("Play").assertCountEquals(0)
         rule.waitForIdle()
         rule.onRoot().captureRoboImage()

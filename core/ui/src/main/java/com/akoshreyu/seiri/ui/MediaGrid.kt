@@ -63,6 +63,8 @@ fun MediaGridCell(
     thumbnail: @Composable (MediaItem, Modifier) -> Unit,
     badge: TagBadge? = TagBadge(item.tagCount, item.hasSidecar),
     showTags: Boolean = true,
+    showUntaggedStatus: Boolean = false,
+    showCountBadge: Boolean = false,
     selected: Boolean = false,
     selectionActive: Boolean = false,
     square: Boolean = true,
@@ -112,19 +114,23 @@ fun MediaGridCell(
         }
         val tags = if (showTags) badge ?: TagBadge(item.tagCount, item.hasSidecar) else null
         if (tags != null) {
-            StatusBadge(
-                icon = if (tags.hasSidecar) Icons.AutoMirrored.Filled.Label else Icons.AutoMirrored.Filled.LabelOff,
-                description = stringResource(if (tags.hasSidecar) R.string.cd_tagged else R.string.cd_untagged),
-                modifier = Modifier
-                    .align(if (selectionActive) Alignment.TopEnd else Alignment.TopStart)
-                    .padding(4.dp),
-            )
-            CountBadge(
-                text = tags.tagCount.toString(),
-                modifier = Modifier
-                    .align(Alignment.BottomStart)
-                    .padding(4.dp),
-            )
+            if (showUntaggedStatus) {
+                StatusBadge(
+                    icon = if (tags.hasSidecar) Icons.AutoMirrored.Filled.Label else Icons.AutoMirrored.Filled.LabelOff,
+                    description = stringResource(if (tags.hasSidecar) R.string.cd_tagged else R.string.cd_untagged),
+                    modifier = Modifier
+                        .align(if (selectionActive) Alignment.TopEnd else Alignment.TopStart)
+                        .padding(4.dp),
+                )
+            }
+            if (showCountBadge && tags.tagCount > 0) {
+                CountBadge(
+                    text = tags.tagCount.toString(),
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .padding(4.dp),
+                )
+            }
         }
         if (item.isVideo) {
             Box(

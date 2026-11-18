@@ -613,6 +613,10 @@ class MediaRepository(
             mediaStore.listAlbum(albumKey, snapshot().hidden, sort)
         }
 
+    suspend fun item(id: Long): MediaItem? = kotlinx.coroutines.withContext(Dispatchers.IO) {
+        database.library().item(id)?.toMediaItem()
+    }
+
     suspend fun loadSidecar(mediaPath: String): LoadedSidecar = editor.load(mediaPath)
 
     suspend fun suggestTags(category: String, prefix: String, limit: Int = 8): List<TagSuggestion> =

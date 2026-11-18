@@ -17,6 +17,10 @@ sealed interface HomePin {
     data object Favorites : HomePin
     data object Trash : HomePin
     data object Screenshots : HomePin
+    data object All : HomePin
+    data object Videos : HomePin
+    data object Untagged : HomePin
+    data object HiddenFolders : HomePin
     data class Folder(val path: String) : HomePin
     data class Tag(val category: String, val name: String) : HomePin
 }
@@ -25,6 +29,10 @@ object HomePins {
     const val FAVORITES = "favorites"
     const val TRASH = "trash"
     const val SCREENSHOTS = "screenshots"
+    const val ALL = "all"
+    const val VIDEOS = "videos"
+    const val UNTAGGED = "untagged"
+    const val HIDDEN_FOLDERS = "hidden_folders"
     private const val FOLDER = "folder:"
     private const val TAG = "tag:"
     private const val SEPARATOR = "\u001f"
@@ -35,6 +43,10 @@ object HomePins {
         HomePin.Favorites -> FAVORITES
         HomePin.Trash -> TRASH
         HomePin.Screenshots -> SCREENSHOTS
+        HomePin.All -> ALL
+        HomePin.Videos -> VIDEOS
+        HomePin.Untagged -> UNTAGGED
+        HomePin.HiddenFolders -> HIDDEN_FOLDERS
         is HomePin.Folder -> FOLDER + FolderRules.normalizeFolderPath(pin.path)
         is HomePin.Tag -> TAG + pin.category + SEPARATOR + pin.name
     }
@@ -43,6 +55,10 @@ object HomePins {
         raw == FAVORITES -> HomePin.Favorites
         raw == TRASH -> HomePin.Trash
         raw == SCREENSHOTS -> HomePin.Screenshots
+        raw == ALL -> HomePin.All
+        raw == VIDEOS -> HomePin.Videos
+        raw == UNTAGGED -> HomePin.Untagged
+        raw == HIDDEN_FOLDERS || raw == "hidden" -> HomePin.HiddenFolders
         raw.startsWith(FOLDER) -> {
             val path = FolderRules.normalizeFolderPath(raw.removePrefix(FOLDER))
             if (path.isEmpty()) null else HomePin.Folder(path)

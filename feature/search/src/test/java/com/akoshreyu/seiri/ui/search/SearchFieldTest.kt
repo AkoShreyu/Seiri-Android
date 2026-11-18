@@ -137,7 +137,7 @@ class SearchFieldTest {
                     onRemove = {},
                     onScope = {},
                     onSort = {},
-                    onOpenItem = {},
+                    onOpenItem = { _, _ -> },
                 )
             }
         }
@@ -200,7 +200,7 @@ class SearchFieldTest {
                     onRemove = {},
                     onScope = {},
                     onSort = {},
-                    onOpenItem = {},
+                    onOpenItem = { _, _ -> },
                 )
             }
         }
@@ -333,6 +333,6 @@ private fun SearchHarness(
         onRemove = {},
         onScope = {},
         onSort = {},
-        onOpenItem = {},
+        onOpenItem = { _, _ -> },
     )
 }

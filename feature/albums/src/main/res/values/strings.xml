@@ -18,12 +18,17 @@
     <string name="collection_videos">Videos</string>
     <string name="collection_untagged">Untagged</string>
     <string name="pin_add">Pin an album</string>
+    <string name="pin_screenshots">Screenshots</string>
     <string name="pin_search_tags">Search tags</string>
     <string name="pin_none">Every album is already pinned.</string>
     <string name="cd_view_all_albums">View all albums</string>
     <string name="cd_pin_album">Pin an album</string>
     <string name="pin_move_up">Move up</string>
     <string name="pin_move_down">Move down</string>
+    <string name="section_system_shortcuts">System shortcuts</string>
+    <string name="section_folders">Folders</string>
+    <string name="section_tags">Tags</string>
+    <string name="no_pinned_items">No pinned collections. Add items below to pin them.</string>
     <plurals name="untagged_count">
         <item quantity="one">%d untagged</item>
         <item quantity="other">%d untagged</item>

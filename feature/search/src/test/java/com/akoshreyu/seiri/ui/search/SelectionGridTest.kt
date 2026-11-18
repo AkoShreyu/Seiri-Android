@@ -134,7 +134,7 @@ class SelectionGridTest {
                     onRemove = {},
                     onScope = {},
                     onSort = {},
-                    onOpenItem = {},
+                    onOpenItem = { _, _ -> },
                     selection = selection,
                     onSelectUntagged = { selection = selection.select(repository.ids()) },
                 )

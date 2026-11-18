@@ -10,4 +10,16 @@
     <string name="settings_confirm_trash">Confirm before trash</string>
     <string name="settings_confirm_trash_detail">Ask before moving a selection to trash.</string>
     <string name="settings_section_shortcuts">Shortcuts</string>
+    <string name="settings_section_appearance">Appearance &amp; Theme</string>
+    <string name="settings_theme_palette">Theme Color Palette</string>
+    <string name="settings_grid_spacing">Grid Spacing</string>
+    <string name="settings_section_photos">Photos Tab</string>
+    <string name="settings_tag_count_badges">Show tag count badges</string>
+    <string name="settings_tag_count_badges_detail">Display tag count overlay on thumbnails.</string>
+    <string name="settings_section_collections">Collections Tab</string>
+    <string name="settings_hidden_folders">Hidden folders</string>
+    <string name="settings_hidden_folders_detail">View and manage hidden folders.</string>
+    <string name="settings_section_viewer">Viewer</string>
+    <string name="settings_video_muted">Mute videos</string>
+    <string name="settings_video_muted_detail">Persist mute state across video playback and swiping.</string>
 </resources>

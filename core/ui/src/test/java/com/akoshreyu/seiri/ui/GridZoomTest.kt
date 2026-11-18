@@ -19,9 +19,9 @@ class GridZoomTest {
     @Test
     fun columnLadderFollowsSmallestWidthAndTruncatesLandscape() {
         assertEquals(3, dayColumnCount(360))
-        assertEquals(4, dayColumnCount(400))
+        assertEquals(3, dayColumnCount(400))
         assertEquals(5, dayColumnCount(700))
-        assertEquals(4, monthColumnCount(360))
+        assertEquals(5, monthColumnCount(360))
         assertEquals(5, monthColumnCount(400))
         assertEquals(7, monthColumnCount(700))
         assertEquals(6, landscapeColumnCount(800, 360, 3))
@@ -38,7 +38,7 @@ class GridZoomTest {
         assertNull(gridLevelForAlbumColumns(null, 360))
         assertEquals(GridZoomLevel.Comfortable, gridLevelForAlbumColumns(2, 360))
         assertEquals(GridZoomLevel.Day, gridLevelForAlbumColumns(3, 360))
-        assertEquals(GridZoomLevel.Month, gridLevelForAlbumColumns(4, 360))
+        assertEquals(GridZoomLevel.Month, gridLevelForAlbumColumns(5, 360))
     }
 
     @Test

@@ -217,7 +217,15 @@ internal fun rememberViewerPlayer(): Player {
 }
 
 @Composable
-internal fun BindViewerPlayback(player: Player, item: MediaItem, pageSettled: Boolean) {
+internal fun BindViewerPlayback(
+    player: Player,
+    item: MediaItem,
+    pageSettled: Boolean,
+    isMuted: Boolean = false,
+) {
+    LaunchedEffect(player, isMuted) {
+        player.volume = if (isMuted) 0f else 1f
+    }
     LaunchedEffect(item.id, item.contentUri, item.isVideo, pageSettled) {
         syncPlayback(player, item, pageSettled)
     }
@@ -446,16 +454,19 @@ private fun CenterTransport(player: Player, modifier: Modifier = Modifier) {
 }
 
 @Composable
-internal fun VideoControls(player: Player, modifier: Modifier = Modifier) {
+internal fun VideoControls(
+    player: Player,
+    modifier: Modifier = Modifier,
+    isMuted: Boolean = false,
+    onToggleMute: (Boolean) -> Unit = {},
+) {
     var showPause by remember(player) { mutableStateOf(false) }
-    var muted by remember(player) { mutableStateOf(player.volume == 0f) }
     var positionMs by remember(player) { mutableLongStateOf(0L) }
     var durationMs by remember(player) { mutableLongStateOf(0L) }
     var fraction by remember(player) { mutableFloatStateOf(0f) }
     var scrubbing by remember(player) { mutableStateOf(false) }
     fun pull() {
         showPause = player.playWhenReady && player.playbackState != Player.STATE_ENDED
-        muted = player.volume == 0f
         val duration = player.duration
         durationMs = if (duration < 0L) 0L else duration
         if (!scrubbing) {
@@ -492,7 +503,6 @@ internal fun VideoControls(player: Player, modifier: Modifier = Modifier) {
         modifier = modifier
             .fillMaxWidth()
             .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0x80000000))))
-            .navigationBarsPadding()
             .padding(start = 8.dp, end = 4.dp)
             .height(48.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -554,12 +564,16 @@ internal fun VideoControls(player: Player, modifier: Modifier = Modifier) {
             }
         }
         IconButton(
-            onClick = { player.volume = if (player.volume == 0f) 1f else 0f },
+            onClick = {
+                val nextMuted = !isMuted
+                player.volume = if (nextMuted) 0f else 1f
+                onToggleMute(nextMuted)
+            },
             modifier = Modifier.size(48.dp),
         ) {
             Icon(
-                imageVector = if (muted) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
-                contentDescription = stringResource(if (muted) R.string.unmute else R.string.mute),
+                imageVector = if (isMuted) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
+                contentDescription = stringResource(if (isMuted) R.string.unmute else R.string.mute),
                 tint = Color.White,
             )
         }

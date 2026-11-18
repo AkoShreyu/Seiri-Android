@@ -61,6 +61,33 @@ class UserPreferences private constructor(
         dataStore.data.map { it[CONFIRM_TRASH] == true }.distinctUntilChanged()
     }
 
+    val videoMuted: Flow<Boolean> by lazy {
+        dataStore.data.map { it[VIDEO_MUTED] == true }.distinctUntilChanged()
+    }
+
+    val showTagCountBadges: Flow<Boolean> by lazy {
+        dataStore.data.map { it[SHOW_TAG_BADGES] ?: false }.distinctUntilChanged()
+    }
+
+    val gridSpacingDp: Flow<Int> by lazy {
+        dataStore.data.map { it[GRID_SPACING_DP] ?: 3 }.distinctUntilChanged()
+    }
+
+    val themePalette: Flow<String> by lazy {
+        dataStore.data.map { it[THEME_PALETTE] ?: "system" }.distinctUntilChanged()
+    }
+
+    val viewerQuickActions: Flow<List<String>> by lazy {
+        dataStore.data.map { prefs ->
+            val raw = prefs[VIEWER_ACTIONS]
+            if (raw.isNullOrBlank()) {
+                listOf("share", "favorite", "delete", "copy")
+            } else {
+                runCatching { json.decodeFromString(listSerializer, raw) }.getOrDefault(listOf("share", "favorite", "delete", "copy"))
+            }
+        }.distinctUntilChanged()
+    }
+
     /** Media-cell minimum in dp. Missing means [GRID_CELL_DEFAULT_DP]. */
     val gridCellDp: Flow<Int> by lazy {
         dataStore.data
@@ -89,6 +116,36 @@ class UserPreferences private constructor(
     suspend fun setConfirmTrash(confirm: Boolean) {
         dataStore.edit { prefs ->
             if (confirm) prefs[CONFIRM_TRASH] = true else prefs.remove(CONFIRM_TRASH)
+        }
+    }
+
+    suspend fun setVideoMuted(muted: Boolean) {
+        dataStore.edit { prefs ->
+            if (muted) prefs[VIDEO_MUTED] = true else prefs.remove(VIDEO_MUTED)
+        }
+    }
+
+    suspend fun setShowTagCountBadges(show: Boolean) {
+        dataStore.edit { prefs ->
+            if (show) prefs[SHOW_TAG_BADGES] = true else prefs.remove(SHOW_TAG_BADGES)
+        }
+    }
+
+    suspend fun setGridSpacingDp(dp: Int) {
+        dataStore.edit { prefs ->
+            if (dp == 3) prefs.remove(GRID_SPACING_DP) else prefs[GRID_SPACING_DP] = dp
+        }
+    }
+
+    suspend fun setThemePalette(palette: String) {
+        dataStore.edit { prefs ->
+            if (palette == "system") prefs.remove(THEME_PALETTE) else prefs[THEME_PALETTE] = palette
+        }
+    }
+
+    suspend fun setViewerQuickActions(actions: List<String>) {
+        dataStore.edit { prefs ->
+            prefs[VIEWER_ACTIONS] = json.encodeToString(listSerializer, actions)
         }
     }
 
@@ -218,6 +275,11 @@ class UserPreferences private constructor(
         private val PINNED_KEY = stringPreferencesKey("pinned_albums")
         private val SHOW_UNTAGGED = booleanPreferencesKey("show_untagged_counts")
         private val CONFIRM_TRASH = booleanPreferencesKey("confirm_trash")
+        private val VIDEO_MUTED = booleanPreferencesKey("video_muted")
+        private val SHOW_TAG_BADGES = booleanPreferencesKey("show_tag_count_badges")
+        private val GRID_SPACING_DP = intPreferencesKey("grid_spacing_dp")
+        private val THEME_PALETTE = stringPreferencesKey("theme_palette")
+        private val VIEWER_ACTIONS = stringPreferencesKey("viewer_quick_actions")
         private val HIDDEN_SHORTCUTS = stringSetPreferencesKey("hidden_shortcuts")
         private val GRID_CELL_DP = intPreferencesKey("grid_cell_dp")
         private val INDEX_COMPLETE = booleanPreferencesKey("initial_index_complete")
