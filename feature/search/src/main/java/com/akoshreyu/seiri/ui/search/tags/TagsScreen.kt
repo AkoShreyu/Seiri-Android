@@ -28,7 +28,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -40,14 +39,19 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -107,6 +111,7 @@ fun TagsScreen(
     modifier: Modifier = Modifier,
     bottomContentPadding: Dp = 0.dp,
     onSelectionActiveChange: (Boolean) -> Unit = {},
+    onOpenSettings: () -> Unit = {},
 ) {
     val repository = LocalSeiriGraph.current.repository
     val viewModel: TagsViewModel = viewModel(factory = TagsViewModel.factory(repository))
@@ -139,9 +144,11 @@ fun TagsScreen(
         },
         modifier = modifier,
         bottomContentPadding = bottomContentPadding,
+        onOpenSettings = onOpenSettings,
     )
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun TagsContent(
     state: TagsUiState,
@@ -153,47 +160,65 @@ internal fun TagsContent(
     onSearchSelection: () -> Unit,
     modifier: Modifier = Modifier,
     bottomContentPadding: Dp = 0.dp,
+    onOpenSettings: () -> Unit = {},
 ) {
     val selecting = state.selected.isNotEmpty()
-    Column(
-        modifier
-            .fillMaxSize()
-            .background(MaterialTheme.colorScheme.surface)
-            .statusBarsPadding(),
-    ) {
-        FilterRow(
-            query = state.query,
-            sort = state.sort,
-            onQuery = onQuery,
-            onToggleSort = onToggleSort,
-        )
-        if (selecting) {
-            SelectionRow(
-                count = state.selected.size,
-                onSearch = onSearchSelection,
-                onClear = onClear,
+    Scaffold(
+        modifier = modifier.fillMaxSize(),
+        topBar = {
+            TopAppBar(
+                title = { Text(stringResource(UiR.string.app_display_name)) },
+                actions = {
+                    IconButton(onClick = onOpenSettings) {
+                        Icon(
+                            Icons.Outlined.Settings,
+                            contentDescription = stringResource(UiR.string.settings),
+                        )
+                    }
+                },
             )
-        }
-        when {
-            state.loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator()
-            }
-            state.tiles.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text(
-                    text = stringResource(R.string.tags_empty),
-                    style = BodyLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+        },
+    ) { innerPadding ->
+        Column(
+            Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .background(MaterialTheme.colorScheme.surface),
+        ) {
+            FilterRow(
+                query = state.query,
+                sort = state.sort,
+                onQuery = onQuery,
+                onToggleSort = onToggleSort,
+            )
+            if (selecting) {
+                SelectionRow(
+                    count = state.selected.size,
+                    onSearch = onSearchSelection,
+                    onClear = onClear,
                 )
             }
-            else -> TagGrid(
-                chips = state.chips,
-                tiles = state.tiles,
-                selected = state.selected,
-                selecting = selecting,
-                onToggle = onToggle,
-                onOpen = onOpen,
-                bottomContentPadding = bottomContentPadding,
-            )
+            when {
+                state.loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator()
+                }
+                state.tiles.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Text(
+                        text = stringResource(R.string.tags_empty),
+                        style = BodyLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                else -> TagGrid(
+                    chips = state.chips,
+                    tiles = state.tiles,
+                    selected = state.selected,
+                    selecting = selecting,
+                    onToggle = onToggle,
+                    onOpen = onOpen,
+                    bottomContentPadding = bottomContentPadding,
+                )
+            }
         }
     }
 }

@@ -86,7 +86,7 @@ object FloatingTabMetrics {
     const val TabHeightDp = 48
     const val TabMinWidthDp = 48
     const val TabMarginDp = 4
-    const val PillRadiusDp = 20
+    const val PillRadiusDp = 24
     const val LabelDp = 14
     const val LabelSmallDp = 12
     const val LabelStartPaddingDp = 8
@@ -274,9 +274,9 @@ private fun TabButton(
 ) {
     val selected = tab == selectedTab
     val iconOnly = mode == TabChromeMode.IconOnly
-    val showIcon = mode != TabChromeMode.Compact
+    val showIcon = iconOnly || (selected && mode != TabChromeMode.Compact)
     val showLabel = !iconOnly
-    val shape = if (iconOnly) CircleShape else RoundedCornerShape(FloatingTabMetrics.PillRadiusDp.dp)
+    val shape = if (iconOnly) CircleShape else RoundedCornerShape(percent = 50)
     val background = if (selected) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent
     val content = if (selected) {
         MaterialTheme.colorScheme.onSecondaryContainer
@@ -287,20 +287,20 @@ private fun TabButton(
     val startPad = when {
         iconOnly -> FloatingTabMetrics.IconOnlyPaddingDp.dp
         mode == TabChromeMode.Compact -> FloatingTabMetrics.CompactPaddingDp.dp
-        else -> FloatingTabMetrics.LabelStartPaddingDp.dp
+        selected -> 14.dp
+        else -> 16.dp
     }
     val endPad = when {
         iconOnly -> FloatingTabMetrics.IconOnlyPaddingDp.dp
         mode == TabChromeMode.Compact -> FloatingTabMetrics.CompactPaddingDp.dp
-        selected -> FloatingTabMetrics.LabelEndPaddingDp.dp
-        else -> FloatingTabMetrics.LabelStartPaddingDp.dp
+        selected -> 16.dp
+        else -> 16.dp
     }
     val fontSize = with(LocalDensity.current) { labelDp.dp.toSp() }
     Row(
         modifier = Modifier
             .padding(horizontal = margin)
             .height(FloatingTabMetrics.TabHeightDp.dp)
-            .defaultMinSize(minWidth = FloatingTabMetrics.TabMinWidthDp.dp)
             .clip(shape)
             .background(background)
             .clickable(enabled = enabled, role = Role.Tab, onClick = { onSelect(tab) })
@@ -318,10 +318,11 @@ private fun TabButton(
                 imageVector = if (selected) selectedIcon else icon,
                 contentDescription = null,
                 tint = content,
+                modifier = Modifier.size(20.dp),
             )
         }
         if (showIcon && showLabel) {
-            Box(Modifier.padding(start = FloatingTabMetrics.DrawablePaddingDp.dp))
+            Box(Modifier.padding(start = 6.dp))
         }
         if (showLabel) {
             Text(

@@ -322,9 +322,7 @@ internal fun SearchContent(
     }
     Scaffold(
         modifier = Modifier.fillMaxSize(),
-        snackbarHost = { if (snackbarHostState != null) SnackbarHost(snackbarHostState) },
-    ) { padding ->
-        Column(Modifier.fillMaxSize().padding(padding)) {
+        topBar = {
             if (selection.active) {
                 SelectionBar(
                     count = selection.ids.size,
@@ -341,7 +339,6 @@ internal fun SearchContent(
                 )
             } else {
                 TopAppBar(
-                    modifier = Modifier.shadow(3.dp),
                     expandedHeight = 64.dp,
                     colors = TopAppBarDefaults.topAppBarColors(
                         containerColor = MaterialTheme.colorScheme.surface,
@@ -374,6 +371,10 @@ internal fun SearchContent(
                     },
                 )
             }
+        },
+        snackbarHost = { if (snackbarHostState != null) SnackbarHost(snackbarHostState) },
+    ) { padding ->
+        Column(Modifier.fillMaxSize().padding(padding)) {
             Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (albumScope != null) {
                     SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {

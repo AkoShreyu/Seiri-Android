@@ -38,6 +38,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -357,6 +358,7 @@ fun AlbumScreen(
     showCoverHeader: Boolean = true,
     onSelectionActiveChange: (Boolean) -> Unit = {},
     bottomContentPadding: Dp = 0.dp,
+    onOpenSettings: (() -> Unit)? = null,
 ) {
     val graph = LocalSeiriGraph.current
     val viewModel: AlbumViewModel = viewModel(
@@ -449,6 +451,7 @@ fun AlbumScreen(
         showBack = showBack,
         showCoverHeader = showCoverHeader,
         bottomContentPadding = bottomContentPadding,
+        onOpenSettings = onOpenSettings,
     )
 }
 
@@ -488,6 +491,7 @@ private fun AlbumBrowseContent(
     showBack: Boolean = true,
     showCoverHeader: Boolean = true,
     bottomContentPadding: Dp = 0.dp,
+    onOpenSettings: (() -> Unit)? = null,
 ) {
     ClearSelectionOnBack(selection.active, onClearSelection)
     val cover = header.cover
@@ -495,26 +499,34 @@ private fun AlbumBrowseContent(
     val empty = !waiting && header.fileCount == 0 && pages.itemCount == 0 && pages.loadState.refresh !is LoadState.Loading
     if (!selection.active && cover == null && pages.itemCount == 0 && (waiting || empty || pages.loadState.refresh is LoadState.Loading)) {
         val loadingDescription = stringResource(UiR.string.loading)
-        Scaffold(modifier = Modifier.fillMaxSize()) { innerPadding ->
-            Column(Modifier.fillMaxSize().padding(innerPadding).padding(bottom = bottomContentPadding)) {
+        Scaffold(
+            modifier = Modifier.fillMaxSize(),
+            topBar = {
                 LibraryTopBar(
-                    title = header.title.text(),
+                    title = if (!showBack) stringResource(UiR.string.app_display_name) else header.title.text(),
                     onBack = if (showBack) onBack else null,
                 ) {
-                    IconButton(onClick = onSearch) {
-                        Icon(Icons.Filled.Search, contentDescription = stringResource(UiR.string.search))
+                    if (!showBack) {
+                        IconButton(onClick = { onOpenSettings?.invoke() }) {
+                            Icon(Icons.Outlined.Settings, contentDescription = stringResource(UiR.string.settings))
+                        }
+                    } else {
+                        IconButton(onClick = onSearch) {
+                            Icon(Icons.Filled.Search, contentDescription = stringResource(UiR.string.search))
+                        }
                     }
                 }
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    if (waiting || pages.loadState.refresh is LoadState.Loading) {
-                        CircularProgressIndicator(Modifier.semantics { contentDescription = loadingDescription })
-                    } else {
-                        Text(
-                            stringResource(UiR.string.album_empty),
-                            style = MaterialTheme.typography.bodyLarge,
-                            modifier = Modifier.padding(24.dp),
-                        )
-                    }
+            },
+        ) { innerPadding ->
+            Box(Modifier.fillMaxSize().padding(innerPadding).padding(bottom = bottomContentPadding), contentAlignment = Alignment.Center) {
+                if (waiting || pages.loadState.refresh is LoadState.Loading) {
+                    CircularProgressIndicator(Modifier.semantics { contentDescription = loadingDescription })
+                } else {
+                    Text(
+                        stringResource(UiR.string.album_empty),
+                        style = MaterialTheme.typography.bodyLarge,
+                        modifier = Modifier.padding(24.dp),
+                    )
                 }
             }
         }
@@ -524,14 +536,7 @@ private fun AlbumBrowseContent(
     val summary = stringResource(R.string.album_summary, FileSize.format(header.totalSizeBytes), countLabel)
     Scaffold(
         modifier = Modifier.fillMaxSize(),
-        snackbarHost = { SnackbarHost(snackbarHostState, Modifier.padding(bottom = bottomContentPadding)) },
-    ) { innerPadding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-                .padding(bottom = bottomContentPadding),
-        ) {
+        topBar = {
             if (selection.active) {
                 SelectionBar(
                     count = selection.ids.size,
@@ -547,7 +552,32 @@ private fun AlbumBrowseContent(
                     inTrash = inTrash,
                     onSetBackdrop = onSetBackdrop,
                 )
-            } else if (showCoverHeader && cover != null) {
+            } else if (!showCoverHeader || cover == null) {
+                LibraryTopBar(
+                    title = if (!showBack) stringResource(UiR.string.app_display_name) else header.title.text(),
+                    onBack = if (showBack) onBack else null,
+                ) {
+                    if (!showBack) {
+                        IconButton(onClick = { onOpenSettings?.invoke() }) {
+                            Icon(Icons.Outlined.Settings, contentDescription = stringResource(UiR.string.settings))
+                        }
+                    } else {
+                        AlbumLayoutMenu(onColumns, onClearBackdrop)
+                        IconButton(onClick = onSearch) {
+                            Icon(Icons.Filled.Search, contentDescription = stringResource(UiR.string.search))
+                        }
+                    }
+                }
+            }
+        },
+        snackbarHost = { SnackbarHost(snackbarHostState, Modifier.padding(bottom = bottomContentPadding)) },
+    ) { innerPadding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding),
+        ) {
+            if (!selection.active && showCoverHeader && cover != null) {
                 AlbumHeader(
                     title = header.title.text(),
                     summary = summary,
@@ -560,16 +590,6 @@ private fun AlbumBrowseContent(
                     onColumns = onColumns,
                     onClearBackdrop = onClearBackdrop,
                 )
-            } else {
-                LibraryTopBar(
-                    title = header.title.text(),
-                    onBack = if (showBack) onBack else null,
-                ) {
-                    AlbumLayoutMenu(onColumns, onClearBackdrop)
-                    IconButton(onClick = onSearch) {
-                        Icon(Icons.Filled.Search, contentDescription = stringResource(UiR.string.search))
-                    }
-                }
             }
             AlbumPagesGrid(
                 pages = pages,
@@ -586,6 +606,7 @@ private fun AlbumBrowseContent(
                 onDrag = onDrag,
                 onDragEnd = onDragEnd,
                 onSelectSection = onSelectSection,
+                bottomContentPadding = bottomContentPadding,
                 modifier = Modifier.fillMaxWidth().weight(1f),
             )
         }
@@ -609,6 +630,7 @@ private fun AlbumPagesGrid(
     onDragEnd: () -> Unit,
     onSelectSection: (List<Long>) -> Unit,
     modifier: Modifier = Modifier,
+    bottomContentPadding: Dp = 0.dp,
 ) {
     val config = LocalConfiguration.current
     val density = LocalDensity.current
@@ -811,6 +833,7 @@ private fun AlbumPagesGrid(
                 LazyColumn(
                     state = listState,
                     modifier = Modifier.fillMaxSize().then(dragModifier),
+                    contentPadding = PaddingValues(bottom = bottomContentPadding),
                     verticalArrangement = Arrangement.spacedBy(GridZoomMotion.COMFORTABLE_GUTTER_DP.dp),
                 ) {
                     items(count = geometry.slots.size, key = { slotKey(geometry.slots[it], snapshot) }) { index ->
@@ -859,7 +882,7 @@ private fun AlbumPagesGrid(
                     columns = GridCells.Fixed(columns.coerceAtLeast(1)),
                     state = gridState,
                     modifier = Modifier.fillMaxSize().then(dragModifier),
-                    contentPadding = PaddingValues(0.dp),
+                    contentPadding = PaddingValues(bottom = bottomContentPadding),
                     horizontalArrangement = Arrangement.spacedBy(GridZoomMotion.GUTTER_DP.dp),
                     verticalArrangement = Arrangement.spacedBy(GridZoomMotion.GUTTER_DP.dp),
                 ) {
@@ -1208,7 +1231,6 @@ private fun LibraryTopBar(
     actions: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit,
 ) {
     TopAppBar(
-        modifier = Modifier.shadow(3.dp),
         expandedHeight = 64.dp,
         colors = TopAppBarDefaults.topAppBarColors(
             containerColor = MaterialTheme.colorScheme.surface,

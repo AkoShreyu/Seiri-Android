@@ -144,7 +144,7 @@ class GalleryScreenshotTest {
                 )
             }
         }
-        rule.onNodeWithText("Seiri Gallery").assertIsDisplayed()
+        rule.onNodeWithText("Seiri").assertIsDisplayed()
         rule.onAllNodesWithText("Favorites")[0].assertIsDisplayed()
         rule.onNodeWithText("Screenshots").assertIsDisplayed()
         rule.waitForIdle()

@@ -56,6 +56,7 @@ import androidx.compose.material.icons.automirrored.outlined.LabelOff
 import androidx.compose.material.icons.outlined.Photo
 import androidx.compose.material.icons.outlined.PlayCircle
 import androidx.compose.material.icons.outlined.Screenshot
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Star
 import androidx.compose.material.icons.outlined.Tag
 import androidx.compose.material.icons.outlined.VisibilityOff
@@ -447,26 +448,24 @@ fun AlbumsHomeContent(
                         }
                     },
                     actions = {
-                        LibraryMenu(
-                            overflowExpanded = overflowExpanded,
-                            onOverflowExpandedChange = onOverflowExpandedChange,
-                            onRefresh = onRefresh,
-                            onOpenHiddenFolders = onOpenHiddenFolders,
-                            onOpenSettings = onOpenSettings,
-                        )
+                        IconButton(onClick = onOpenSettings) {
+                            Icon(
+                                Icons.Outlined.Settings,
+                                contentDescription = stringResource(UiR.string.settings),
+                            )
+                        }
                     },
                 )
             } else {
                 TopAppBar(
-                    title = { Text(stringResource(UiR.string.gallery_title)) },
+                    title = { Text(stringResource(UiR.string.app_display_name)) },
                     actions = {
-                        LibraryMenu(
-                            overflowExpanded = overflowExpanded,
-                            onOverflowExpandedChange = onOverflowExpandedChange,
-                            onRefresh = onRefresh,
-                            onOpenHiddenFolders = onOpenHiddenFolders,
-                            onOpenSettings = onOpenSettings,
-                        )
+                        IconButton(onClick = onOpenSettings) {
+                            Icon(
+                                Icons.Outlined.Settings,
+                                contentDescription = stringResource(UiR.string.settings),
+                            )
+                        }
                     },
                 )
             }

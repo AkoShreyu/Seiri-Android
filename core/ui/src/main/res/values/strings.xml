@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="app_display_name">Seiri</string>
+    <string name="settings">Settings</string>
     <string name="gallery_title">Seiri Gallery</string>
     <string name="back">Back</string>
     <string name="loading">Loading media</string>

@@ -152,9 +152,10 @@ fun SeiriNavHost(
                                 showBack = false,
                                 showCoverHeader = false,
                                 onSelectionActiveChange = { selecting = it },
-                                bottomContentPadding = FloatingTabMetrics.ContentInsetDp.dp,
+                                bottomContentPadding = underBar,
                                 revealItemId = revealed?.takeIf { it.first == AlbumSources.ALL }?.second,
                                 onSearch = { navController.navigate(searchRoute()) },
+                                onOpenSettings = { navController.navigate(SettingsRoute) },
                                 onOpenItem = { index ->
                                     navController.navigate(ViewerRoute(AlbumSources.ALL, index))
                                 },
@@ -206,6 +207,7 @@ fun SeiriNavHost(
                                 onOpenSearch = { query -> navController.navigate(searchRoute(query = query)) },
                                 bottomContentPadding = underBar,
                                 onSelectionActiveChange = { selecting = it },
+                                onOpenSettings = { navController.navigate(SettingsRoute) },
                             )
                         }
                     }

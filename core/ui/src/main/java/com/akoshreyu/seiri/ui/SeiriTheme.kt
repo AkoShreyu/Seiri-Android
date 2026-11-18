@@ -21,21 +21,20 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 
-/**
- * Dynamic Material You. Schemes come from the wallpaper, not a fixed Photos blue.
- * Selected chrome uses `secondaryContainer` / `onSecondaryContainer`.
- *
- * Titles, headlines, and display follow the GM3 sizes. Google Sans is not bundled,
- * so both the title family and the content family are the generic sans; medium
- * weight marks the content-medium roles (titles small/medium, labels).
- */
-private val TitleFont = FontFamily.SansSerif
-private val ContentFont = FontFamily.SansSerif
+val GoogleSans = FontFamily(
+    Font(R.font.google_sans_regular, FontWeight.Normal),
+    Font(R.font.google_sans_medium, FontWeight.Medium),
+    Font(R.font.google_sans_bold, FontWeight.Bold),
+)
+
+private val TitleFont = GoogleSans
+private val ContentFont = GoogleSans
 
 fun seiriTypography(): Typography = Typography(
     displayLarge = title(57, 64),

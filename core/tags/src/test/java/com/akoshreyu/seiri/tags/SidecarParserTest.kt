@@ -85,8 +85,8 @@ class SidecarParserTest {
 
     @Test
     fun siblingSidecarDropsOnlyTheLastExtension() {
-        assertEquals("/a/b/foo.txt", SidecarFiles.fileFor("/a/b/foo.jpg").path)
-        assertEquals("/a/b/foo.bar.txt", SidecarFiles.fileFor("/a/b/foo.bar.jpg").path)
+        assertEquals("/a/b/foo.txt", SidecarFiles.fileFor("/a/b/foo.jpg").invariantSeparatorsPath)
+        assertEquals("/a/b/foo.bar.txt", SidecarFiles.fileFor("/a/b/foo.bar.jpg").invariantSeparatorsPath)
     }
 }
 

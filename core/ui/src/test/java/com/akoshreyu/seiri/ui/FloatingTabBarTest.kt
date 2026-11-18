@@ -21,7 +21,7 @@ class FloatingTabBarTest {
         assertEquals(3, FloatingTabMetrics.ElevationDp)
         assertEquals(56, FloatingTabMetrics.SearchDiameterDp)
         assertEquals(8, FloatingTabMetrics.SearchGapDp)
-        assertEquals(20, FloatingTabMetrics.PillRadiusDp)
+        assertEquals(24, FloatingTabMetrics.PillRadiusDp)
         assertEquals(14, FloatingTabMetrics.LabelDp)
         assertEquals(12, FloatingTabMetrics.LabelSmallDp)
         assertEquals(100, FloatingTabMetrics.SlideMillis)
