@@ -13,21 +13,27 @@ import android.os.Environment
 import android.provider.MediaStore
 import androidx.compose.animation.AnimatedContentScope
 import androidx.compose.animation.AnimatedContentTransitionScope
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
@@ -56,6 +62,29 @@ import com.akoshreyu.seiri.ui.search.tags.TagsScreen
 import com.akoshreyu.seiri.ui.settings.SettingsScreen
 import com.akoshreyu.seiri.ui.viewer.ViewerScreen
 
+private val ViewerRouteSaver = Saver<MutableState<ViewerRoute?>, List<Any>>(
+    save = { state ->
+        val v = state.value ?: return@Saver emptyList()
+        listOf(v.albumKey, v.index, v.fromSearch, v.query, v.sort, v.initialItemId)
+    },
+    restore = { list ->
+        if (list.isEmpty()) {
+            mutableStateOf(null)
+        } else {
+            mutableStateOf(
+                ViewerRoute(
+                    albumKey = list[0] as String,
+                    index = list[1] as Int,
+                    fromSearch = list[2] as Boolean,
+                    query = list[3] as String,
+                    sort = list[4] as String,
+                    initialItemId = list[5] as Long,
+                )
+            )
+        }
+    }
+)
+
 @Composable
 fun SeiriNavHost(
     modifier: Modifier = Modifier,
@@ -68,6 +97,11 @@ fun SeiriNavHost(
     }
     val navController = rememberNavController()
     val overflowExpanded = remember { mutableStateOf(false) }
+    var activeViewer by rememberSaveable(saver = ViewerRouteSaver) { mutableStateOf<ViewerRoute?>(null) }
+    var lastViewer by remember { mutableStateOf<ViewerRoute?>(null) }
+    if (activeViewer != null) {
+        lastViewer = activeViewer
+    }
     var revealed by remember { mutableStateOf<Pair<String, Long>?>(null) }
     val navBottom = with(LocalDensity.current) {
         WindowInsets.navigationBars.getBottom(this).toDp()
@@ -103,207 +137,217 @@ fun SeiriNavHost(
     val backEntry by navController.currentBackStackEntryAsState()
     val otherTabRoot = backEntry?.destination?.hasRoute<CollectionsTabRoute>() == true ||
         backEntry?.destination?.hasRoute<TagsTabRoute>() == true
-    BackHandler(enabled = otherTabRoot) { navController.openTab(PhotosTabRoute) }
+    BackHandler(enabled = activeViewer != null) { activeViewer = null }
+    BackHandler(enabled = activeViewer == null && otherTabRoot) { navController.openTab(PhotosTabRoute) }
 
     val navEnter = fadeIn(animationSpec = SeiriShare.ContentFadeSpec)
     val navExit = fadeOut(animationSpec = SeiriShare.ContentFadeSpec)
     val albumExit = fadeOut(animationSpec = SeiriShare.AlbumPopFadeSpec)
     SharedTransitionLayout(modifier = modifier.fillMaxSize()) {
         CompositionLocalProvider(LocalSharedTransitionScope provides this) {
-            NavHost(
-                navController = navController,
-                startDestination = if (startOnAlbums) PhotosTabRoute else PermissionsRoute,
-                modifier = Modifier.fillMaxSize(),
-                enterTransition = { navEnter },
-                exitTransition = { navExit },
-                popEnterTransition = { albumPopEnter(navEnter) },
-                popExitTransition = { albumPopExit(albumExit, navExit) },
-                predictivePopEnterTransition = { albumPopEnter(navEnter) },
-                predictivePopExitTransition = { albumPopExit(albumExit, navExit) },
-                sizeTransform = { null },
-            ) {
-                composable<PermissionsRoute> {
-                    ProvideTransition {
-                        PermissionsScreen(
-                            onContinue = {
-                                navController.navigate(PhotosTabRoute) {
-                                    popUpTo<PermissionsRoute> { inclusive = true }
-                                    launchSingleTop = true
-                                }
-                            },
-                        )
+            Box(modifier = Modifier.fillMaxSize()) {
+                NavHost(
+                    navController = navController,
+                    startDestination = if (startOnAlbums) PhotosTabRoute else PermissionsRoute,
+                    modifier = Modifier.fillMaxSize(),
+                    enterTransition = { navEnter },
+                    exitTransition = { navExit },
+                    popEnterTransition = { albumPopEnter(navEnter) },
+                    popExitTransition = { albumPopExit(albumExit, navExit) },
+                    predictivePopEnterTransition = { albumPopEnter(navEnter) },
+                    predictivePopExitTransition = { albumPopExit(albumExit, navExit) },
+                    sizeTransform = { null },
+                ) {
+                    composable<PermissionsRoute> {
+                        ProvideTransition {
+                            PermissionsScreen(
+                                onContinue = {
+                                    navController.navigate(PhotosTabRoute) {
+                                        popUpTo<PermissionsRoute> { inclusive = true }
+                                        launchSingleTop = true
+                                    }
+                                },
+                            )
+                        }
                     }
-                }
-                composable<PhotosTabRoute> {
-                    var selecting by remember { mutableStateOf(false) }
-                    ProvideTransition {
-                        HomeShell(
-                            tab = SeiriTab.Photos,
-                            onTab = { next ->
-                                overflowExpanded.value = false
-                                navController.openTab(tabRoute(next))
-                            },
-                            selectionActive = selecting,
-                            onSearch = { navController.navigate(searchRoute()) },
-                            onSearchLongClick = { navController.navigate(searchRoute(openFilters = true)) },
-                        ) {
-                            AlbumScreen(
-                                albumKey = AlbumSources.ALL,
-                                onBack = {},
-                                showBack = false,
-                                showCoverHeader = false,
-                                onSelectionActiveChange = { selecting = it },
-                                bottomContentPadding = underBar,
-                                revealItemId = revealed?.takeIf { it.first == AlbumSources.ALL }?.second,
+                    composable<PhotosTabRoute> {
+                        var selecting by remember { mutableStateOf(false) }
+                        ProvideTransition {
+                            HomeShell(
+                                tab = SeiriTab.Photos,
+                                onTab = { next ->
+                                    overflowExpanded.value = false
+                                    navController.openTab(tabRoute(next))
+                                },
+                                selectionActive = selecting,
                                 onSearch = { navController.navigate(searchRoute()) },
-                                onOpenSettings = { navController.navigate(SettingsRoute) },
+                                onSearchLongClick = { navController.navigate(searchRoute(openFilters = true)) },
+                            ) {
+                                AlbumScreen(
+                                    albumKey = AlbumSources.ALL,
+                                    onBack = {},
+                                    showBack = false,
+                                    showCoverHeader = false,
+                                    onSelectionActiveChange = { selecting = it },
+                                    bottomContentPadding = underBar,
+                                    revealItemId = revealed?.takeIf { it.first == AlbumSources.ALL }?.second,
+                                    onSearch = { navController.navigate(searchRoute()) },
+                                    onOpenSettings = { navController.navigate(SettingsRoute) },
+                                    onOpenItem = { index, itemId, sortKey ->
+                                        revealed = null
+                                        activeViewer = ViewerRoute(AlbumSources.ALL, index, sort = sortKey, initialItemId = itemId)
+                                    },
+                                )
+                            }
+                        }
+                    }
+                    composable<CollectionsTabRoute> {
+                        var selecting by remember { mutableStateOf(false) }
+                        ProvideTransition {
+                            HomeShell(
+                                tab = SeiriTab.Collections,
+                                onTab = { next ->
+                                    overflowExpanded.value = false
+                                    navController.openTab(tabRoute(next))
+                                },
+                                selectionActive = selecting,
+                                onSearch = { navController.navigate(searchRoute()) },
+                                onSearchLongClick = { navController.navigate(searchRoute(openFilters = true)) },
+                            ) {
+                                AlbumsHomeScreen(
+                                    onOpenAlbum = { key ->
+                                        revealed = null
+                                        navController.navigate(AlbumRoute(key))
+                                    },
+                                    onOpenHiddenFolders = { navController.navigate(HiddenFoldersRoute) },
+                                    onOpenSettings = { navController.navigate(SettingsRoute) },
+                                    overflowExpanded = overflowExpanded.value,
+                                    onOverflowExpandedChange = { overflowExpanded.value = it },
+                                    onOpenQuery = { query -> navController.navigate(searchRoute(query = query)) },
+                                    onSelectionActiveChange = { selecting = it },
+                                    contentBottomPadding = underBar,
+                                )
+                            }
+                        }
+                    }
+                    composable<TagsTabRoute> {
+                        var selecting by remember { mutableStateOf(false) }
+                        ProvideTransition {
+                            HomeShell(
+                                tab = SeiriTab.Tags,
+                                onTab = { next ->
+                                    overflowExpanded.value = false
+                                    navController.openTab(tabRoute(next))
+                                },
+                                selectionActive = selecting,
+                                onSearch = { navController.navigate(searchRoute()) },
+                                onSearchLongClick = { navController.navigate(searchRoute(openFilters = true)) },
+                            ) {
+                                TagsScreen(
+                                    onOpenSearch = { query -> navController.navigate(searchRoute(query = query)) },
+                                    bottomContentPadding = underBar,
+                                    onSelectionActiveChange = { selecting = it },
+                                    onOpenSettings = { navController.navigate(SettingsRoute) },
+                                )
+                            }
+                        }
+                    }
+                    composable<HiddenFoldersRoute> {
+                        ProvideTransition {
+                            HiddenFoldersScreen(onBack = { navController.popBackStack() })
+                        }
+                    }
+                    composable<SettingsRoute> {
+                        ProvideTransition {
+                            SettingsScreen(
+                                onBack = { navController.popBackStack() },
+                                onOpenHiddenFolders = { navController.navigate(HiddenFoldersRoute) },
+                                onOpenPinEditor = { navController.navigate(CollectionsTabRoute) },
+                            )
+                        }
+                    }
+                    composable<AlbumRoute> { entry ->
+                        val route = entry.toRoute<AlbumRoute>()
+                        ProvideTransition {
+                            AlbumScreen(
+                                albumKey = route.albumKey,
+                                onBack = { navController.popBackStack() },
+                                revealItemId = revealed?.takeIf { it.first == route.albumKey }?.second,
+                                onSearch = {
+                                    navController.navigate(searchRoute(scope = route.albumKey, albumKey = route.albumKey))
+                                },
                                 onOpenItem = { index, itemId, sortKey ->
                                     revealed = null
-                                    navController.navigate(ViewerRoute(AlbumSources.ALL, index, sort = sortKey, initialItemId = itemId))
+                                    activeViewer = ViewerRoute(route.albumKey, index, sort = sortKey, initialItemId = itemId)
                                 },
                             )
                         }
                     }
-                }
-                composable<CollectionsTabRoute> {
-                    var selecting by remember { mutableStateOf(false) }
-                    ProvideTransition {
-                        HomeShell(
-                            tab = SeiriTab.Collections,
-                            onTab = { next ->
-                                overflowExpanded.value = false
-                                navController.openTab(tabRoute(next))
-                            },
-                            selectionActive = selecting,
-                            onSearch = { navController.navigate(searchRoute()) },
-                            onSearchLongClick = { navController.navigate(searchRoute(openFilters = true)) },
-                        ) {
-                            AlbumsHomeScreen(
-                                onOpenAlbum = { key ->
+                    composable<SearchRoute> { entry ->
+                        val route = entry.toRoute<SearchRoute>().unpacked()
+                        ProvideTransition {
+                            SearchScreen(
+                                initialScope = route.scope,
+                                albumKey = route.albumKey,
+                                initialQuery = route.query,
+                                initialSort = route.sort,
+                                initialOpenFilters = route.openFilters,
+                                revealed = revealed,
+                                onBack = { navController.popBackStack() },
+                                onOpenItem = { index, scopeKey, query, sortKey, itemId ->
                                     revealed = null
-                                    navController.navigate(AlbumRoute(key))
-                                },
-                                onOpenHiddenFolders = { navController.navigate(HiddenFoldersRoute) },
-                                onOpenSettings = { navController.navigate(SettingsRoute) },
-                                overflowExpanded = overflowExpanded.value,
-                                onOverflowExpandedChange = { overflowExpanded.value = it },
-                                onOpenQuery = { query -> navController.navigate(searchRoute(query = query)) },
-                                onSelectionActiveChange = { selecting = it },
-                                contentBottomPadding = underBar,
-                            )
-                        }
-                    }
-                }
-                composable<TagsTabRoute> {
-                    var selecting by remember { mutableStateOf(false) }
-                    ProvideTransition {
-                        HomeShell(
-                            tab = SeiriTab.Tags,
-                            onTab = { next ->
-                                overflowExpanded.value = false
-                                navController.openTab(tabRoute(next))
-                            },
-                            selectionActive = selecting,
-                            onSearch = { navController.navigate(searchRoute()) },
-                            onSearchLongClick = { navController.navigate(searchRoute(openFilters = true)) },
-                        ) {
-                            TagsScreen(
-                                onOpenSearch = { query -> navController.navigate(searchRoute(query = query)) },
-                                bottomContentPadding = underBar,
-                                onSelectionActiveChange = { selecting = it },
-                                onOpenSettings = { navController.navigate(SettingsRoute) },
-                            )
-                        }
-                    }
-                }
-                composable<HiddenFoldersRoute> {
-                    ProvideTransition {
-                        HiddenFoldersScreen(onBack = { navController.popBackStack() })
-                    }
-                }
-                composable<SettingsRoute> {
-                    ProvideTransition {
-                        SettingsScreen(
-                            onBack = { navController.popBackStack() },
-                            onOpenHiddenFolders = { navController.navigate(HiddenFoldersRoute) },
-                            onOpenPinEditor = { navController.navigate(CollectionsTabRoute) },
-                        )
-                    }
-                }
-                composable<AlbumRoute> { entry ->
-                    val route = entry.toRoute<AlbumRoute>()
-                    ProvideTransition {
-                        AlbumScreen(
-                            albumKey = route.albumKey,
-                            onBack = { navController.popBackStack() },
-                            revealItemId = revealed?.takeIf { it.first == route.albumKey }?.second,
-                            onSearch = {
-                                navController.navigate(searchRoute(scope = route.albumKey, albumKey = route.albumKey))
-                            },
-                            onOpenItem = { index, itemId, sortKey ->
-                                revealed = null
-                                navController.navigate(ViewerRoute(route.albumKey, index, sort = sortKey, initialItemId = itemId))
-                            },
-                        )
-                    }
-                }
-                composable<SearchRoute> { entry ->
-                    val route = entry.toRoute<SearchRoute>().unpacked()
-                    ProvideTransition {
-                        SearchScreen(
-                            initialScope = route.scope,
-                            albumKey = route.albumKey,
-                            initialQuery = route.query,
-                            initialSort = route.sort,
-                            initialOpenFilters = route.openFilters,
-                            revealed = revealed,
-                            onBack = { navController.popBackStack() },
-                            onOpenItem = { index, scopeKey, query, sortKey, itemId ->
-                                revealed = null
-                                navController.navigate(
-                                    ViewerRoute(
+                                    activeViewer = ViewerRoute(
                                         albumKey = scopeKey,
                                         index = index,
                                         fromSearch = true,
                                         query = query,
                                         sort = sortKey,
                                         initialItemId = itemId,
-                                    ),
-                                )
-                            },
-                        )
+                                    )
+                                },
+                            )
+                        }
                     }
                 }
-                composable<ViewerRoute> { entry ->
-                    val route = entry.toRoute<ViewerRoute>()
-                    ProvideTransition {
-                        ViewerScreen(
-                            albumKey = route.albumKey,
-                            initialIndex = route.index,
-                            fromSearch = route.fromSearch,
-                            query = route.query,
-                            sort = route.sort,
-                            initialItemId = route.initialItemId,
-                            onBack = { navController.popBackStack() },
-                            onVisibleItem = { id ->
-                                if (id != route.initialItemId) {
-                                    revealed = if (route.fromSearch) {
-                                        SearchScope.revealKey(route.albumKey, route.query, route.sort) to id
-                                    } else {
-                                        route.albumKey to id
+
+                val currentViewer = activeViewer ?: lastViewer
+                AnimatedVisibility(
+                    visible = activeViewer != null,
+                    enter = fadeIn(animationSpec = SeiriShare.ContentFadeSpec),
+                    exit = fadeOut(animationSpec = SeiriShare.ContentFadeSpec),
+                    modifier = Modifier.fillMaxSize(),
+                ) {
+                    if (currentViewer != null) {
+                        ProvideTransition {
+                            ViewerScreen(
+                                albumKey = currentViewer.albumKey,
+                                initialIndex = currentViewer.index,
+                                initialItemId = currentViewer.initialItemId,
+                                fromSearch = currentViewer.fromSearch,
+                                query = currentViewer.query,
+                                sort = currentViewer.sort,
+                                onBack = { activeViewer = null },
+                                onVisibleItem = { id ->
+                                    if (id != currentViewer.initialItemId) {
+                                        revealed = if (currentViewer.fromSearch) {
+                                            SearchScope.revealKey(currentViewer.albumKey, currentViewer.query, currentViewer.sort) to id
+                                        } else {
+                                            currentViewer.albumKey to id
+                                        }
                                     }
-                                }
-                            },
-                            onSearchTag = { category, name, everywhere ->
-                                navController.navigate(
-                                    searchRoute(
-                                        scope = if (everywhere) SearchScope.GLOBAL_KEY else route.albumKey,
-                                        albumKey = route.albumKey,
-                                        query = SearchGrammar.tagToken(category, name),
-                                    ),
-                                )
-                            },
-                        )
+                                },
+                                onSearchTag = { category, name, everywhere ->
+                                    activeViewer = null
+                                    navController.navigate(
+                                        searchRoute(
+                                            scope = if (everywhere) SearchScope.GLOBAL_KEY else currentViewer.albumKey,
+                                            albumKey = currentViewer.albumKey,
+                                            query = SearchGrammar.tagToken(category, name),
+                                        ),
+                                    )
+                                },
+                            )
+                        }
                     }
                 }
             }
@@ -312,7 +356,7 @@ fun SeiriNavHost(
 }
 
 @Composable
-private fun AnimatedContentScope.ProvideTransition(content: @Composable () -> Unit) {
+private fun AnimatedVisibilityScope.ProvideTransition(content: @Composable () -> Unit) {
     CompositionLocalProvider(LocalNavAnimatedVisibilityScope provides this, content = content)
 }
 

@@ -74,7 +74,7 @@ internal fun Modifier.filmstripGesture(
     onDragActive: (Boolean) -> Unit,
     onClose: () -> Unit,
 ): Modifier {
-    if (!enabled) return this
+    val enabledSink = rememberUpdatedState(enabled)
     val view = LocalView.current
     val density = LocalDensity.current
     val distancePx = with(density) { ViewerMotion.DISMISS_DISTANCE_DP.dp.toPx() }
@@ -90,6 +90,13 @@ internal fun Modifier.filmstripGesture(
         input.awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
             if (down.type == PointerType.Mouse) return@awaitEachGesture
+            if (!enabledSink.value) {
+                while (true) {
+                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                    if (event.changes.none { it.pressed }) break
+                }
+                return@awaitEachGesture
+            }
             val origin = down.position
             val tracker = VelocityTracker()
             tracker.addPointerInputChange(down)
@@ -130,6 +137,10 @@ internal fun Modifier.filmstripGesture(
                                         activeSink.value(true)
                                         view.performHapticFeedback(HapticFeedbackConstants.TOGGLE_ON)
                                     } else if (ratio > 1.02f) {
+                                        while (true) {
+                                            val nextEvent = awaitPointerEvent(PointerEventPass.Initial)
+                                            if (nextEvent.changes.none { it.pressed }) break
+                                        }
                                         return@awaitEachGesture
                                     }
                                 }

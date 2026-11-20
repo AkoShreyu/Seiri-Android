@@ -124,12 +124,12 @@ class GridSectionsTest {
         val geometry = layoutComfortableSections(
             spans = spans,
             aspects = aspects,
-            viewportWidthPx = 1080,
-            gutterPx = 6,
+            widthPx = 1080,
+            gapPx = 6,
             headerPx = 48f,
-            targetRowHeightPx = 400,
-            minRowHeightPx = 250,
-            maxRowHeightPx = 600,
+            targetRowPx = 400,
+            minRowPx = 250,
+            maxRowPx = 600,
             minHorizontalGapPx = 6,
         )
         assertFalse(geometry.slots.isEmpty())

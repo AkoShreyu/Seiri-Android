@@ -841,8 +841,8 @@ private fun AlbumPagesGrid(
         animationSpec = spring(dampingRatio = 0.8f, stiffness = 380f),
         label = "pinchScale",
     )
-    var viewportWidth by remember { mutableFloatStateOf(0f) }
-    var viewportHeight by remember { mutableFloatStateOf(0f) }
+    var viewportWidth by remember { mutableFloatStateOf(widthPx.toFloat()) }
+    var viewportHeight by remember { mutableFloatStateOf(heightPx.toFloat()) }
     val gapPx = with(density) { gridSpacing.dp.toPx() }
     val zone = remember { java.time.ZoneId.systemDefault() }
     val today = remember(zone) { java.time.LocalDate.now(zone) }

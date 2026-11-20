@@ -651,7 +651,7 @@ fun ViewerContent(
         Box(
             Modifier
                 .fillMaxSize()
-                .background(Color.Black)
+                .background(Color.Black.copy(alpha = dismissPose.alpha))
                 .onSizeChanged { screenHeightPx = it.height.toFloat() }
                 .trackPointerCount { pointerCount = it }
                 .filmstripGesture(
