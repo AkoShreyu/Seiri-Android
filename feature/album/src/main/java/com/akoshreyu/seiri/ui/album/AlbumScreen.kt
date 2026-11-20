@@ -17,6 +17,8 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
@@ -59,6 +61,7 @@ import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.Surface
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
@@ -865,6 +868,10 @@ private fun AlbumPagesGrid(
         headerPx,
     ) }
     val geometry = squareGeometry
+    val currentShown by rememberUpdatedState(shown)
+    val currentOnLevel by rememberUpdatedState(onLevel)
+    val currentOnOpenItem by rememberUpdatedState(onOpenItem)
+    val currentGeometry by rememberUpdatedState(geometry)
     val gridState5 = rememberPagingRevealState(revealItemId, pages) { media ->
         geometry.mediaSlot.getOrElse(media) { media }
     }
@@ -923,6 +930,19 @@ private fun AlbumPagesGrid(
                         position.x < info.offset.x + info.size.width &&
                         position.y >= info.offset.y &&
                         position.y < info.offset.y + info.size.height
+                } ?: gridState5.layoutInfo.visibleItemsInfo.minByOrNull { info ->
+                    val cx = info.offset.x + info.size.width / 2f
+                    val cy = info.offset.y + info.size.height / 2f
+                    val dx = position.x - cx
+                    val dy = position.y - cy
+                    dx * dx + dy * dy
+                }?.takeIf { info ->
+                    val cx = info.offset.x + info.size.width / 2f
+                    val cy = info.offset.y + info.size.height / 2f
+                    val maxDistSq = (info.size.width * 1.5f) * (info.size.width * 1.5f)
+                    val dx = position.x - cx
+                    val dy = position.y - cy
+                    dx * dx + dy * dy <= maxDistSq
                 }
                 hit?.index
             }
@@ -932,6 +952,19 @@ private fun AlbumPagesGrid(
                         position.x < info.offset.x + info.size.width &&
                         position.y >= info.offset.y &&
                         position.y < info.offset.y + info.size.height
+                } ?: gridState3.layoutInfo.visibleItemsInfo.minByOrNull { info ->
+                    val cx = info.offset.x + info.size.width / 2f
+                    val cy = info.offset.y + info.size.height / 2f
+                    val dx = position.x - cx
+                    val dy = position.y - cy
+                    dx * dx + dy * dy
+                }?.takeIf { info ->
+                    val cx = info.offset.x + info.size.width / 2f
+                    val cy = info.offset.y + info.size.height / 2f
+                    val maxDistSq = (info.size.width * 1.5f) * (info.size.width * 1.5f)
+                    val dx = position.x - cx
+                    val dy = position.y - cy
+                    dx * dx + dy * dy <= maxDistSq
                 }
                 hit?.index
             }
@@ -941,6 +974,19 @@ private fun AlbumPagesGrid(
                         position.x < info.offset.x + info.size.width &&
                         position.y >= info.offset.y &&
                         position.y < info.offset.y + info.size.height
+                } ?: staggeredGridState.layoutInfo.visibleItemsInfo.minByOrNull { info ->
+                    val cx = info.offset.x + info.size.width / 2f
+                    val cy = info.offset.y + info.size.height / 2f
+                    val dx = position.x - cx
+                    val dy = position.y - cy
+                    dx * dx + dy * dy
+                }?.takeIf { info ->
+                    val cx = info.offset.x + info.size.width / 2f
+                    val cy = info.offset.y + info.size.height / 2f
+                    val maxDistSq = (info.size.width * 1.5f) * (info.size.width * 1.5f)
+                    val dx = position.x - cx
+                    val dy = position.y - cy
+                    dx * dx + dy * dy <= maxDistSq
                 }
                 hit?.index
             }
@@ -972,7 +1018,7 @@ private fun AlbumPagesGrid(
             viewportWidth = it.width.toFloat()
             viewportHeight = it.height.toFloat()
         }
-        .pointerInput(fixedColumns == null) {
+        .pointerInput(shown, fixedColumns == null) {
             if (fixedColumns != null) return@pointerInput
             awaitEachGesture {
                 var startSpan = 0f
@@ -984,7 +1030,12 @@ private fun AlbumPagesGrid(
                 while (true) {
                     val event = awaitPointerEvent(PointerEventPass.Initial)
                     val pressed = event.changes.filter { it.pressed }
-                    if (pressed.size < 2) break
+                    if (pressed.size < 2) {
+                        if (activePinch) break
+                        if (pressed.isEmpty()) break
+                        startSpan = 0f
+                        continue
+                    }
                     val points = pressed.map { it.position.x to it.position.y }
                     val span = pointerSpan(points)
                     gestureCentroid = Offset(
@@ -993,7 +1044,7 @@ private fun AlbumPagesGrid(
                     )
                     if (!activePinch) {
                         if (startSpan == 0f) startSpan = span
-                        if (span >= slop && kotlin.math.abs(span - startSpan) >= slop) {
+                        if (kotlin.math.abs(span - startSpan) >= slop) {
                             activePinch = true
                             isPinching = true
                             indicatorVisible = true
@@ -1015,24 +1066,32 @@ private fun AlbumPagesGrid(
                 if (activePinch) {
                     isPinching = false
                     val finalScale = currentZoom
-                    val currentMode = shown.toLayoutMode()
+                    val currentMode = currentShown.toLayoutMode()
                     pinchScale = 1f
                     if (finalScale > 1.25f) {
                         when (currentMode) {
                             GalleryLayoutMode.COMPACT_GRID -> {
                                 view.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
-                                onLevel(GridZoomLevel.Day)
+                                currentOnLevel(GridZoomLevel.Day)
                             }
                             GalleryLayoutMode.COMFORTABLE_GRID -> {
                                 view.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
-                                onLevel(GridZoomLevel.Comfortable)
+                                currentOnLevel(GridZoomLevel.Comfortable)
                             }
                             GalleryLayoutMode.MASONRY_GRID -> {
-                                val hitIndex = cellAt(geometry.cellRects, gestureCentroid.x, gestureCentroid.y + contentScrollY())
-                                val hitItem = hitIndex?.let { pages.peek(it) }
-                                if (hitIndex != null && hitItem != null) {
+                                val hitItem = staggeredGridState.layoutInfo.visibleItemsInfo.firstOrNull { info ->
+                                    gestureCentroid.x >= info.offset.x &&
+                                        gestureCentroid.x < info.offset.x + info.size.width &&
+                                        gestureCentroid.y >= info.offset.y &&
+                                        gestureCentroid.y < info.offset.y + info.size.height
+                                }
+                                val slotIndex = hitItem?.index
+                                val mediaIndex = slotIndex?.let { cellMediaAt(currentGeometry.slots, it) }
+                                    ?: cellAt(currentGeometry.cellRects, gestureCentroid.x, gestureCentroid.y + contentScrollY())
+                                val item = mediaIndex?.let { pages.peek(it) }
+                                if (mediaIndex != null && item != null) {
                                     view.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
-                                    onOpenItem(hitIndex, hitItem.id)
+                                    currentOnOpenItem(mediaIndex, item.id)
                                 }
                             }
                         }
@@ -1040,11 +1099,11 @@ private fun AlbumPagesGrid(
                         when (currentMode) {
                             GalleryLayoutMode.MASONRY_GRID -> {
                                 view.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
-                                onLevel(GridZoomLevel.Day)
+                                currentOnLevel(GridZoomLevel.Day)
                             }
                             GalleryLayoutMode.COMFORTABLE_GRID -> {
                                 view.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
-                                onLevel(GridZoomLevel.Month)
+                                currentOnLevel(GridZoomLevel.Month)
                             }
                             GalleryLayoutMode.COMPACT_GRID -> Unit
                         }
@@ -1078,16 +1137,9 @@ private fun AlbumPagesGrid(
                     CircularProgressIndicator()
                 }
             } else {
-                AnimatedContent(
+                Crossfade(
                     targetState = shown.toLayoutMode(),
-                    transitionSpec = {
-                        (fadeIn(spring(stiffness = 380f, dampingRatio = 0.8f)) +
-                         scaleIn(initialScale = if (targetState.ordinal > initialState.ordinal) 0.9f else 1.1f, animationSpec = spring(stiffness = 380f, dampingRatio = 0.8f)))
-                            .togetherWith(
-                                fadeOut(spring(stiffness = 380f, dampingRatio = 0.8f)) +
-                                scaleOut(targetScale = if (targetState.ordinal > initialState.ordinal) 1.1f else 0.9f, animationSpec = spring(stiffness = 380f, dampingRatio = 0.8f))
-                            )
-                    },
+                    animationSpec = tween(220),
                     label = "galleryLayoutMode",
                 ) { mode ->
                     when (mode) {
@@ -1121,7 +1173,7 @@ private fun AlbumPagesGrid(
                                             selection = selection,
                                             onSelectSection = onSelectSection,
                                         )
-                                        is GridSlot.Cell -> Box(Modifier.animateItem()) {
+                                        is GridSlot.Cell -> Box {
                                             PagingCell(
                                                 item = pages[slot.mediaIndex],
                                                 index = slot.mediaIndex,
@@ -1129,7 +1181,7 @@ private fun AlbumPagesGrid(
                                                 selection = selection,
                                                 onOpenItem = onOpenItem,
                                                 onToggleItem = onToggleItem,
-                                                onLongPressItem = onLongPressItem,
+                                                onLongPressItem = null,
                                                 square = true,
                                                 showUntagged = showUntagged,
                                                 showCountBadges = showCountBadges,
@@ -1170,7 +1222,7 @@ private fun AlbumPagesGrid(
                                             selection = selection,
                                             onSelectSection = onSelectSection,
                                         )
-                                        is GridSlot.Cell -> Box(Modifier.animateItem()) {
+                                        is GridSlot.Cell -> Box {
                                             PagingCell(
                                                 item = pages[slot.mediaIndex],
                                                 index = slot.mediaIndex,
@@ -1178,7 +1230,7 @@ private fun AlbumPagesGrid(
                                                 selection = selection,
                                                 onOpenItem = onOpenItem,
                                                 onToggleItem = onToggleItem,
-                                                onLongPressItem = onLongPressItem,
+                                                onLongPressItem = null,
                                                 square = true,
                                                 showUntagged = showUntagged,
                                                 showCountBadges = showCountBadges,
@@ -1230,8 +1282,7 @@ private fun AlbumPagesGrid(
                                                 Modifier
                                                     .fillMaxWidth()
                                                     .aspectRatio(aspect)
-                                                    .clip(RoundedCornerShape(12.dp))
-                                                    .animateItem(),
+                                                    .clip(RoundedCornerShape(12.dp)),
                                             ) {
                                                 PagingCell(
                                                     item = pages[slot.mediaIndex],
@@ -1240,7 +1291,7 @@ private fun AlbumPagesGrid(
                                                     selection = selection,
                                                     onOpenItem = onOpenItem,
                                                     onToggleItem = onToggleItem,
-                                                    onLongPressItem = onLongPressItem,
+                                                    onLongPressItem = null,
                                                     square = false,
                                                     showUntagged = showUntagged,
                                                     showCountBadges = showCountBadges,
@@ -1460,7 +1511,7 @@ private fun PagingCell(
     selection: ItemSelection,
     onOpenItem: (Int, Long) -> Unit,
     onToggleItem: (Long) -> Unit,
-    onLongPressItem: (Long) -> Unit,
+    onLongPressItem: ((Long) -> Unit)? = null,
     square: Boolean,
     clicksEnabled: Boolean = true,
     showUntagged: Boolean = false,
@@ -1489,7 +1540,7 @@ private fun PagingCell(
                 onOpenItem(index, item.id)
             }
         },
-        onLongClick = { onLongPressItem(item.id) },
+        onLongClick = onLongPressItem?.let { fn -> { fn(item.id) } },
         selected = item.id in selection.ids,
         thumbnail = { thumb, itemModifier ->
             MediaThumbnail(

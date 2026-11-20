@@ -139,10 +139,12 @@ fun Modifier.photoDragSelect(
                         if (!armed) {
                             if (isActiveSelection) {
                                 if (distance > slop) {
-                                    if (!arm(point)) break
+                                    if (!arm(origin)) break
+                                } else {
+                                    continue
                                 }
                             } else {
-                                if (distance > slop) break
+                                if (distance > slop * 1.5f) break
                                 held = change.position
                                 heldAt = change.uptimeMillis
                                 if (heldAt - down.uptimeMillis < timeout) continue
