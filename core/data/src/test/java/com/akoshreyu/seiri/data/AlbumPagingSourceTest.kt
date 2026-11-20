@@ -106,6 +106,13 @@ class AlbumPagingSourceTest {
         assertEquals(1471 - 120, open.itemsAfter)
     }
 
+    @Test
+    fun supportsJumpingForJumpThresholdPaging() {
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        val source = AlbumPagingSource(MediaStoreReader(context), "all", emptySet())
+        assertTrue(source.jumpingSupported)
+    }
+
     private fun photo(id: Long) = MediaItem(
         id = id,
         path = "/storage/emulated/0/$id.jpg",

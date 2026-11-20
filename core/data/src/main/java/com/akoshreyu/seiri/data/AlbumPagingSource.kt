@@ -26,6 +26,8 @@ class AlbumPagingSource(
 ) : PagingSource<Int, MediaItem>() {
     @Volatile private var totalCount: Int = -1
 
+    override val jumpingSupported: Boolean get() = true
+
     override suspend fun load(params: LoadParams<Int>): LoadResult<Int, MediaItem> {
         val offset = params.key ?: 0
         return try {
