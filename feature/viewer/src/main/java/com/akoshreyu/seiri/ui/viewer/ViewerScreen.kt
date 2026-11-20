@@ -20,6 +20,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -688,6 +689,7 @@ fun ViewerContent(
                                     translationX = layerPose.translationX
                                     translationY = layerPose.translationY + infoOffsetY
                                     alpha = layerPose.alpha
+                                    transformOrigin = TransformOrigin(layerPose.pivotFractionX, layerPose.pivotFractionY)
                                 }
                             },
                         ),

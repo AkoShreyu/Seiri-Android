@@ -880,16 +880,39 @@ private fun AlbumPagesGrid(
             if (item == null) 1f else item.comfortableAspect()
         }
     }
-    val squareGeometry = remember(spans, columns, viewportWidth, gapPx, headerPx) { layoutSquareSections(
-        spans,
-        columns.coerceAtLeast(1),
-        squareCellSize(viewportWidth, columns, gapPx),
-        gapPx,
-        headerPx,
-    ) }
+    val squareGeometry5 = remember(spans, viewportWidth, gapPx, headerPx, fixedColumns) {
+        val cols = fixedColumns ?: 5
+        layoutSquareSections(
+            spans,
+            cols.coerceAtLeast(1),
+            squareCellSize(viewportWidth, cols, gapPx),
+            gapPx,
+            headerPx,
+        )
+    }
+    val squareGeometry3 = remember(spans, viewportWidth, gapPx, headerPx, fixedColumns) {
+        val cols = fixedColumns ?: 3
+        layoutSquareSections(
+            spans,
+            cols.coerceAtLeast(1),
+            squareCellSize(viewportWidth, cols, gapPx),
+            gapPx,
+            headerPx,
+        )
+    }
+    val squareGeometryMasonry = remember(spans, viewportWidth, gapPx, headerPx, fixedColumns) {
+        val cols = fixedColumns ?: 2
+        layoutSquareSections(
+            spans,
+            cols.coerceAtLeast(1),
+            squareCellSize(viewportWidth, cols, gapPx),
+            gapPx,
+            headerPx,
+        )
+    }
     val comfortableGap = with(density) { GridZoomMotion.COMFORTABLE_GUTTER_DP.dp.roundToPx() }
-    val comfortableGeometry = remember(spans, aspects, viewportWidth, comfortableGap, headerPx, density) {
-        if (!isRiver && !isPinching) SectionGeometry.Empty else layoutComfortableSections(
+    val comfortableGeometry = remember(spans, aspects, viewportWidth, comfortableGap, headerPx, density, zoomedInLayout) {
+        if (zoomedInLayout != UserPreferences.ZOOMED_IN_RIVER) SectionGeometry.Empty else layoutComfortableSections(
             spans,
             aspects,
             viewportWidth.toInt().coerceAtLeast(1),
@@ -901,23 +924,32 @@ private fun AlbumPagesGrid(
             with(density) { com.akoshreyu.seiri.ui.justified.ComfortableRows.MIN_HORIZONTAL_GAP_DP.dp.roundToPx() },
         )
     }
-    val geometry = if (isRiver) comfortableGeometry else squareGeometry
+    val geometry = when (currentMode) {
+        GalleryLayoutMode.COMPACT_GRID -> squareGeometry5
+        GalleryLayoutMode.COMFORTABLE_GRID -> squareGeometry3
+        GalleryLayoutMode.MASONRY_GRID -> squareGeometryMasonry
+        GalleryLayoutMode.RIVER_GRID -> comfortableGeometry
+    }
     val currentShown by rememberUpdatedState(shown)
     val currentOnLevel by rememberUpdatedState(onLevel)
     val currentOnOpenItem by rememberUpdatedState(onOpenItem)
     val currentGeometry by rememberUpdatedState(geometry)
-    val gridState5 = rememberPagingRevealState(revealItemId, pages) { media ->
-        geometry.mediaSlot.getOrElse(media) { media }
-    }
-    val gridState3 = rememberPagingRevealState(revealItemId, pages) { media ->
-        geometry.mediaSlot.getOrElse(media) { media }
-    }
-    val staggeredGridState = rememberPagingStaggeredGridRevealState(revealItemId, pages) { media ->
-        geometry.mediaSlot.getOrElse(media) { media }
-    }
-    val listState = rememberPagingListRevealState(revealItemId, pages) { media ->
-        geometry.mediaSlot.getOrElse(media) { media }
-    }
+    val gridState5 = rememberPagingRevealState(
+        revealItemId = if (currentMode == GalleryLayoutMode.COMPACT_GRID) revealItemId else null,
+        pages = pages,
+    ) { media -> squareGeometry5.mediaSlot.getOrElse(media) { media } }
+    val gridState3 = rememberPagingRevealState(
+        revealItemId = if (currentMode == GalleryLayoutMode.COMFORTABLE_GRID) revealItemId else null,
+        pages = pages,
+    ) { media -> squareGeometry3.mediaSlot.getOrElse(media) { media } }
+    val staggeredGridState = rememberPagingStaggeredGridRevealState(
+        revealItemId = if (currentMode == GalleryLayoutMode.MASONRY_GRID) revealItemId else null,
+        pages = pages,
+    ) { media -> squareGeometryMasonry.mediaSlot.getOrElse(media) { media } }
+    val listState = rememberPagingListRevealState(
+        revealItemId = if (currentMode == GalleryLayoutMode.RIVER_GRID) revealItemId else null,
+        pages = pages,
+    ) { media -> comfortableGeometry.mediaSlot.getOrElse(media) { media } }
     val scope = rememberCoroutineScope()
 
     var lastMode by rememberSaveable { mutableStateOf(shown.toLayoutMode(zoomedInLayout)) }
@@ -930,28 +962,30 @@ private fun AlbumPagesGrid(
                 GalleryLayoutMode.MASONRY_GRID -> staggeredGridState.firstVisibleItemIndex
                 GalleryLayoutMode.RIVER_GRID -> listState.firstVisibleItemIndex
             }
+            val fromGeometry = when (lastMode) {
+                GalleryLayoutMode.COMPACT_GRID -> squareGeometry5
+                GalleryLayoutMode.COMFORTABLE_GRID -> squareGeometry3
+                GalleryLayoutMode.MASONRY_GRID -> squareGeometryMasonry
+                GalleryLayoutMode.RIVER_GRID -> comfortableGeometry
+            }
             val mediaIndex = when {
                 fromIndex <= 0 -> 0
-                lastMode == GalleryLayoutMode.RIVER_GRID -> comfortableGeometry.slots.getOrNull(fromIndex)?.let {
+                else -> fromGeometry.slots.getOrNull(fromIndex)?.let {
                     when (it) {
                         is GridSlot.Row -> it.media.first
                         is GridSlot.Header -> spans.getOrNull(it.section)?.start ?: fromIndex
                         is GridSlot.Cell -> it.mediaIndex
-                    }
-                } ?: fromIndex
-                else -> squareGeometry.slots.getOrNull(fromIndex)?.let {
-                    when (it) {
-                        is GridSlot.Cell -> it.mediaIndex
-                        is GridSlot.Header -> spans.getOrNull(it.section)?.start ?: fromIndex
-                        is GridSlot.Row -> it.media.first
                     }
                 } ?: fromIndex
             }
             lastMode = targetMode
-            val targetSlot = when (targetMode) {
-                GalleryLayoutMode.RIVER_GRID -> comfortableGeometry.mediaSlot.getOrElse(mediaIndex) { mediaIndex }
-                else -> squareGeometry.mediaSlot.getOrElse(mediaIndex) { mediaIndex }
+            val targetGeometry = when (targetMode) {
+                GalleryLayoutMode.COMPACT_GRID -> squareGeometry5
+                GalleryLayoutMode.COMFORTABLE_GRID -> squareGeometry3
+                GalleryLayoutMode.MASONRY_GRID -> squareGeometryMasonry
+                GalleryLayoutMode.RIVER_GRID -> comfortableGeometry
             }
+            val targetSlot = targetGeometry.mediaSlot.getOrElse(mediaIndex) { mediaIndex }
             if (targetSlot > 0) {
                 when (targetMode) {
                     GalleryLayoutMode.COMPACT_GRID -> gridState5.scrollToItem(targetSlot)
@@ -1236,18 +1270,18 @@ private fun AlbumPagesGrid(
                                 verticalArrangement = Arrangement.spacedBy(2.dp),
                             ) {
                                 items(
-                                    count = geometry.slots.size,
-                                    key = { slotKey(geometry.slots[it]) },
+                                    count = squareGeometry5.slots.size,
+                                    key = { slotKey(squareGeometry5.slots[it]) },
                                     span = { index ->
-                                        if (geometry.slots[index] is GridSlot.Header) {
+                                        if (squareGeometry5.slots[index] is GridSlot.Header) {
                                             GridItemSpan(maxLineSpan)
                                         } else {
                                             GridItemSpan(1)
                                         }
                                     },
-                                    contentType = { slotContentType(geometry.slots[it]) },
+                                    contentType = { slotContentType(squareGeometry5.slots[it]) },
                                 ) { index ->
-                                    when (val slot = geometry.slots[index]) {
+                                    when (val slot = squareGeometry5.slots[index]) {
                                         is GridSlot.Header -> SectionHeaderSlot(
                                             span = spans[slot.section],
                                             snapshot = snapshot,
@@ -1285,18 +1319,18 @@ private fun AlbumPagesGrid(
                                 verticalArrangement = Arrangement.spacedBy(4.dp),
                             ) {
                                 items(
-                                    count = geometry.slots.size,
-                                    key = { slotKey(geometry.slots[it]) },
+                                    count = squareGeometry3.slots.size,
+                                    key = { slotKey(squareGeometry3.slots[it]) },
                                     span = { index ->
-                                        if (geometry.slots[index] is GridSlot.Header) {
+                                        if (squareGeometry3.slots[index] is GridSlot.Header) {
                                             GridItemSpan(maxLineSpan)
                                         } else {
                                             GridItemSpan(1)
                                         }
                                     },
-                                    contentType = { slotContentType(geometry.slots[it]) },
+                                    contentType = { slotContentType(squareGeometry3.slots[it]) },
                                 ) { index ->
-                                    when (val slot = geometry.slots[index]) {
+                                    when (val slot = squareGeometry3.slots[index]) {
                                         is GridSlot.Header -> SectionHeaderSlot(
                                             span = spans[slot.section],
                                             snapshot = snapshot,
@@ -1334,18 +1368,18 @@ private fun AlbumPagesGrid(
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
                                 items(
-                                    count = geometry.slots.size,
-                                    key = { slotKey(geometry.slots[it]) },
+                                    count = squareGeometryMasonry.slots.size,
+                                    key = { slotKey(squareGeometryMasonry.slots[it]) },
                                     span = { index ->
-                                        if (geometry.slots[index] is GridSlot.Header) {
+                                        if (squareGeometryMasonry.slots[index] is GridSlot.Header) {
                                             StaggeredGridItemSpan.FullLine
                                         } else {
                                             StaggeredGridItemSpan.SingleLane
                                         }
                                     },
-                                    contentType = { slotContentType(geometry.slots[it]) },
+                                    contentType = { slotContentType(squareGeometryMasonry.slots[it]) },
                                 ) { index ->
-                                    when (val slot = geometry.slots[index]) {
+                                    when (val slot = squareGeometryMasonry.slots[index]) {
                                         is GridSlot.Header -> SectionHeaderSlot(
                                             span = spans[slot.section],
                                             snapshot = snapshot,
@@ -1394,11 +1428,11 @@ private fun AlbumPagesGrid(
                                 verticalArrangement = Arrangement.spacedBy(GridZoomMotion.COMFORTABLE_GUTTER_DP.dp),
                             ) {
                                 items(
-                                    count = geometry.slots.size,
-                                    key = { slotKey(geometry.slots[it]) },
-                                    contentType = { slotContentType(geometry.slots[it]) },
+                                    count = comfortableGeometry.slots.size,
+                                    key = { slotKey(comfortableGeometry.slots[it]) },
+                                    contentType = { slotContentType(comfortableGeometry.slots[it]) },
                                 ) { index ->
-                                    when (val slot = geometry.slots[index]) {
+                                    when (val slot = comfortableGeometry.slots[index]) {
                                         is GridSlot.Header -> SectionHeaderSlot(
                                             span = spans[slot.section],
                                             snapshot = snapshot,
@@ -1413,7 +1447,7 @@ private fun AlbumPagesGrid(
                                                 .height(with(density) { slot.height.toDp() }),
                                         ) {
                                             for (media in slot.media) {
-                                                val rect = geometry.cellRects.getOrNull(media) ?: continue
+                                                val rect = comfortableGeometry.cellRects.getOrNull(media) ?: continue
                                                 Box(
                                                     Modifier
                                                         .offset { IntOffset(rect.left.roundToInt(), 0) }

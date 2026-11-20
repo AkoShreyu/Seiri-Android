@@ -43,6 +43,8 @@ internal data class DismissPose(
     val scale: Float = 1f,
     val alpha: Float = 1f,
     val chrome: Float = 1f,
+    val pivotFractionX: Float = 0.5f,
+    val pivotFractionY: Float = 0.5f,
 )
 
 internal val DismissPoseRest = DismissPose()
@@ -123,11 +125,11 @@ internal fun Modifier.filmstripGesture(
                                     initialPinchCenter = center
                                 } else {
                                     val ratio = dist / initialPinchDistance
-                                    if (ratio < 0.92f) {
+                                    if (ratio < 0.96f) {
                                         mode = MODE_PINCH
                                         activeSink.value(true)
                                         view.performHapticFeedback(HapticFeedbackConstants.TOGGLE_ON)
-                                    } else if (ratio > 1.08f) {
+                                    } else if (ratio > 1.02f) {
                                         return@awaitEachGesture
                                     }
                                 }
@@ -138,12 +140,16 @@ internal fun Modifier.filmstripGesture(
                                 val pinchDx = center.x - initialPinchCenter.x
                                 val pinchDy = center.y - initialPinchCenter.y
                                 val chromeAlpha = ((currentPinchScale - 0.7f) / 0.3f).coerceIn(0f, 1f)
+                                val screenW = view.width.toFloat().coerceAtLeast(1f)
+                                val screenH = screenHeightPx.coerceAtLeast(1f)
                                 pose = DismissPose(
                                     translationX = pinchDx,
                                     translationY = pinchDy,
                                     scale = currentPinchScale,
                                     alpha = 1f,
                                     chrome = chromeAlpha,
+                                    pivotFractionX = (initialPinchCenter.x / screenW).coerceIn(0f, 1f),
+                                    pivotFractionY = (initialPinchCenter.y / screenH).coerceIn(0f, 1f),
                                 )
                                 poseSink.value(pose)
                             }
@@ -266,6 +272,8 @@ private suspend fun settleDismiss(
                 scale = dismissSpatial(progress, start.scale, settle.scale, easing),
                 alpha = dismissLinear(progress, start.alpha, settle.alpha),
                 chrome = dismissLinear(progress, start.chrome, settle.chrome),
+                pivotFractionX = start.pivotFractionX,
+                pivotFractionY = start.pivotFractionY,
             ),
         )
     }

@@ -116,4 +116,46 @@ class GridSectionsTest {
         assertNull(rowMediaAt(rects, 0..1, localX = 150f, localY = 90f))
         assertNull(rowMediaAt(rects, 0..1, localX = 102f, localY = 10f))
     }
+
+    @Test
+    fun comfortableSectionsMapRowsAndMediaSlots() {
+        val spans = listOf(SectionSpan(1L, 0, 4))
+        val aspects = listOf(1.5f, 1.2f, 0.8f, 1.0f)
+        val geometry = layoutComfortableSections(
+            spans = spans,
+            aspects = aspects,
+            viewportWidthPx = 1080,
+            gutterPx = 6,
+            headerPx = 48f,
+            targetRowHeightPx = 400,
+            minRowHeightPx = 250,
+            maxRowHeightPx = 600,
+            minHorizontalGapPx = 6,
+        )
+        assertFalse(geometry.slots.isEmpty())
+        assertTrue(geometry.slots[0] is GridSlot.Header)
+        assertTrue(geometry.slots[1] is GridSlot.Row)
+        assertEquals(4, geometry.mediaSlot.size)
+        // All 4 media items have assigned row slot indices >= 1
+        for (i in 0 until 4) {
+            assertTrue(geometry.mediaSlot[i] >= 1)
+        }
+    }
+
+    @Test
+    fun multiColumnGeometriesHaveIndependentMediaSlots() {
+        val spans = listOf(SectionSpan(1L, 0, 10))
+        val geo5 = layoutSquareSections(spans, columns = 5, cellPx = 100f, gapPx = 2f, headerPx = 40f)
+        val geo3 = layoutSquareSections(spans, columns = 3, cellPx = 150f, gapPx = 4f, headerPx = 40f)
+        val geo2 = layoutSquareSections(spans, columns = 2, cellPx = 200f, gapPx = 6f, headerPx = 40f)
+
+        assertEquals(11, geo5.slots.size) // 1 header + 10 cells
+        assertEquals(11, geo3.slots.size)
+        assertEquals(11, geo2.slots.size)
+
+        // media index 5:
+        assertEquals(6, geo5.mediaSlot[5])
+        assertEquals(6, geo3.mediaSlot[5])
+        assertEquals(6, geo2.mediaSlot[5])
+    }
 }

@@ -121,7 +121,12 @@ internal fun exitPhotoRect(
     viewportHeightPx: Float,
 ): VisibleImageRect {
     if (!placeAtDragPose || pose == DismissPoseRest) return fitted
-    return dismissVisualRect(fitted, pose, viewportWidthPx / 2f, viewportHeightPx / 2f)
+    return dismissVisualRect(
+        fitted,
+        pose,
+        viewportWidthPx * pose.pivotFractionX,
+        viewportHeightPx * pose.pivotFractionY,
+    )
 }
 
 internal enum class DismissEasing { FastOutSlowIn, LinearOutSlowIn }

@@ -13,6 +13,7 @@ import android.view.HapticFeedbackConstants
 import androidx.compose.animation.core.Easing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.SnapSpec
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -222,7 +223,10 @@ internal fun ZoomablePhoto(
                         val initialMax = max(initial.scaleX, initial.scaleY)
                         if (initialMax <= 0f) return@awaitEachGesture
                         scope.launch {
-                            zoomableState.zoomTo(zoomFactor = initialMax, animationSpec = SnapSpec())
+                            zoomableState.zoomTo(
+                                zoomFactor = initialMax,
+                                animationSpec = spring(stiffness = 380f, dampingRatio = 0.8f),
+                            )
                         }
                     }
                 }

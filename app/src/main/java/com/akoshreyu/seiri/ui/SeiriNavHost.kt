@@ -158,6 +158,7 @@ fun SeiriNavHost(
                                 onSearch = { navController.navigate(searchRoute()) },
                                 onOpenSettings = { navController.navigate(SettingsRoute) },
                                 onOpenItem = { index, itemId, sortKey ->
+                                    revealed = null
                                     navController.navigate(ViewerRoute(AlbumSources.ALL, index, sort = sortKey, initialItemId = itemId))
                                 },
                             )
@@ -240,6 +241,7 @@ fun SeiriNavHost(
                                 navController.navigate(searchRoute(scope = route.albumKey, albumKey = route.albumKey))
                             },
                             onOpenItem = { index, itemId, sortKey ->
+                                revealed = null
                                 navController.navigate(ViewerRoute(route.albumKey, index, sort = sortKey, initialItemId = itemId))
                             },
                         )
@@ -257,6 +259,7 @@ fun SeiriNavHost(
                             revealed = revealed,
                             onBack = { navController.popBackStack() },
                             onOpenItem = { index, scopeKey, query, sortKey, itemId ->
+                                revealed = null
                                 navController.navigate(
                                     ViewerRoute(
                                         albumKey = scopeKey,
@@ -283,10 +286,12 @@ fun SeiriNavHost(
                             initialItemId = route.initialItemId,
                             onBack = { navController.popBackStack() },
                             onVisibleItem = { id ->
-                                revealed = if (route.fromSearch) {
-                                    SearchScope.revealKey(route.albumKey, route.query, route.sort) to id
-                                } else {
-                                    route.albumKey to id
+                                if (id != route.initialItemId) {
+                                    revealed = if (route.fromSearch) {
+                                        SearchScope.revealKey(route.albumKey, route.query, route.sort) to id
+                                    } else {
+                                        route.albumKey to id
+                                    }
                                 }
                             },
                             onSearchTag = { category, name, everywhere ->
