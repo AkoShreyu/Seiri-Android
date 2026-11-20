@@ -157,8 +157,8 @@ fun SeiriNavHost(
                                 revealItemId = revealed?.takeIf { it.first == AlbumSources.ALL }?.second,
                                 onSearch = { navController.navigate(searchRoute()) },
                                 onOpenSettings = { navController.navigate(SettingsRoute) },
-                                onOpenItem = { index, itemId ->
-                                    navController.navigate(ViewerRoute(AlbumSources.ALL, index, initialItemId = itemId))
+                                onOpenItem = { index, itemId, sortKey ->
+                                    navController.navigate(ViewerRoute(AlbumSources.ALL, index, sort = sortKey, initialItemId = itemId))
                                 },
                             )
                         }
@@ -225,6 +225,7 @@ fun SeiriNavHost(
                         SettingsScreen(
                             onBack = { navController.popBackStack() },
                             onOpenHiddenFolders = { navController.navigate(HiddenFoldersRoute) },
+                            onOpenPinEditor = { navController.navigate(CollectionsTabRoute) },
                         )
                     }
                 }
@@ -238,8 +239,8 @@ fun SeiriNavHost(
                             onSearch = {
                                 navController.navigate(searchRoute(scope = route.albumKey, albumKey = route.albumKey))
                             },
-                            onOpenItem = { index, itemId ->
-                                navController.navigate(ViewerRoute(route.albumKey, index, initialItemId = itemId))
+                            onOpenItem = { index, itemId, sortKey ->
+                                navController.navigate(ViewerRoute(route.albumKey, index, sort = sortKey, initialItemId = itemId))
                             },
                         )
                     }
@@ -279,6 +280,7 @@ fun SeiriNavHost(
                             fromSearch = route.fromSearch,
                             query = route.query,
                             sort = route.sort,
+                            initialItemId = route.initialItemId,
                             onBack = { navController.popBackStack() },
                             onVisibleItem = { id ->
                                 revealed = if (route.fromSearch) {

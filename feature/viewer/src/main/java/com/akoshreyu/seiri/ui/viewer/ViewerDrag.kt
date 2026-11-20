@@ -21,6 +21,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -55,10 +56,12 @@ internal val LocalBakeDismissPose = compositionLocalOf { false }
 private const val MODE_NONE = 0
 private const val MODE_DISMISS = 1
 private const val MODE_INFO = 2
+private const val MODE_PINCH = 3
 
 /**
  * One-finger drag down at fit dismisses. A drag within 30° of straight up opens info.
- * A second finger and a mouse pointer are ignored. Horizontal drags are left for the pager.
+ * Two-finger pinch-in at fit dismisses back into the grid.
+ * A mouse pointer is ignored. Horizontal drags are left for the pager.
  */
 @Composable
 internal fun Modifier.filmstripGesture(
@@ -91,20 +94,62 @@ internal fun Modifier.filmstripGesture(
             var mode = MODE_NONE
             var dx = 0f
             var dy = 0f
+            var initialPinchDistance = 0f
+            var initialPinchCenter = Offset.Zero
+            var currentPinchScale = 1f
             var pose = DismissPoseRest
             var closing = false
             try {
                 while (true) {
                     val event = awaitPointerEvent(PointerEventPass.Initial)
-                    if (event.changes.count { it.pressed } >= 2) {
+                    val pressedList = event.changes.filter { it.pressed }
+                    if (pressedList.size >= 2) {
                         if (mode == MODE_DISMISS) {
                             val start = pose
                             scope.launch {
                                 settleDismiss(start, dismissSettle(0f, 0f, screenHeightPx), poseSink.value)
                                 activeSink.value(false)
                             }
+                            return@awaitEachGesture
                         }
-                        return@awaitEachGesture
+                        if (mode == MODE_NONE || mode == MODE_PINCH) {
+                            val p1 = pressedList[0].position
+                            val p2 = pressedList[1].position
+                            val dist = hypot(p1.x - p2.x, p1.y - p2.y)
+                            val center = Offset((p1.x + p2.x) / 2f, (p1.y + p2.y) / 2f)
+                            if (mode == MODE_NONE) {
+                                if (initialPinchDistance <= 0f) {
+                                    initialPinchDistance = dist
+                                    initialPinchCenter = center
+                                } else {
+                                    val ratio = dist / initialPinchDistance
+                                    if (ratio < 0.92f) {
+                                        mode = MODE_PINCH
+                                        activeSink.value(true)
+                                        view.performHapticFeedback(HapticFeedbackConstants.TOGGLE_ON)
+                                    } else if (ratio > 1.08f) {
+                                        return@awaitEachGesture
+                                    }
+                                }
+                            }
+                            if (mode == MODE_PINCH && initialPinchDistance > 0f) {
+                                pressedList.forEach { it.consume() }
+                                currentPinchScale = (dist / initialPinchDistance).coerceIn(0.5f, 1f)
+                                val pinchDx = center.x - initialPinchCenter.x
+                                val pinchDy = center.y - initialPinchCenter.y
+                                val chromeAlpha = ((currentPinchScale - 0.7f) / 0.3f).coerceIn(0f, 1f)
+                                pose = DismissPose(
+                                    translationX = pinchDx,
+                                    translationY = pinchDy,
+                                    scale = currentPinchScale,
+                                    alpha = 1f,
+                                    chrome = chromeAlpha,
+                                )
+                                poseSink.value(pose)
+                            }
+                        }
+                    } else if (mode == MODE_PINCH) {
+                        break
                     }
                     val change = event.changes.fastFirstOrNull { it.id == down.id } ?: break
                     tracker.addPointerInputChange(change)
@@ -158,6 +203,30 @@ internal fun Modifier.filmstripGesture(
                             }
                         }
                     }
+                    MODE_PINCH -> {
+                        if (currentPinchScale < 0.88f) {
+                            closing = true
+                            closeSink.value()
+                        } else {
+                            val start = pose
+                            scope.launch {
+                                settleDismiss(
+                                    start,
+                                    DismissSettle(
+                                        dismiss = false,
+                                        easing = DismissEasing.FastOutSlowIn,
+                                        translationX = 0f,
+                                        translationY = 0f,
+                                        scale = 1f,
+                                        alpha = 1f,
+                                        chrome = 1f,
+                                    ),
+                                    poseSink.value,
+                                )
+                                activeSink.value(false)
+                            }
+                        }
+                    }
                     MODE_INFO -> {
                         if (openingDragAccepted(dx, dy, pastSlop = true, atFit = true, pointerCount = 1)) {
                             infoSink.value?.invoke()
@@ -165,7 +234,7 @@ internal fun Modifier.filmstripGesture(
                     }
                 }
             } catch (cancelled: CancellationException) {
-                if (mode == MODE_DISMISS && !closing) {
+                if ((mode == MODE_DISMISS || mode == MODE_PINCH) && !closing) {
                     poseSink.value(DismissPoseRest)
                     activeSink.value(false)
                 }

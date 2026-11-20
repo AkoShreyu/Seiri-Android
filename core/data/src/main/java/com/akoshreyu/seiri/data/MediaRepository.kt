@@ -608,13 +608,21 @@ class MediaRepository(
         return lexicon
     }
 
+    private val itemSeedCache = java.util.concurrent.ConcurrentHashMap<Long, MediaItem>()
+
+    fun seedItem(item: MediaItem) {
+        itemSeedCache[item.id] = item
+    }
+
+    fun cachedItem(id: Long): MediaItem? = itemSeedCache[id]
+
     suspend fun loadAlbum(albumKey: String, sort: SearchSort = SearchSort.Newest): List<MediaItem> =
         kotlinx.coroutines.withContext(Dispatchers.IO) {
             mediaStore.listAlbum(albumKey, snapshot().hidden, sort)
         }
 
-    suspend fun item(id: Long): MediaItem? = kotlinx.coroutines.withContext(Dispatchers.IO) {
-        database.library().item(id)?.toMediaItem()
+    suspend fun item(id: Long): MediaItem? = itemSeedCache[id] ?: kotlinx.coroutines.withContext(Dispatchers.IO) {
+        database.library().item(id)?.toMediaItem()?.also { itemSeedCache[id] = it }
     }
 
     suspend fun loadSidecar(mediaPath: String): LoadedSidecar = editor.load(mediaPath)

@@ -169,7 +169,6 @@ fun AlbumSelectionBar(
     modifier: Modifier = Modifier,
     onRename: (() -> Unit)? = null,
 ) {
-    var menuOpen by remember { mutableStateOf(false) }
     TopAppBar(
         modifier = modifier,
         title = {
@@ -189,6 +188,15 @@ fun AlbumSelectionBar(
                     Icon(Icons.Filled.DriveFileRenameOutline, contentDescription = stringResource(R.string.action_rename))
                 }
             }
+            IconButton(onClick = onMove) {
+                Icon(Icons.AutoMirrored.Filled.DriveFileMove, contentDescription = stringResource(R.string.action_move))
+            }
+            IconButton(onClick = onCopy) {
+                Icon(Icons.Filled.FileCopy, contentDescription = stringResource(R.string.action_copy))
+            }
+            IconButton(onClick = onTrash) {
+                Icon(Icons.Filled.Delete, contentDescription = stringResource(R.string.action_trash))
+            }
             IconButton(onClick = onPin) {
                 Icon(
                     Icons.Filled.PushPin,
@@ -197,37 +205,6 @@ fun AlbumSelectionBar(
             }
             IconButton(onClick = onHide) {
                 Icon(Icons.Filled.VisibilityOff, contentDescription = stringResource(R.string.action_hide))
-            }
-            Box {
-                IconButton(onClick = { menuOpen = true }) {
-                    Icon(Icons.Filled.MoreVert, contentDescription = stringResource(R.string.action_more))
-                }
-                DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                    DropdownMenuItem(
-                        text = { Text(stringResource(R.string.action_move)) },
-                        leadingIcon = { Icon(Icons.AutoMirrored.Filled.DriveFileMove, null) },
-                        onClick = {
-                            menuOpen = false
-                            onMove()
-                        },
-                    )
-                    DropdownMenuItem(
-                        text = { Text(stringResource(R.string.action_copy)) },
-                        leadingIcon = { Icon(Icons.Filled.FileCopy, null) },
-                        onClick = {
-                            menuOpen = false
-                            onCopy()
-                        },
-                    )
-                    DropdownMenuItem(
-                        text = { Text(stringResource(R.string.action_trash)) },
-                        leadingIcon = { Icon(Icons.Filled.Delete, null) },
-                        onClick = {
-                            menuOpen = false
-                            onTrash()
-                        },
-                    )
-                }
             }
         },
     )

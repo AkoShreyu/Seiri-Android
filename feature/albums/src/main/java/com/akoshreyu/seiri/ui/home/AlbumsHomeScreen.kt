@@ -608,12 +608,12 @@ fun AlbumsHomeContent(
                             }
                         }
                         else -> {
-                            layout.deviceAlbums.chunked(2).forEach { row ->
+                            layout.deviceAlbums.chunked(3).forEach { row ->
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .padding(horizontal = 16.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 ) {
                                     row.forEach { album ->
                                         DeviceAlbumCard(
@@ -629,11 +629,11 @@ fun AlbumsHomeContent(
                                             modifier = Modifier.weight(1f),
                                         )
                                     }
-                                    if (row.size == 1) {
+                                    repeat(3 - row.size) {
                                         Spacer(Modifier.weight(1f))
                                     }
                                 }
-                                Spacer(Modifier.height(12.dp))
+                                Spacer(Modifier.height(10.dp))
                             }
                         }
                     }
@@ -644,9 +644,9 @@ fun AlbumsHomeContent(
 }
 
 private val PinnedCorner = 28.dp
-private val CoverCorner = 16.dp
-private val CoverHeight = 120.dp
-private val AlbumTextBlock = 80.dp
+private val CoverCorner = 14.dp
+private val CoverHeight = 104.dp
+private val AlbumTextBlock = 72.dp
 
 @Composable
 private fun IndexLine(state: AlbumsHomeUiState) {
@@ -779,7 +779,6 @@ private fun PinnedPill(
             modifier = Modifier
                 .padding(start = 10.dp)
                 .weight(1f),
-            fontFamily = Lora,
             fontWeight = FontWeight.Bold,
             style = MaterialTheme.typography.bodyMedium,
             maxLines = 1,
@@ -850,10 +849,9 @@ private fun DeviceAlbumCard(
         ) {
             Text(
                 text = album.name,
-                fontFamily = Lora,
-                fontSize = 15.sp,
-                fontWeight = FontWeight.Bold,
-                lineHeight = 20.sp,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Medium,
+                lineHeight = 17.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )

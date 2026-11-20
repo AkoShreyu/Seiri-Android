@@ -385,7 +385,7 @@ class AlbumViewModel(
 fun AlbumScreen(
     albumKey: String,
     onBack: () -> Unit,
-    onOpenItem: (Int, Long) -> Unit,
+    onOpenItem: (Int, Long, String) -> Unit,
     onSearch: () -> Unit,
     revealItemId: Long? = null,
     showBack: Boolean = true,
@@ -458,7 +458,7 @@ fun AlbumScreen(
         selection = selection,
         scrubTimes = scrubTimes,
         onBack = onBack,
-        onOpenItem = onOpenItem,
+        onOpenItem = { index, itemId -> onOpenItem(index, itemId, currentSort.key) },
         onSearch = onSearch,
         onLongPressItem = viewModel::longPressItem,
         onDrag = viewModel::dragTo,
@@ -821,10 +821,11 @@ private fun AlbumPagesGrid(
         emptyList()
     }
     val spans = when (grouping) {
-        AlbumGrouping.None -> emptyList()
+        AlbumGrouping.None -> if (pageCount > 0) listOf(SectionSpan(bucket = null, start = 0, endExclusive = pageCount)) else emptyList()
         AlbumGrouping.Month -> monthSpans
         AlbumGrouping.Day -> if (shown == GridZoomLevel.Month) monthSpans else daySpans
     }
+    val headerGrain = if (grouping == AlbumGrouping.Month || shown == GridZoomLevel.Month) SectionGrain.Month else SectionGrain.Day
     val aspects = if (comfortable || trackingPinch) {
         remember(snapshot) {
             List(pageCount) { index ->
@@ -923,10 +924,18 @@ private fun AlbumPagesGrid(
         }
         .gridLevelPinch(
             enabled = fixedColumns == null,
-            canGoLarger = gridLevelNeighbour(shown, towardLarger = true) != null,
+            canGoLarger = shown != GridZoomLevel.Comfortable || pages.itemCount > 0,
             canGoSmaller = gridLevelNeighbour(shown, towardLarger = false) != null,
             onFrame = { frame = it },
             onCommit = { larger ->
+                if (larger && shown == GridZoomLevel.Comfortable) {
+                    val index = anchorIndex()
+                    val item = index?.let { pages.peek(it) }
+                    if (index != null && item != null) {
+                        onOpenItem(index, item.id)
+                    }
+                    return@gridLevelPinch
+                }
                 val next = gridLevelNeighbour(shown, larger) ?: return@gridLevelPinch
                 val index = anchorIndex()
                 if (index != null) {
@@ -981,9 +990,9 @@ private fun AlbumPagesGrid(
                 .fillMaxSize()
                 .graphicsLayer {
                     val scale = if (drawn.active && drawn.scale > 0f) {
-                        drawn.scale
+                        drawn.scale.coerceIn(0.75f, 1.35f)
                     } else if (drawn.progress <= 0.001f) {
-                        drawn.rubber
+                        drawn.rubber.coerceIn(0.85f, 1.15f)
                     } else {
                         1f
                     }
@@ -1018,7 +1027,7 @@ private fun AlbumPagesGrid(
                                 span = spans[slot.section],
                                 snapshot = snapshot,
                                 today = today,
-                                grain = sectionGrain(shown),
+                                grain = headerGrain,
                                 selection = selection,
                                 onSelectSection = onSelectSection,
                             )
@@ -1044,6 +1053,7 @@ private fun AlbumPagesGrid(
                                             selection,
                                             onOpenItem,
                                             onToggleItem,
+                                            onLongPressItem,
                                             square = false,
                                             showUntagged = showUntagged,
                                             showCountBadges = showCountBadges,
@@ -1081,7 +1091,7 @@ private fun AlbumPagesGrid(
                                 span = spans[slot.section],
                                 snapshot = snapshot,
                                 today = today,
-                                grain = sectionGrain(shown),
+                                grain = headerGrain,
                                 selection = selection,
                                 onSelectSection = onSelectSection,
                             )
@@ -1092,6 +1102,7 @@ private fun AlbumPagesGrid(
                                 selection = selection,
                                 onOpenItem = onOpenItem,
                                 onToggleItem = onToggleItem,
+                                onLongPressItem = onLongPressItem,
                                 square = true,
                                 showUntagged = showUntagged,
                                 showCountBadges = showCountBadges,
@@ -1109,7 +1120,7 @@ private fun AlbumPagesGrid(
             scrolling = if (comfortable) listState.isScrollInProgress else gridState.isScrollInProgress,
             viewportHeight = viewportHeight,
             today = today,
-            grain = sectionGrain(shown),
+            grain = headerGrain,
             scrubTimes = scrubTimes,
             zone = zone,
             onScrub = { media ->
@@ -1275,6 +1286,7 @@ private fun PagingCell(
     selection: ItemSelection,
     onOpenItem: (Int, Long) -> Unit,
     onToggleItem: (Long) -> Unit,
+    onLongPressItem: (Long) -> Unit,
     square: Boolean,
     clicksEnabled: Boolean = true,
     showUntagged: Boolean = false,
@@ -1289,14 +1301,21 @@ private fun PagingCell(
         return
     }
     val badge = badges[item.id]
+    val graph = LocalSeiriGraph.current
     MediaGridCell(
         item = item,
         square = square,
         selectionActive = selection.active,
         clicksEnabled = clicksEnabled,
         onClick = {
-            if (selection.active) onToggleItem(item.id) else onOpenItem(index, item.id)
+            if (selection.active) {
+                onToggleItem(item.id)
+            } else {
+                graph.repository.seedItem(item)
+                onOpenItem(index, item.id)
+            }
         },
+        onLongClick = { onLongPressItem(item.id) },
         selected = item.id in selection.ids,
         thumbnail = { thumb, itemModifier ->
             MediaThumbnail(
@@ -1409,11 +1428,12 @@ private fun LibraryTopBar(
         ),
         title = {
             if (title.isNotEmpty()) {
+                val isBrand = title == stringResource(UiR.string.app_display_name)
                 Text(
                     text = title,
-                    fontFamily = if (onBack == null) Lora else null,
-                    fontWeight = if (onBack == null) FontWeight.Bold else FontWeight.Medium,
-                    fontSize = if (onBack == null) 24.sp else 20.sp,
+                    fontFamily = if (isBrand || onBack != null) Lora else null,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = if (isBrand) 24.sp else 20.sp,
                     lineHeight = 28.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,

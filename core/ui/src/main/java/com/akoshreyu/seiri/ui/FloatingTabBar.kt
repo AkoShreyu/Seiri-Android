@@ -10,7 +10,10 @@
 package com.akoshreyu.seiri.ui
 
 import android.view.HapticFeedbackConstants
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -317,6 +320,8 @@ private fun TabButton(
     } else {
         MaterialTheme.colorScheme.onSurfaceVariant
     }
+    val animatedBackground by animateColorAsState(background, spring(dampingRatio = 0.8f, stiffness = 380f), label = "tabBg")
+    val animatedContent by animateColorAsState(content, spring(dampingRatio = 0.8f, stiffness = 380f), label = "tabContent")
     val margin = if (iconOnly) 0.dp else FloatingTabMetrics.TabMarginDp.dp
     val startPad = when {
         iconOnly -> FloatingTabMetrics.IconOnlyPaddingDp.dp
@@ -336,7 +341,8 @@ private fun TabButton(
             .padding(horizontal = margin)
             .height(FloatingTabMetrics.TabHeightDp.dp)
             .clip(shape)
-            .background(background)
+            .background(animatedBackground)
+            .animateContentSize(spring(dampingRatio = 0.8f, stiffness = 380f))
             .clickable(enabled = enabled, role = Role.Tab, onClick = { onSelect(tab) })
             .semantics {
                 this.role = Role.Tab
@@ -351,7 +357,7 @@ private fun TabButton(
             Icon(
                 imageVector = if (selected) selectedIcon else icon,
                 contentDescription = null,
-                tint = content,
+                tint = animatedContent,
                 modifier = Modifier.size(20.dp),
             )
         }
@@ -361,7 +367,7 @@ private fun TabButton(
         if (showLabel) {
             Text(
                 text = label,
-                color = content,
+                color = animatedContent,
                 fontSize = fontSize,
                 fontWeight = FontWeight.Medium,
                 lineHeight = fontSize,

@@ -163,6 +163,11 @@ class SearchViewModel(
 
     fun commitDraft() = publish(SearchInput.enter(state.value, lexicon.value, zone))
 
+    fun applyQuery(query: String) {
+        val chips = SearchGrammar.chipsFrom(query, lexicon.value, zone)
+        publish(state.value.copy(chips = chips, draft = ""))
+    }
+
     fun backspace() = publish(SearchInput.backspace(state.value))
 
     fun pickSuggestion(name: String, category: String) =

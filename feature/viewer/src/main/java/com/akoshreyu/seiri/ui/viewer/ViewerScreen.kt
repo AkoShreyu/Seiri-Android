@@ -18,6 +18,8 @@ import android.view.View
 import android.view.WindowManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -127,7 +129,7 @@ internal data class TagUndo(
 class ViewerViewModel(
     private val repository: MediaRepository,
     private val albumKey: String,
-    val initialIndex: Int,
+    var initialIndex: Int,
     private val fromSearch: Boolean,
     private val query: String,
     private val sortKey: String,
@@ -143,11 +145,14 @@ class ViewerViewModel(
     val actionPrompts = actions.prompts
 
     init {
-        if (initialItemId > 0L) {
+        val seed = if (initialItemId > 0L) repository.cachedItem(initialItemId) else null
+        if (seed != null) {
+            _uiState.value = ViewerUiState(loading = true, items = listOf(seed))
+        } else if (initialItemId > 0L) {
             viewModelScope.launch {
-                val seed = repository.item(initialItemId)
-                if (seed != null && _uiState.value.items.isEmpty()) {
-                    _uiState.value = ViewerUiState(loading = true, items = listOf(seed))
+                val dbItem = repository.item(initialItemId)
+                if (dbItem != null && _uiState.value.items.isEmpty()) {
+                    _uiState.value = ViewerUiState(loading = true, items = listOf(dbItem))
                 }
             }
         }
@@ -162,12 +167,16 @@ class ViewerViewModel(
         val sort = SearchSort.fromKey(sortKey)
         val scope = SearchScope.fromKey(albumKey)
         val items = if (viewerListSource(fromSearch, query, sort, scope)) {
-            repository.loadAlbum(albumKey, if (fromSearch) sort else SearchSort.Newest)
+            repository.loadAlbum(albumKey, sort)
         } else {
             val words = repository.searchLexicon()
             val chips = SearchGrammar.chipsFrom(query, words, ZoneId.systemDefault())
             val bound = repository.bindSearch(chips, scope, sort)
             if (bound == null) emptyList() else repository.loadSearch(bound)
+        }
+        if (initialItemId > 0L) {
+            val match = items.indexOfFirst { it.id == initialItemId }
+            if (match >= 0) initialIndex = match
         }
         _uiState.value = ViewerUiState(loading = false, items = items)
     }
@@ -250,6 +259,7 @@ fun ViewerScreen(
     var confirmTrashOpen by remember { mutableStateOf(false) }
     val confirmTrash by graph.preferences.confirmTrash.collectAsStateWithLifecycle(false)
     val videoMuted by graph.preferences.videoMuted.collectAsStateWithLifecycle(false)
+    val quickActions by graph.preferences.viewerQuickActions.collectAsStateWithLifecycle(listOf("share", "favorite", "delete", "copy"))
     var restoreGeneration by remember { mutableIntStateOf(0) }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -319,6 +329,8 @@ fun ViewerScreen(
         onToggleChrome = { chromeVisible = !chromeVisible },
         onPlaybackEnded = { chromeVisible = true },
         onBack = onBack,
+        isInfoOpen = infoItem != null,
+        quickActions = quickActions,
         onPageItem = { page ->
             current = page
             onVisibleItem(page.id)
@@ -346,6 +358,51 @@ fun ViewerScreen(
         moreMenu = {
             val item = current
             DropdownMenu(expanded = menuOpen && item != null, onDismissRequest = { menuOpen = false }) {
+                if ("share" !in quickActions) {
+                    DropdownMenuItem(
+                        text = { Text(stringResource(UiR.string.action_share)) },
+                        onClick = {
+                            menuOpen = false
+                            item?.let { viewModel.share(it.id) }
+                        },
+                    )
+                }
+                if ("favorite" !in quickActions) {
+                    DropdownMenuItem(
+                        text = { Text(stringResource(UiR.string.action_favourite)) },
+                        onClick = {
+                            menuOpen = false
+                            item?.let { viewModel.favourite(it.id) }
+                        },
+                    )
+                }
+                if ("delete" !in quickActions) {
+                    DropdownMenuItem(
+                        text = { Text(stringResource(UiR.string.action_delete)) },
+                        onClick = {
+                            menuOpen = false
+                            item?.let {
+                                if (trashNeedsConfirm(confirmTrash, restoring = it.isTrashed)) {
+                                    confirmTrashOpen = true
+                                } else {
+                                    viewModel.trash(it.id, trashed = !it.isTrashed)
+                                }
+                            }
+                        },
+                    )
+                }
+                if ("copy" !in quickActions && item?.isVideo != true) {
+                    DropdownMenuItem(
+                        text = { Text(stringResource(UiR.string.action_copy)) },
+                        onClick = {
+                            menuOpen = false
+                            item?.let {
+                                ClipboardCopy.copyMedia(context, it)
+                                scope.launch { snackbarHostState.showSnackbar(copiedMessage) }
+                            }
+                        },
+                    )
+                }
                 DropdownMenuItem(
                     text = { Text(stringResource(UiR.string.action_move)) },
                     onClick = {
@@ -445,7 +502,7 @@ private fun ViewerSnackbarAboveSheet(hostState: SnackbarHostState) {
     }
 }
 
-private fun View.findDialogWindow(): android.view.Window? {
+internal fun View.findDialogWindow(): android.view.Window? {
     var current: View? = this
     while (current != null) {
         if (current is DialogWindowProvider) return current.window
@@ -486,6 +543,8 @@ fun ViewerContent(
     onPlaybackEnded: () -> Unit = {},
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
+    isInfoOpen: Boolean = false,
+    quickActions: List<String> = listOf("share", "favorite", "delete", "copy"),
     onPageItem: (MediaItem) -> Unit = {},
     videoMuted: Boolean = false,
     onToggleMute: (Boolean) -> Unit = {},
@@ -543,7 +602,18 @@ fun ViewerContent(
     val player = rememberViewerPlayer()
     BindViewerPlayback(player, pageItem, pageSettled, videoMuted)
     val inPip = rememberViewerPictureInPicture(player, pageItem, pageSettled)
-    val showChrome = chromeVisible && !inPip
+    val showChrome = chromeVisible && !inPip && !isInfoOpen
+    var screenHeightPx by remember { mutableFloatStateOf(0f) }
+    val infoOffsetY by animateFloatAsState(
+        targetValue = if (isInfoOpen) -screenHeightPx * 0.22f else 0f,
+        animationSpec = spring(dampingRatio = 0.8f, stiffness = 380f),
+        label = "infoOffset",
+    )
+    val infoScale by animateFloatAsState(
+        targetValue = if (isInfoOpen) 0.84f else 1f,
+        animationSpec = spring(dampingRatio = 0.8f, stiffness = 380f),
+        label = "infoScale",
+    )
     var userZoom by remember { mutableFloatStateOf(1f) }
     LaunchedEffect(pagerState.currentPage) { userZoom = 1f }
     val atFit = isAtFit(userZoom)
@@ -558,7 +628,6 @@ fun ViewerContent(
         withFrameNanos { }
         onBack()
     }
-    var screenHeightPx by remember { mutableFloatStateOf(0f) }
     val playing = rememberPlaying(player)
     val playbackEnded = rememberPlaybackEnded(player)
     LaunchedEffect(playbackEnded, pageItem.id) {
@@ -600,6 +669,7 @@ fun ViewerContent(
                 LocalDismissPose provides dismissPose,
                 LocalBakeDismissPose provides closeHandoff,
             ) {
+                val hasTransform = layerPose != DismissPoseRest || infoScale < 0.999f || kotlin.math.abs(infoOffsetY) > 0.5f
                 HorizontalPager(
                     state = pagerState,
                     pageSpacing = ViewerMotion.PAGE_GAP_DP.dp,
@@ -608,14 +678,14 @@ fun ViewerContent(
                     modifier = Modifier
                         .fillMaxSize()
                         .then(
-                            if (layerPose == DismissPoseRest) {
+                            if (!hasTransform) {
                                 Modifier
                             } else {
                                 Modifier.graphicsLayer {
-                                    scaleX = layerPose.scale
-                                    scaleY = layerPose.scale
+                                    scaleX = layerPose.scale * infoScale
+                                    scaleY = layerPose.scale * infoScale
                                     translationX = layerPose.translationX
-                                    translationY = layerPose.translationY
+                                    translationY = layerPose.translationY + infoOffsetY
                                     alpha = layerPose.alpha
                                 }
                             },
@@ -656,6 +726,7 @@ fun ViewerContent(
                     }
                     ViewerBottomBar(
                         item = pageItem,
+                        quickActions = quickActions,
                         onShare = { onShare(pageItem.id) },
                         onFavorite = { onFavourite(pageItem.id) },
                         onDelete = { onDelete(pageItem) },
@@ -672,6 +743,7 @@ fun ViewerContent(
 @Composable
 private fun ViewerBottomBar(
     item: MediaItem,
+    quickActions: List<String>,
     onShare: () -> Unit,
     onFavorite: () -> Unit,
     onDelete: () -> Unit,
@@ -691,28 +763,34 @@ private fun ViewerBottomBar(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            IconButton(onClick = onShare) {
-                Icon(
-                    Icons.Outlined.Share,
-                    contentDescription = stringResource(UiR.string.action_share),
-                    tint = Color.White,
-                )
+            if ("share" in quickActions) {
+                IconButton(onClick = onShare) {
+                    Icon(
+                        Icons.Outlined.Share,
+                        contentDescription = stringResource(UiR.string.action_share),
+                        tint = Color.White,
+                    )
+                }
             }
-            IconButton(onClick = onFavorite) {
-                Icon(
-                    if (item.isFavorite) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
-                    contentDescription = stringResource(UiR.string.action_favourite),
-                    tint = if (item.isFavorite) Color(0xFFFF5252) else Color.White,
-                )
+            if ("favorite" in quickActions) {
+                IconButton(onClick = onFavorite) {
+                    Icon(
+                        if (item.isFavorite) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
+                        contentDescription = stringResource(UiR.string.action_favourite),
+                        tint = if (item.isFavorite) Color(0xFFFF5252) else Color.White,
+                    )
+                }
             }
-            IconButton(onClick = onDelete) {
-                Icon(
-                    Icons.Outlined.Delete,
-                    contentDescription = stringResource(UiR.string.action_delete),
-                    tint = Color.White,
-                )
+            if ("delete" in quickActions) {
+                IconButton(onClick = onDelete) {
+                    Icon(
+                        Icons.Outlined.Delete,
+                        contentDescription = stringResource(UiR.string.action_delete),
+                        tint = Color.White,
+                    )
+                }
             }
-            if (!item.isVideo) {
+            if ("copy" in quickActions && !item.isVideo) {
                 IconButton(onClick = onCopy) {
                     Icon(
                         Icons.Outlined.ContentCopy,

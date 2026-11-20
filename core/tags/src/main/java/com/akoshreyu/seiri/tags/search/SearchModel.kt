@@ -174,6 +174,8 @@ enum class SearchSort {
     Rating,
     ;
 
+    val key: String get() = keyOf(this)
+
     /** Tag count and rating are not on the MediaStore album query. */
     val usesRoomIndex: Boolean
         get() = this == TagCount || this == Rating

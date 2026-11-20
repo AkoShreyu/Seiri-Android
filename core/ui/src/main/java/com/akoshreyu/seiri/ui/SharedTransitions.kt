@@ -15,12 +15,14 @@ import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.animation.core.Easing
 import androidx.compose.animation.core.FiniteAnimationSpec
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.layout.ContentScale
 
 /** Keys shared by the home album cover, the album header, the grid thumbnail, and the viewer. */
@@ -68,6 +70,12 @@ object SeiriShare {
     val AlbumPopFadeSpec: FiniteAnimationSpec<Float> = tween(
         durationMillis = MOTION_MILLIS,
         easing = AlbumPopFadeEasing,
+    )
+
+    /** Material 3 Expressive motion physics: low-bouncy spatial spring for fluid bounds transforms. */
+    val ExpressiveBoundsSpec: FiniteAnimationSpec<Rect> = spring(
+        dampingRatio = 0.8f,
+        stiffness = 380f,
     )
 
     fun media(id: Long): String = "media:$id"

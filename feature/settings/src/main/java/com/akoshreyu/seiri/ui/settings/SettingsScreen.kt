@@ -126,6 +126,10 @@ class SettingsViewModel(private val preferences: UserPreferences) : ViewModel() 
         viewModelScope.launch { preferences.setSearchSaveHistory(save) }
     }
 
+    fun clearSearchHistory() {
+        viewModelScope.launch { preferences.clearSearchHistory() }
+    }
+
     fun setVideoMuted(muted: Boolean) {
         viewModelScope.launch { preferences.setVideoMuted(muted) }
     }
@@ -166,6 +170,7 @@ class SettingsViewModel(private val preferences: UserPreferences) : ViewModel() 
 fun SettingsScreen(
     onBack: () -> Unit,
     onOpenHiddenFolders: () -> Unit = {},
+    onOpenPinEditor: () -> Unit = {},
 ) {
     val graph = LocalSeiriGraph.current
     val viewModel: SettingsViewModel = viewModel(factory = SettingsViewModel.factory(graph.preferences))
@@ -202,11 +207,13 @@ fun SettingsScreen(
         onTagDefaultSort = viewModel::setTagDefaultSort,
         onTagShowCounts = viewModel::setTagShowCounts,
         onSearchSaveHistory = viewModel::setSearchSaveHistory,
+        onClearSearchHistory = viewModel::clearSearchHistory,
         onVideoMuted = viewModel::setVideoMuted,
         onConfirmTrash = viewModel::setConfirmTrash,
         onShortcutHidden = viewModel::setShortcutHidden,
         onToggleViewerQuickAction = viewModel::toggleViewerQuickAction,
         onOpenHiddenFolders = onOpenHiddenFolders,
+        onOpenPinEditor = onOpenPinEditor,
         onBack = onBack,
     )
 }
@@ -233,11 +240,13 @@ fun SettingsContent(
     onTagDefaultSort: (String) -> Unit = {},
     onTagShowCounts: (Boolean) -> Unit = {},
     onSearchSaveHistory: (Boolean) -> Unit = {},
+    onClearSearchHistory: () -> Unit = {},
     onVideoMuted: (Boolean) -> Unit = {},
     onConfirmTrash: (Boolean) -> Unit = {},
     onShortcutHidden: (String, Boolean) -> Unit = { _, _ -> },
     onToggleViewerQuickAction: (String) -> Unit = {},
     onOpenHiddenFolders: () -> Unit = {},
+    onOpenPinEditor: () -> Unit = {},
     onBack: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
@@ -299,10 +308,13 @@ fun SettingsContent(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         val spacings = listOf(
+                            0 to "None (0dp)",
                             1 to "Tight (1dp)",
+                            2 to "Compact (2dp)",
                             3 to "Default (3dp)",
+                            4 to "Medium (4dp)",
                             6 to "Comfortable (6dp)",
-                            10 to "Spacious (10dp)",
+                            8 to "Spacious (8dp)",
                         )
                         spacings.forEach { (dp, label) ->
                             FilterChip(
@@ -361,6 +373,20 @@ fun SettingsContent(
             }
 
             item { SettingsSection(stringResource(R.string.settings_section_collections)) }
+            item {
+                ListItem(
+                    headlineContent = { Text(stringResource(R.string.settings_edit_pins)) },
+                    supportingContent = { Text(stringResource(R.string.settings_edit_pins_detail)) },
+                    trailingContent = {
+                        Icon(
+                            Icons.AutoMirrored.Filled.ArrowForward,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    },
+                    modifier = Modifier.clickable(onClick = onOpenPinEditor),
+                )
+            }
             item {
                 ListItem(
                     headlineContent = { Text(stringResource(R.string.settings_hidden_folders)) },
@@ -428,6 +454,13 @@ fun SettingsContent(
                     supporting = stringResource(R.string.settings_search_save_history_detail),
                     checked = searchSaveHistory,
                     onCheckedChange = onSearchSaveHistory,
+                )
+            }
+            item {
+                ListItem(
+                    headlineContent = { Text(stringResource(R.string.settings_clear_search_history)) },
+                    supportingContent = { Text(stringResource(R.string.settings_clear_search_history_detail)) },
+                    modifier = Modifier.clickable { onClearSearchHistory() },
                 )
             }
 

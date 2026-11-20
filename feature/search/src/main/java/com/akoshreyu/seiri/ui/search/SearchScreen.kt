@@ -36,6 +36,7 @@ import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.AssistChipDefaults
+import androidx.compose.material3.SuggestionChip
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -198,6 +199,18 @@ fun SearchScreen(
         ?: editor.chips.filterIsInstance<SearchChip.Invalid>().firstOrNull()?.reason
     val runnable = blocking == null && editor.chips.isNotEmpty()
     val liveKey = SearchScope.revealKey(SearchScope.keyOf(scope), viewModel.canonicalQuery(), SearchSort.keyOf(sort))
+    val recentSearches by graph.preferences.searchHistory.collectAsStateWithLifecycle(emptyList())
+    val saveHistory by graph.preferences.searchSaveHistory.collectAsStateWithLifecycle(true)
+    val showUntagged by graph.preferences.showUntaggedCounts.collectAsStateWithLifecycle(false)
+    val showCountBadges by graph.preferences.showTagCountBadges.collectAsStateWithLifecycle(false)
+
+    LaunchedEffect(editor.chips) {
+        if (saveHistory && runnable) {
+            val q = viewModel.canonicalQuery()
+            if (q.isNotBlank()) graph.preferences.addSearchHistory(q)
+        }
+    }
+
     SearchContent(
         editor = editor,
         scope = scope,
@@ -255,6 +268,10 @@ fun SearchScreen(
         onOpenItem = { indexInGrid, itemId ->
             onOpenItem(indexInGrid, SearchScope.keyOf(scope), viewModel.canonicalQuery(), SearchSort.keyOf(sort), itemId)
         },
+        recentSearches = recentSearches,
+        onApplyHistory = viewModel::applyQuery,
+        showUntagged = showUntagged,
+        showCountBadges = showCountBadges,
     )
 }
 
@@ -311,6 +328,10 @@ internal fun SearchContent(
     onShare: () -> Unit = {},
     onDrag: (List<Long>, Long) -> Unit = { _, _ -> },
     onDragEnd: () -> Unit = {},
+    recentSearches: List<String> = emptyList(),
+    onApplyHistory: (String) -> Unit = {},
+    showUntagged: Boolean = false,
+    showCountBadges: Boolean = false,
 ) {
     var filtersOpen by remember { mutableStateOf(false) }
     val albumScope = albumScopeOf(albumKey)
@@ -447,8 +468,36 @@ internal fun SearchContent(
                 blocking != null -> Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
                     Text(blocking, style = MaterialTheme.typography.bodyLarge)
                 }
-                !runnable -> Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
-                    Text(stringResource(R.string.search_prompt), style = MaterialTheme.typography.bodyLarge)
+                !runnable -> {
+                    if (recentSearches.isNotEmpty()) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(16.dp),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.recent_searches),
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.padding(bottom = 8.dp),
+                            )
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                recentSearches.forEach { query ->
+                                    SuggestionChip(
+                                        onClick = { onApplyHistory(query) },
+                                        label = { Text(query) },
+                                    )
+                                }
+                            }
+                        }
+                    } else {
+                        Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+                            Text(stringResource(R.string.search_prompt), style = MaterialTheme.typography.bodyLarge)
+                        }
+                    }
                 }
                 pages == null -> Unit
                 pages.itemCount == 0 && pages.loadState.refresh is LoadState.Loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -515,6 +564,8 @@ internal fun SearchContent(
                                     },
                                     badge = shown,
                                     showTags = shown != null,
+                                    showUntaggedStatus = showUntagged,
+                                    showCountBadge = showCountBadges,
                                 )
                             }
                         }

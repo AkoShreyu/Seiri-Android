@@ -111,6 +111,12 @@ class UserPreferencesTest {
 
             preferences.setViewerQuickActions(listOf("share", "copy"))
             assertEquals(listOf("share", "copy"), preferences.viewerQuickActions.first())
+
+            preferences.addSearchHistory("landscape")
+            preferences.addSearchHistory("anime")
+            assertEquals(listOf("anime", "landscape"), preferences.searchHistory.first())
+            preferences.clearSearchHistory()
+            assertEquals(emptyList<String>(), preferences.searchHistory.first())
         } finally {
             directory.toFile().deleteRecursively()
         }

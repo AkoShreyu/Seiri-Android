@@ -37,4 +37,14 @@
     <string name="settings_video_muted_detail">Persist mute state across video playback and swiping.</string>
     <string name="settings_viewer_quick_actions">Bottom Bar Quick Actions</string>
     <string name="settings_viewer_quick_actions_detail">Select up to 4 quick action icons to show in the viewer toolbar.</string>
+    <string name="action_add_hidden">Add hidden folder</string>
+    <string name="dialog_add_hidden_title">Hide a folder</string>
+    <string name="dialog_add_hidden_search">Search folders or enter path</string>
+    <string name="dialog_add_hidden_hide">Hide</string>
+    <string name="dialog_no_matching_folders">No matching folders found</string>
+    <string name="settings_edit_pins">Manage pinned collections</string>
+    <string name="settings_edit_pins_detail">Reorder, pin, or unpin shortcuts, folders, and tags.</string>
+    <string name="settings_clear_search_history">Clear search history</string>
+    <string name="settings_clear_search_history_detail">Remove all saved search queries.</string>
+    <string name="settings_search_history_cleared">Search history cleared.</string>
 </resources>

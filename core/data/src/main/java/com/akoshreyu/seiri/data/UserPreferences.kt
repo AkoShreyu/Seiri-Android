@@ -89,6 +89,15 @@ class UserPreferences private constructor(
         dataStore.data.map { it[SEARCH_SAVE_HISTORY] ?: true }.distinctUntilChanged()
     }
 
+    val searchHistory: Flow<List<String>> by lazy {
+        dataStore.data.map { prefs ->
+            val raw = prefs[SEARCH_HISTORY]
+            if (raw.isNullOrBlank()) emptyList() else {
+                runCatching { json.decodeFromString(listSerializer, raw) }.getOrDefault(emptyList())
+            }
+        }.distinctUntilChanged()
+    }
+
     val themePalette: Flow<String> by lazy {
         dataStore.data.map { it[THEME_PALETTE] ?: "system" }.distinctUntilChanged()
     }
@@ -177,6 +186,27 @@ class UserPreferences private constructor(
         }
     }
 
+    suspend fun addSearchHistory(query: String) {
+        val trimmed = query.trim()
+        if (trimmed.isEmpty()) return
+        dataStore.edit { prefs ->
+            val raw = prefs[SEARCH_HISTORY]
+            val current = if (raw.isNullOrBlank()) mutableListOf() else {
+                runCatching { json.decodeFromString(listSerializer, raw).toMutableList() }.getOrDefault(mutableListOf())
+            }
+            current.remove(trimmed)
+            current.add(0, trimmed)
+            val trimmedList = current.take(20)
+            prefs[SEARCH_HISTORY] = json.encodeToString(listSerializer, trimmedList)
+        }
+    }
+
+    suspend fun clearSearchHistory() {
+        dataStore.edit { prefs ->
+            prefs.remove(SEARCH_HISTORY)
+        }
+    }
+
     suspend fun setThemePalette(palette: String) {
         dataStore.edit { prefs ->
             if (palette == "system") prefs.remove(THEME_PALETTE) else prefs[THEME_PALETTE] = palette
@@ -194,6 +224,10 @@ class UserPreferences private constructor(
         dataStore.edit { prefs ->
             if (clamped == GRID_CELL_DEFAULT_DP) prefs.remove(GRID_CELL_DP) else prefs[GRID_CELL_DP] = clamped
         }
+    }
+
+    val pinnedPaths: Flow<List<String>> by lazy {
+        dataStore.data.map { decodePinned(it[PINNED_KEY]) }.distinctUntilChanged()
     }
 
     /**
@@ -322,6 +356,7 @@ class UserPreferences private constructor(
         private val TAG_DEFAULT_SORT = stringPreferencesKey("tag_default_sort")
         private val TAG_SHOW_COUNTS = booleanPreferencesKey("tag_show_counts")
         private val SEARCH_SAVE_HISTORY = booleanPreferencesKey("search_save_history")
+        private val SEARCH_HISTORY = stringPreferencesKey("search_history")
         private val THEME_PALETTE = stringPreferencesKey("theme_palette")
         private val VIEWER_ACTIONS = stringPreferencesKey("viewer_quick_actions")
         private val HIDDEN_SHORTCUTS = stringSetPreferencesKey("hidden_shortcuts")
