@@ -42,24 +42,29 @@ class MediaStoreThumbFetcher(
         val uri = model.contentUri.toUri()
         val bitmap = runCatching {
             context.contentResolver.loadThumbnail(uri, Size(edge, edge), null)
-        }.getOrNull() ?: decodeBounded(edge)
+        }.getOrNull()
+            ?: runCatching { decodeBounded(edge) }.getOrNull()
+            ?: runCatching {
+                kotlinx.coroutines.delay(40)
+                context.contentResolver.loadThumbnail(uri, Size(edge, edge), null)
+            }.getOrNull()
         val image = bitmap ?: error("No thumbnail for ${model.contentUri}")
         ImageFetchResult(image.asImage(), isSampled = true, dataSource = DataSource.DISK)
     }
 
-    private fun decodeBounded(edge: Int): Bitmap? {
+    private fun decodeBounded(edge: Int): Bitmap? = runCatching {
         val uri = model.contentUri.toUri()
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         context.contentResolver.openInputStream(uri)?.use { stream ->
             BitmapFactory.decodeStream(stream, null, bounds)
         }
-        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@runCatching null
         val sample = sampleSize(bounds.outWidth, bounds.outHeight, edge)
         val decode = BitmapFactory.Options().apply { inSampleSize = sample }
-        return context.contentResolver.openInputStream(uri)?.use { stream ->
+        context.contentResolver.openInputStream(uri)?.use { stream ->
             BitmapFactory.decodeStream(stream, null, decode)
         }
-    }
+    }.getOrNull()
 
     class Factory(context: Context) : Fetcher.Factory<MediaStoreThumb> {
         private val appContext = context.applicationContext

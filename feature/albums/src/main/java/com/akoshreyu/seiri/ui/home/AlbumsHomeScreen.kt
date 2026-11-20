@@ -300,6 +300,7 @@ fun AlbumsHomeScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     var confirmTrashOpen by remember { mutableStateOf(false) }
     val confirmTrash by graph.preferences.confirmTrash.collectAsStateWithLifecycle(false)
+    val deviceAlbumsColumns by graph.preferences.deviceAlbumsColumns.collectAsStateWithLifecycle(2)
     LaunchedEffect(selection.active) { onSelectionActiveChange(selection.active) }
     DisposableEffect(Unit) {
         onDispose { onSelectionActiveChange(false) }
@@ -352,6 +353,7 @@ fun AlbumsHomeScreen(
         onSavePins = viewModel::setHomePins,
         onSearchTags = viewModel::searchPinTags,
         tagChoices = tagChoices,
+        deviceAlbumsColumns = deviceAlbumsColumns,
         contentBottomPadding = contentBottomPadding,
         snackbarHostState = snackbarHostState,
     )
@@ -381,6 +383,7 @@ fun AlbumsHomeContent(
     onSavePins: (List<HomePin>) -> Unit = {},
     onSearchTags: (String) -> Unit = {},
     tagChoices: List<HomePin.Tag> = emptyList(),
+    deviceAlbumsColumns: Int = 2,
     contentBottomPadding: Dp = 0.dp,
     snackbarHostState: SnackbarHostState? = null,
     modifier: Modifier = Modifier,
@@ -608,7 +611,8 @@ fun AlbumsHomeContent(
                             }
                         }
                         else -> {
-                            layout.deviceAlbums.chunked(3).forEach { row ->
+                            val cardHeight = if (deviceAlbumsColumns == 2) 136.dp else 104.dp
+                            layout.deviceAlbums.chunked(deviceAlbumsColumns).forEach { row ->
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -627,9 +631,10 @@ fun AlbumsHomeContent(
                                             thumbnail = thumbnail,
                                             shareKey = folderCardShareKey(album.path, shortcutKeys),
                                             modifier = Modifier.weight(1f),
+                                            coverHeight = cardHeight,
                                         )
                                     }
-                                    repeat(3 - row.size) {
+                                    repeat(deviceAlbumsColumns - row.size) {
                                         Spacer(Modifier.weight(1f))
                                     }
                                 }
@@ -812,6 +817,7 @@ private fun DeviceAlbumCard(
     thumbnail: @Composable (MediaItem, Modifier) -> Unit,
     shareKey: String?,
     modifier: Modifier = Modifier,
+    coverHeight: Dp = CoverHeight,
 ) {
     val shape = RoundedCornerShape(CoverCorner)
     Column(
@@ -826,7 +832,7 @@ private fun DeviceAlbumCard(
         Box(
             Modifier
                 .fillMaxWidth()
-                .height(CoverHeight)
+                .height(coverHeight)
                 .clip(shape),
         ) {
             thumbnail(

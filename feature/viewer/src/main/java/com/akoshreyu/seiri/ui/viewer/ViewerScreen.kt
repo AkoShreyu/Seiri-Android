@@ -605,14 +605,9 @@ fun ViewerContent(
     val showChrome = chromeVisible && !inPip && !isInfoOpen
     var screenHeightPx by remember { mutableFloatStateOf(0f) }
     val infoOffsetY by animateFloatAsState(
-        targetValue = if (isInfoOpen) -screenHeightPx * 0.22f else 0f,
+        targetValue = if (isInfoOpen) -screenHeightPx * 0.26f else 0f,
         animationSpec = spring(dampingRatio = 0.8f, stiffness = 380f),
         label = "infoOffset",
-    )
-    val infoScale by animateFloatAsState(
-        targetValue = if (isInfoOpen) 0.84f else 1f,
-        animationSpec = spring(dampingRatio = 0.8f, stiffness = 380f),
-        label = "infoScale",
     )
     var userZoom by remember { mutableFloatStateOf(1f) }
     LaunchedEffect(pagerState.currentPage) { userZoom = 1f }
@@ -669,7 +664,7 @@ fun ViewerContent(
                 LocalDismissPose provides dismissPose,
                 LocalBakeDismissPose provides closeHandoff,
             ) {
-                val hasTransform = layerPose != DismissPoseRest || infoScale < 0.999f || kotlin.math.abs(infoOffsetY) > 0.5f
+                val hasTransform = layerPose != DismissPoseRest || kotlin.math.abs(infoOffsetY) > 0.5f
                 HorizontalPager(
                     state = pagerState,
                     pageSpacing = ViewerMotion.PAGE_GAP_DP.dp,
@@ -682,8 +677,8 @@ fun ViewerContent(
                                 Modifier
                             } else {
                                 Modifier.graphicsLayer {
-                                    scaleX = layerPose.scale * infoScale
-                                    scaleY = layerPose.scale * infoScale
+                                    scaleX = layerPose.scale
+                                    scaleY = layerPose.scale
                                     translationX = layerPose.translationX
                                     translationY = layerPose.translationY + infoOffsetY
                                     alpha = layerPose.alpha

@@ -60,7 +60,7 @@ class AlbumPagingSource(
     }
 
     private companion object {
-        const val PAGE_SIZE = 60
+        const val PAGE_SIZE = 100
     }
 }
 

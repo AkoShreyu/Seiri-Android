@@ -173,48 +173,19 @@ fun FloatingTabBar(
                 vertical = FloatingTabMetrics.OuterVerticalDp.dp,
             )
             .fillMaxWidth(),
+        contentAlignment = Alignment.Center,
     ) {
-        SubcomposeLayout(Modifier.fillMaxWidth()) { constraints ->
-            val loose = Constraints(maxWidth = Constraints.Infinity)
-            fun measure(slot: String, mode: TabChromeMode, labelDp: Int) = subcompose(slot) {
-                TabBarRow(
-                    selected = selected,
-                    onSelect = onSelect,
-                    onSearch = onSearch,
-                    onSearchLongClick = onSearchLongClick,
-                    photos = photos,
-                    collections = collections,
-                    tags = tags,
-                    searchLabel = searchLabel,
-                    mode = mode,
-                    labelDp = labelDp,
-                    enabled = interactive,
-                )
-            }.first().measure(loose)
-
-            val expanded14 = measure("expanded14", TabChromeMode.Expanded, FloatingTabMetrics.LabelDp)
-            val expanded12 = measure("expanded12", TabChromeMode.Expanded, FloatingTabMetrics.LabelSmallDp)
-            val compact14 = measure("compact14", TabChromeMode.Compact, FloatingTabMetrics.LabelDp)
-            val compact12 = measure("compact12", TabChromeMode.Compact, FloatingTabMetrics.LabelSmallDp)
-            val iconOnly = measure("icon", TabChromeMode.IconOnly, FloatingTabMetrics.LabelDp)
-            val chrome = resolveTabChrome(
-                availablePx = constraints.maxWidth.toFloat(),
-                expanded14Px = expanded14.width.toFloat(),
-                expanded12Px = expanded12.width.toFloat(),
-                compact14Px = compact14.width.toFloat(),
-                compact12Px = compact12.width.toFloat(),
-                iconOnlyPx = iconOnly.width.toFloat(),
-            )
-            val chosen = when (chrome.mode) {
-                TabChromeMode.Expanded -> if (chrome.labelDp == FloatingTabMetrics.LabelDp) expanded14 else expanded12
-                TabChromeMode.Compact -> if (chrome.labelDp == FloatingTabMetrics.LabelDp) compact14 else compact12
-                TabChromeMode.IconOnly -> iconOnly
-            }
-            layout(constraints.maxWidth, chosen.height) {
-                val x = ((constraints.maxWidth - chosen.width) / 2).coerceAtLeast(0)
-                chosen.place(x, 0)
-            }
-        }
+        TabBarRow(
+            selected = selected,
+            onSelect = onSelect,
+            onSearch = onSearch,
+            onSearchLongClick = onSearchLongClick,
+            photos = photos,
+            collections = collections,
+            tags = tags,
+            searchLabel = searchLabel,
+            enabled = interactive,
+        )
     }
 }
 
@@ -228,8 +199,6 @@ private fun TabBarRow(
     collections: String,
     tags: String,
     searchLabel: String,
-    mode: TabChromeMode,
-    labelDp: Int,
     enabled: Boolean,
 ) {
     val view = LocalView.current
@@ -250,9 +219,9 @@ private fun TabBarRow(
                     .padding(FloatingTabMetrics.InnerPaddingDp.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                TabButton(SeiriTab.Photos, photos, Icons.Outlined.Photo, Icons.Filled.Photo, selected, onSelect, mode, labelDp, enabled)
-                TabButton(SeiriTab.Collections, collections, Icons.Outlined.Newspaper, Icons.Filled.Newspaper, selected, onSelect, mode, labelDp, enabled)
-                TabButton(SeiriTab.Tags, tags, Icons.Outlined.Tag, Icons.Filled.Tag, selected, onSelect, mode, labelDp, enabled)
+                TabButton(SeiriTab.Photos, photos, Icons.Outlined.Photo, Icons.Filled.Photo, selected, onSelect, enabled)
+                TabButton(SeiriTab.Collections, collections, Icons.Outlined.Newspaper, Icons.Filled.Newspaper, selected, onSelect, enabled)
+                TabButton(SeiriTab.Tags, tags, Icons.Outlined.Tag, Icons.Filled.Tag, selected, onSelect, enabled)
             }
         }
         Surface(
@@ -305,15 +274,10 @@ private fun TabButton(
     selectedIcon: ImageVector,
     selectedTab: SeiriTab,
     onSelect: (SeiriTab) -> Unit,
-    mode: TabChromeMode,
-    labelDp: Int,
     enabled: Boolean,
 ) {
     val selected = tab == selectedTab
-    val iconOnly = mode == TabChromeMode.IconOnly
-    val showIcon = iconOnly || (selected && mode != TabChromeMode.Compact)
-    val showLabel = !iconOnly
-    val shape = if (iconOnly) CircleShape else RoundedCornerShape(percent = 50)
+    val shape = RoundedCornerShape(percent = 50)
     val background = if (selected) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent
     val content = if (selected) {
         MaterialTheme.colorScheme.onSecondaryContainer
@@ -322,23 +286,8 @@ private fun TabButton(
     }
     val animatedBackground by animateColorAsState(background, spring(dampingRatio = 0.8f, stiffness = 380f), label = "tabBg")
     val animatedContent by animateColorAsState(content, spring(dampingRatio = 0.8f, stiffness = 380f), label = "tabContent")
-    val margin = if (iconOnly) 0.dp else FloatingTabMetrics.TabMarginDp.dp
-    val startPad = when {
-        iconOnly -> FloatingTabMetrics.IconOnlyPaddingDp.dp
-        mode == TabChromeMode.Compact -> FloatingTabMetrics.CompactPaddingDp.dp
-        selected -> 14.dp
-        else -> 16.dp
-    }
-    val endPad = when {
-        iconOnly -> FloatingTabMetrics.IconOnlyPaddingDp.dp
-        mode == TabChromeMode.Compact -> FloatingTabMetrics.CompactPaddingDp.dp
-        selected -> 16.dp
-        else -> 16.dp
-    }
-    val fontSize = with(LocalDensity.current) { labelDp.dp.toSp() }
     Row(
         modifier = Modifier
-            .padding(horizontal = margin)
             .height(FloatingTabMetrics.TabHeightDp.dp)
             .clip(shape)
             .background(animatedBackground)
@@ -347,33 +296,28 @@ private fun TabButton(
             .semantics {
                 this.role = Role.Tab
                 this.selected = selected
-                if (iconOnly) contentDescription = label
+                contentDescription = label
             }
-            .padding(start = startPad, end = endPad),
+            .padding(horizontal = if (selected) 16.dp else 14.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Center,
     ) {
-        if (showIcon) {
-            Icon(
-                imageVector = if (selected) selectedIcon else icon,
-                contentDescription = null,
-                tint = animatedContent,
-                modifier = Modifier.size(20.dp),
-            )
-        }
-        if (showIcon && showLabel) {
-            Box(Modifier.padding(start = 6.dp))
-        }
-        if (showLabel) {
+        Icon(
+            imageVector = if (selected) selectedIcon else icon,
+            contentDescription = null,
+            tint = animatedContent,
+            modifier = Modifier.size(22.dp),
+        )
+        if (selected) {
+            Box(Modifier.padding(start = 8.dp))
             Text(
                 text = label,
                 color = animatedContent,
-                fontSize = fontSize,
-                fontWeight = FontWeight.Medium,
-                lineHeight = fontSize,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
                 softWrap = false,
-                overflow = TextOverflow.Clip,
+                overflow = TextOverflow.Ellipsis,
             )
         }
     }

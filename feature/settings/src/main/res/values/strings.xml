@@ -21,6 +21,9 @@
     <string name="settings_tag_count_badges">Show tag count badges</string>
     <string name="settings_tag_count_badges_detail">Display tag count overlay on thumbnails.</string>
     <string name="settings_section_collections">Collections Tab</string>
+    <string name="settings_device_albums_columns">Device Albums Layout</string>
+    <string name="settings_device_albums_2_col">2 Columns (Default)</string>
+    <string name="settings_device_albums_3_col">3 Columns</string>
     <string name="settings_hidden_folders">Hidden folders</string>
     <string name="settings_hidden_folders_detail">View and manage hidden folders.</string>
     <string name="settings_section_tags">Tags Tab</string>

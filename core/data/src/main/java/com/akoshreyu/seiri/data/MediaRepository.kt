@@ -346,7 +346,7 @@ class MediaRepository(
                             pageSize = PAGE_SIZE,
                             // Two pages: the anchor page and the page above it (getRefreshKey).
                             initialLoadSize = PAGE_SIZE * 2,
-                            prefetchDistance = PAGE_SIZE / 2,
+                            prefetchDistance = PAGE_SIZE,
                             enablePlaceholders = true,
                         ),
                         pagingSourceFactory = factory,
@@ -952,7 +952,7 @@ class MediaRepository(
     private companion object {
         const val TAG = "SeiriMedia"
         const val REFRESH_DEBOUNCE_MS = 300L
-        const val PAGE_SIZE = 60
+        const val PAGE_SIZE = 100
     }
 }
 

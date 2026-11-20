@@ -64,6 +64,9 @@ class SettingsViewModel(private val preferences: UserPreferences) : ViewModel() 
     val gridSpacingDp: StateFlow<Int> = preferences.gridSpacingDp
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 3)
 
+    val deviceAlbumsColumns: StateFlow<Int> = preferences.deviceAlbumsColumns
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 2)
+
     val albumGrouping: StateFlow<String> = preferences.albumGrouping
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), "day")
 
@@ -100,6 +103,10 @@ class SettingsViewModel(private val preferences: UserPreferences) : ViewModel() 
 
     fun setGridSpacingDp(dp: Int) {
         viewModelScope.launch { preferences.setGridSpacingDp(dp) }
+    }
+
+    fun setDeviceAlbumsColumns(columns: Int) {
+        viewModelScope.launch { preferences.setDeviceAlbumsColumns(columns) }
     }
 
     fun setAlbumGrouping(grouping: String) {
@@ -176,6 +183,7 @@ fun SettingsScreen(
     val viewModel: SettingsViewModel = viewModel(factory = SettingsViewModel.factory(graph.preferences))
     val palette by viewModel.themePalette.collectAsStateWithLifecycle()
     val gridSpacing by viewModel.gridSpacingDp.collectAsStateWithLifecycle()
+    val deviceAlbumsColumns by viewModel.deviceAlbumsColumns.collectAsStateWithLifecycle()
     val albumGrouping by viewModel.albumGrouping.collectAsStateWithLifecycle()
     val showUntagged by viewModel.showUntaggedCounts.collectAsStateWithLifecycle()
     val showTagCountBadges by viewModel.showTagCountBadges.collectAsStateWithLifecycle()
@@ -189,6 +197,7 @@ fun SettingsScreen(
     SettingsContent(
         palette = palette,
         gridSpacingDp = gridSpacing,
+        deviceAlbumsColumns = deviceAlbumsColumns,
         albumGrouping = albumGrouping,
         showUntaggedCounts = showUntagged,
         showTagCountBadges = showTagCountBadges,
@@ -201,6 +210,7 @@ fun SettingsScreen(
         viewerQuickActions = viewerQuickActions,
         onThemePalette = viewModel::setThemePalette,
         onGridSpacingDp = viewModel::setGridSpacingDp,
+        onDeviceAlbumsColumns = viewModel::setDeviceAlbumsColumns,
         onAlbumGrouping = viewModel::setAlbumGrouping,
         onShowUntaggedCounts = viewModel::setShowUntaggedCounts,
         onShowTagCountBadges = viewModel::setShowTagCountBadges,
@@ -222,6 +232,7 @@ fun SettingsScreen(
 fun SettingsContent(
     palette: String,
     gridSpacingDp: Int,
+    deviceAlbumsColumns: Int = 2,
     albumGrouping: String = "day",
     showUntaggedCounts: Boolean = false,
     showTagCountBadges: Boolean = false,
@@ -234,6 +245,7 @@ fun SettingsContent(
     viewerQuickActions: List<String> = listOf("share", "favorite", "delete", "copy"),
     onThemePalette: (String) -> Unit = {},
     onGridSpacingDp: (Int) -> Unit = {},
+    onDeviceAlbumsColumns: (Int) -> Unit = {},
     onAlbumGrouping: (String) -> Unit = {},
     onShowUntaggedCounts: (Boolean) -> Unit = {},
     onShowTagCountBadges: (Boolean) -> Unit = {},
@@ -373,6 +385,32 @@ fun SettingsContent(
             }
 
             item { SettingsSection(stringResource(R.string.settings_section_collections)) }
+            item {
+                Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) {
+                    Text(
+                        text = stringResource(R.string.settings_device_albums_columns),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    androidx.compose.foundation.layout.Spacer(Modifier.padding(top = 8.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        val columnOptions = listOf(
+                            2 to stringResource(R.string.settings_device_albums_2_col),
+                            3 to stringResource(R.string.settings_device_albums_3_col),
+                        )
+                        columnOptions.forEach { (cols, label) ->
+                            FilterChip(
+                                selected = deviceAlbumsColumns == cols,
+                                onClick = { onDeviceAlbumsColumns(cols) },
+                                label = { Text(label) },
+                            )
+                        }
+                    }
+                }
+            }
             item {
                 ListItem(
                     headlineContent = { Text(stringResource(R.string.settings_edit_pins)) },

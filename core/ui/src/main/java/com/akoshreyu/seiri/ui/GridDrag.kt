@@ -43,6 +43,7 @@ fun Modifier.photoDragSelect(
     onLongPress: (Long) -> Unit,
     onMove: (Long) -> Unit,
     onEnd: () -> Unit,
+    selectionActive: Boolean = false,
 ): Modifier {
     val view = LocalView.current
     val itemSink = rememberUpdatedState(itemAt)
@@ -51,6 +52,7 @@ fun Modifier.photoDragSelect(
     val pressSink = rememberUpdatedState(onLongPress)
     val moveSink = rememberUpdatedState(onMove)
     val endSink = rememberUpdatedState(onEnd)
+    val selectionActiveSink = rememberUpdatedState(selectionActive)
     // Layout position of this node. A toolbar that pushes the grid down changes it
     // while the finger stays still; that shift must not become a drag delta.
     val layoutInRoot = remember { floatArrayOf(0f, 0f) }
@@ -109,9 +111,13 @@ fun Modifier.photoDragSelect(
                         pressSink.value(id)
                         return true
                     }
+                    val isActiveSelection = selectionActiveSink.value
                     while (true) {
                         // A finger held still sends no events, so the long-press fires on timeout.
                         val event = if (armed) {
+                            awaitPointerEvent(PointerEventPass.Initial)
+                        } else if (isActiveSelection) {
+                            // Selection is already active: respond immediately to pointer motion without waiting for long-press
                             awaitPointerEvent(PointerEventPass.Initial)
                         } else {
                             val left = (down.uptimeMillis + timeout - heldAt).coerceAtLeast(0L)
@@ -131,11 +137,17 @@ fun Modifier.photoDragSelect(
                         // Window movement. A layout shift moves local and root by opposite amounts.
                         val distance = (point - origin).getDistance()
                         if (!armed) {
-                            if (distance > slop) break
-                            held = change.position
-                            heldAt = change.uptimeMillis
-                            if (heldAt - down.uptimeMillis < timeout) continue
-                            if (!arm(point)) break
+                            if (isActiveSelection) {
+                                if (distance > slop) {
+                                    if (!arm(point)) break
+                                }
+                            } else {
+                                if (distance > slop) break
+                                held = change.position
+                                heldAt = change.uptimeMillis
+                                if (heldAt - down.uptimeMillis < timeout) continue
+                                if (!arm(point)) break
+                            }
                         }
                         change.consume()
                         last = point

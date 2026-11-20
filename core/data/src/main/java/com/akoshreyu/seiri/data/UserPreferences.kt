@@ -73,6 +73,10 @@ class UserPreferences private constructor(
         dataStore.data.map { it[GRID_SPACING_DP] ?: 3 }.distinctUntilChanged()
     }
 
+    val deviceAlbumsColumns: Flow<Int> by lazy {
+        dataStore.data.map { it[DEVICE_ALBUMS_COLUMNS] ?: 2 }.distinctUntilChanged()
+    }
+
     val albumGrouping: Flow<String> by lazy {
         dataStore.data.map { it[ALBUM_GROUPING] ?: "day" }.distinctUntilChanged()
     }
@@ -159,6 +163,12 @@ class UserPreferences private constructor(
     suspend fun setGridSpacingDp(dp: Int) {
         dataStore.edit { prefs ->
             if (dp == 3) prefs.remove(GRID_SPACING_DP) else prefs[GRID_SPACING_DP] = dp
+        }
+    }
+
+    suspend fun setDeviceAlbumsColumns(columns: Int) {
+        dataStore.edit { prefs ->
+            if (columns == 2) prefs.remove(DEVICE_ALBUMS_COLUMNS) else prefs[DEVICE_ALBUMS_COLUMNS] = columns.coerceIn(2, 3)
         }
     }
 
@@ -352,6 +362,7 @@ class UserPreferences private constructor(
         private val VIDEO_MUTED = booleanPreferencesKey("video_muted")
         private val SHOW_TAG_BADGES = booleanPreferencesKey("show_tag_count_badges")
         private val GRID_SPACING_DP = intPreferencesKey("grid_spacing_dp")
+        private val DEVICE_ALBUMS_COLUMNS = intPreferencesKey("device_albums_columns")
         private val ALBUM_GROUPING = stringPreferencesKey("album_grouping")
         private val TAG_DEFAULT_SORT = stringPreferencesKey("tag_default_sort")
         private val TAG_SHOW_COUNTS = booleanPreferencesKey("tag_show_counts")
