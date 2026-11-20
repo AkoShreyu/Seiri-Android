@@ -14,6 +14,9 @@
     <string name="settings_theme_palette">Theme Color Palette</string>
     <string name="settings_grid_spacing">Grid Spacing</string>
     <string name="settings_section_photos">Photos Tab</string>
+    <string name="settings_zoomed_in_layout">Zoomed-in Layout Style</string>
+    <string name="settings_zoomed_in_river">River (Justified)</string>
+    <string name="settings_zoomed_in_masonry">Masonry (Staggered)</string>
     <string name="settings_default_grouping">Default Grouping</string>
     <string name="settings_group_days">Days</string>
     <string name="settings_group_months">Months</string>

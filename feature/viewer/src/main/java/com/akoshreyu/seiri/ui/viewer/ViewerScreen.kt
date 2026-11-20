@@ -59,6 +59,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.mutableFloatStateOf
@@ -585,15 +586,16 @@ fun ViewerContent(
         return
     }
 
-    val pagerState = rememberPagerState(
-        initialPage = initialIndex.coerceIn(0, items.lastIndex),
-        pageCount = { items.size },
-    )
+    val hasFullList = items.size > 1
+    val pagerState = key(hasFullList) {
+        rememberPagerState(
+            initialPage = if (hasFullList) initialIndex.coerceIn(0, items.lastIndex) else 0,
+            pageCount = { items.size },
+        )
+    }
     LaunchedEffect(items.size) {
         val last = items.lastIndex
-        if (items.size > 1 && pagerState.currentPage == 0 && initialIndex in 0..last) {
-            pagerState.scrollToPage(initialIndex)
-        } else if (pagerState.currentPage > last) {
+        if (pagerState.currentPage > last && last >= 0) {
             pagerState.scrollToPage(last)
         }
     }
@@ -632,7 +634,11 @@ fun ViewerContent(
         enabled = showChrome && pageItem.isVideo && playing && !playbackEnded,
         onHide = onToggleChrome,
     )
-    SideEffect { onPageItem(pageItem) }
+    LaunchedEffect(pageItem.id, pageSettled) {
+        if (pageSettled) {
+            onPageItem(pageItem)
+        }
+    }
     ViewerScaffold(
         title = pageItem.displayName,
         showChrome = showChrome,

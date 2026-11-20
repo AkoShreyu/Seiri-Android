@@ -126,6 +126,17 @@ class UserPreferences private constructor(
             .distinctUntilChanged()
     }
 
+    /** Third zoom level layout style: [ZOOMED_IN_RIVER] (default) or [ZOOMED_IN_MASONRY]. */
+    val zoomedInLayout: Flow<String> by lazy {
+        dataStore.data.map { it[ZOOMED_IN_LAYOUT] ?: ZOOMED_IN_RIVER }.distinctUntilChanged()
+    }
+
+    suspend fun setZoomedInLayout(layout: String) {
+        dataStore.edit { prefs ->
+            if (layout == ZOOMED_IN_RIVER) prefs.remove(ZOOMED_IN_LAYOUT) else prefs[ZOOMED_IN_LAYOUT] = layout
+        }
+    }
+
     suspend fun currentLibraryPrefs(): LibraryPrefs = dataStore.data.first().toLibraryPrefs()
 
     suspend fun isInitialIndexComplete(): Boolean = dataStore.data.first()[INDEX_COMPLETE] == true
@@ -354,7 +365,10 @@ class UserPreferences private constructor(
         const val GRID_CELL_DEFAULT_DP = 100
         const val GRID_CELL_MIN_DP = 72
         const val GRID_CELL_MAX_DP = 220
+        const val ZOOMED_IN_RIVER = "river"
+        const val ZOOMED_IN_MASONRY = "masonry"
 
+        private val ZOOMED_IN_LAYOUT = stringPreferencesKey("zoomed_in_layout")
         private val HIDDEN_KEY = stringSetPreferencesKey("hidden_folders")
         private val PINNED_KEY = stringPreferencesKey("pinned_albums")
         private val SHOW_UNTAGGED = booleanPreferencesKey("show_untagged_counts")

@@ -39,6 +39,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListItemInfo
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -76,6 +77,7 @@ import com.akoshreyu.seiri.ui.toLayoutMode
 import com.akoshreyu.seiri.ui.toZoomLevel
 import kotlinx.coroutines.delay
 import androidx.compose.material3.HorizontalDivider
+import com.akoshreyu.seiri.data.UserPreferences
 import com.akoshreyu.seiri.tags.search.SearchSort
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.flatMapLatest
@@ -196,6 +198,7 @@ import com.akoshreyu.seiri.ui.SelectionBar
 import com.akoshreyu.seiri.ui.justified.comfortableAspect
 import com.akoshreyu.seiri.ui.rememberPagingRevealState
 import com.akoshreyu.seiri.ui.rememberPagingStaggeredGridRevealState
+import com.akoshreyu.seiri.ui.rememberPagingListRevealState
 import com.akoshreyu.seiri.ui.R as UiR
 import com.akoshreyu.seiri.ui.SeiriShare
 import com.akoshreyu.seiri.ui.sharedTransitionKey
@@ -444,6 +447,7 @@ fun AlbumScreen(
     val badges by viewModel.badges.collectAsStateWithLifecycle()
     val selection by viewModel.selection.collectAsStateWithLifecycle()
     val scrubTimes by viewModel.scrubTimes.collectAsStateWithLifecycle()
+    val zoomedInLayout by preferences.zoomedInLayout.collectAsStateWithLifecycle(UserPreferences.ZOOMED_IN_RIVER)
     LaunchedEffect(selection.active) { onSelectionActiveChange(selection.active) }
     DisposableEffect(Unit) {
         onDispose { onSelectionActiveChange(false) }
@@ -533,6 +537,7 @@ fun AlbumScreen(
         showUntagged = showUntagged,
         showCountBadges = showCountBadges,
         gridSpacing = gridSpacing,
+        zoomedInLayout = zoomedInLayout,
         currentSort = currentSort,
         currentGrouping = currentGrouping,
         onSort = viewModel::setSort,
@@ -578,6 +583,7 @@ private fun AlbumBrowseContent(
     showUntagged: Boolean = false,
     showCountBadges: Boolean = false,
     gridSpacing: Int = 3,
+    zoomedInLayout: String = UserPreferences.ZOOMED_IN_RIVER,
     currentSort: SearchSort = SearchSort.Newest,
     currentGrouping: AlbumGrouping = AlbumGrouping.Day,
     onSort: (SearchSort) -> Unit = {},
@@ -693,6 +699,7 @@ private fun AlbumBrowseContent(
                 showUntagged = showUntagged,
                 showCountBadges = showCountBadges,
                 gridSpacing = gridSpacing,
+                zoomedInLayout = zoomedInLayout,
                 grouping = currentGrouping,
                 modifier = Modifier.fillMaxWidth().weight(1f),
             )
@@ -813,6 +820,7 @@ private fun AlbumPagesGrid(
     showUntagged: Boolean = false,
     showCountBadges: Boolean = false,
     gridSpacing: Int = 3,
+    zoomedInLayout: String = UserPreferences.ZOOMED_IN_RIVER,
     grouping: AlbumGrouping = AlbumGrouping.Day,
 ) {
     val view = LocalView.current
@@ -863,6 +871,15 @@ private fun AlbumPagesGrid(
         AlbumGrouping.Day -> if (shown == GridZoomLevel.Month) monthSpans else daySpans
     }
     val headerGrain = if (grouping == AlbumGrouping.Month || shown == GridZoomLevel.Month) SectionGrain.Month else SectionGrain.Day
+    val currentMode = shown.toLayoutMode(zoomedInLayout)
+    val isRiver = currentMode == GalleryLayoutMode.RIVER_GRID
+    val aspects = remember(snapshot, pageCount) {
+        if (pageCount <= 0) return@remember emptyList()
+        List(pageCount) { index ->
+            val item = snapshot.getOrNull(index)
+            if (item == null) 1f else item.comfortableAspect()
+        }
+    }
     val squareGeometry = remember(spans, columns, viewportWidth, gapPx, headerPx) { layoutSquareSections(
         spans,
         columns.coerceAtLeast(1),
@@ -870,7 +887,21 @@ private fun AlbumPagesGrid(
         gapPx,
         headerPx,
     ) }
-    val geometry = squareGeometry
+    val comfortableGap = with(density) { GridZoomMotion.COMFORTABLE_GUTTER_DP.dp.roundToPx() }
+    val comfortableGeometry = remember(spans, aspects, viewportWidth, comfortableGap, headerPx, density) {
+        if (!isRiver && !isPinching) SectionGeometry.Empty else layoutComfortableSections(
+            spans,
+            aspects,
+            viewportWidth.toInt().coerceAtLeast(1),
+            comfortableGap,
+            headerPx,
+            with(density) { com.akoshreyu.seiri.ui.justified.ComfortableRows.TARGET_ROW_HEIGHT_DP.dp.roundToPx() },
+            with(density) { com.akoshreyu.seiri.ui.justified.ComfortableRows.MIN_ROW_HEIGHT_DP.dp.roundToPx() },
+            with(density) { com.akoshreyu.seiri.ui.justified.ComfortableRows.MAX_ROW_HEIGHT_DP.dp.roundToPx() },
+            with(density) { com.akoshreyu.seiri.ui.justified.ComfortableRows.MIN_HORIZONTAL_GAP_DP.dp.roundToPx() },
+        )
+    }
+    val geometry = if (isRiver) comfortableGeometry else squareGeometry
     val currentShown by rememberUpdatedState(shown)
     val currentOnLevel by rememberUpdatedState(onLevel)
     val currentOnOpenItem by rememberUpdatedState(onOpenItem)
@@ -884,34 +915,61 @@ private fun AlbumPagesGrid(
     val staggeredGridState = rememberPagingStaggeredGridRevealState(revealItemId, pages) { media ->
         geometry.mediaSlot.getOrElse(media) { media }
     }
+    val listState = rememberPagingListRevealState(revealItemId, pages) { media ->
+        geometry.mediaSlot.getOrElse(media) { media }
+    }
     val scope = rememberCoroutineScope()
 
-    var lastMode by rememberSaveable { mutableStateOf(shown.toLayoutMode()) }
-    LaunchedEffect(shown) {
-        val targetMode = shown.toLayoutMode()
+    var lastMode by rememberSaveable { mutableStateOf(shown.toLayoutMode(zoomedInLayout)) }
+    LaunchedEffect(shown, zoomedInLayout) {
+        val targetMode = shown.toLayoutMode(zoomedInLayout)
         if (targetMode != lastMode) {
             val fromIndex = when (lastMode) {
                 GalleryLayoutMode.COMPACT_GRID -> gridState5.firstVisibleItemIndex
                 GalleryLayoutMode.COMFORTABLE_GRID -> gridState3.firstVisibleItemIndex
                 GalleryLayoutMode.MASONRY_GRID -> staggeredGridState.firstVisibleItemIndex
+                GalleryLayoutMode.RIVER_GRID -> listState.firstVisibleItemIndex
+            }
+            val mediaIndex = when {
+                fromIndex <= 0 -> 0
+                lastMode == GalleryLayoutMode.RIVER_GRID -> comfortableGeometry.slots.getOrNull(fromIndex)?.let {
+                    when (it) {
+                        is GridSlot.Row -> it.media.first
+                        is GridSlot.Header -> spans.getOrNull(it.section)?.start ?: fromIndex
+                        is GridSlot.Cell -> it.mediaIndex
+                    }
+                } ?: fromIndex
+                else -> squareGeometry.slots.getOrNull(fromIndex)?.let {
+                    when (it) {
+                        is GridSlot.Cell -> it.mediaIndex
+                        is GridSlot.Header -> spans.getOrNull(it.section)?.start ?: fromIndex
+                        is GridSlot.Row -> it.media.first
+                    }
+                } ?: fromIndex
             }
             lastMode = targetMode
-            if (fromIndex > 0) {
+            val targetSlot = when (targetMode) {
+                GalleryLayoutMode.RIVER_GRID -> comfortableGeometry.mediaSlot.getOrElse(mediaIndex) { mediaIndex }
+                else -> squareGeometry.mediaSlot.getOrElse(mediaIndex) { mediaIndex }
+            }
+            if (targetSlot > 0) {
                 when (targetMode) {
-                    GalleryLayoutMode.COMPACT_GRID -> gridState5.scrollToItem(fromIndex)
-                    GalleryLayoutMode.COMFORTABLE_GRID -> gridState3.scrollToItem(fromIndex)
-                    GalleryLayoutMode.MASONRY_GRID -> staggeredGridState.scrollToItem(fromIndex)
+                    GalleryLayoutMode.COMPACT_GRID -> gridState5.scrollToItem(targetSlot)
+                    GalleryLayoutMode.COMFORTABLE_GRID -> gridState3.scrollToItem(targetSlot)
+                    GalleryLayoutMode.MASONRY_GRID -> staggeredGridState.scrollToItem(targetSlot)
+                    GalleryLayoutMode.RIVER_GRID -> listState.scrollToItem(targetSlot)
                 }
             }
         }
     }
 
     fun contentScrollY(): Float {
-        val mode = currentShown.toLayoutMode()
+        val mode = currentShown.toLayoutMode(zoomedInLayout)
         val first = when (mode) {
             GalleryLayoutMode.COMPACT_GRID -> gridState5.layoutInfo.visibleItemsInfo.minByOrNull { it.index }?.let { it.index to it.offset.y }
             GalleryLayoutMode.COMFORTABLE_GRID -> gridState3.layoutInfo.visibleItemsInfo.minByOrNull { it.index }?.let { it.index to it.offset.y }
             GalleryLayoutMode.MASONRY_GRID -> staggeredGridState.layoutInfo.visibleItemsInfo.minByOrNull { it.index }?.let { it.index to it.offset.y }
+            GalleryLayoutMode.RIVER_GRID -> listState.layoutInfo.visibleItemsInfo.minByOrNull { it.index }?.let { info: LazyListItemInfo -> info.index to info.offset }
         } ?: return 0f
         val top = currentGeometry.slotTops.getOrNull(first.first) ?: return 0f
         return top - first.second
@@ -931,7 +989,7 @@ private fun AlbumPagesGrid(
     fun mediaId(index: Int): Long? = pages.peek(index)?.id ?: snapshot.getOrNull(index)?.id
 
     fun itemAt(position: Offset): Long? {
-        val mode = currentShown.toLayoutMode()
+        val mode = currentShown.toLayoutMode(zoomedInLayout)
         val hitIndex = when (mode) {
             GalleryLayoutMode.COMPACT_GRID -> {
                 val hit = gridState5.layoutInfo.visibleItemsInfo.firstOrNull { info ->
@@ -999,6 +1057,12 @@ private fun AlbumPagesGrid(
                 }
                 hit?.index
             }
+            GalleryLayoutMode.RIVER_GRID -> {
+                val hit = listState.layoutInfo.visibleItemsInfo.firstOrNull { info: LazyListItemInfo ->
+                    position.y >= info.offset.toFloat() && position.y < (info.offset + info.size).toFloat()
+                }
+                hit?.index
+            }
         }
         val fromSlot = hitIndex?.let { cellMediaAt(currentGeometry.slots, it) }?.let { mediaId(it) }
         if (fromSlot != null) return fromSlot
@@ -1010,10 +1074,11 @@ private fun AlbumPagesGrid(
         itemAt = ::itemAt,
         viewportHeightPx = { viewportHeight },
         scrollBy = { delta ->
-            when (currentShown.toLayoutMode()) {
+            when (currentShown.toLayoutMode(zoomedInLayout)) {
                 GalleryLayoutMode.COMPACT_GRID -> gridState5.scrollBy(delta)
                 GalleryLayoutMode.COMFORTABLE_GRID -> gridState3.scrollBy(delta)
                 GalleryLayoutMode.MASONRY_GRID -> staggeredGridState.scrollBy(delta)
+                GalleryLayoutMode.RIVER_GRID -> listState.scrollBy(delta)
             }
         },
         onLongPress = onLongPressItem,
@@ -1075,7 +1140,7 @@ private fun AlbumPagesGrid(
                 if (activePinch) {
                     isPinching = false
                     val finalScale = currentZoom
-                    val currentMode = currentShown.toLayoutMode()
+                    val currentMode = currentShown.toLayoutMode(zoomedInLayout)
                     pinchScale = 1f
                     if (finalScale > 1.25f) {
                         when (currentMode) {
@@ -1087,14 +1152,22 @@ private fun AlbumPagesGrid(
                                 view.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
                                 currentOnLevel(GridZoomLevel.Comfortable)
                             }
-                            GalleryLayoutMode.MASONRY_GRID -> {
-                                val hitItem = staggeredGridState.layoutInfo.visibleItemsInfo.firstOrNull { info ->
-                                    gestureCentroid.x >= info.offset.x &&
-                                        gestureCentroid.x < info.offset.x + info.size.width &&
-                                        gestureCentroid.y >= info.offset.y &&
-                                        gestureCentroid.y < info.offset.y + info.size.height
+                            GalleryLayoutMode.MASONRY_GRID,
+                            GalleryLayoutMode.RIVER_GRID -> {
+                                val hitItem = when (currentMode) {
+                                    GalleryLayoutMode.MASONRY_GRID -> staggeredGridState.layoutInfo.visibleItemsInfo.firstOrNull { info ->
+                                        gestureCentroid.x >= info.offset.x &&
+                                            gestureCentroid.x < info.offset.x + info.size.width &&
+                                            gestureCentroid.y >= info.offset.y &&
+                                            gestureCentroid.y < info.offset.y + info.size.height
+                                    }?.index
+                                    GalleryLayoutMode.RIVER_GRID -> listState.layoutInfo.visibleItemsInfo.firstOrNull { info: LazyListItemInfo ->
+                                        gestureCentroid.y >= info.offset.toFloat() && gestureCentroid.y < (info.offset + info.size).toFloat()
+                                    }?.index
+                                    GalleryLayoutMode.COMPACT_GRID,
+                                    GalleryLayoutMode.COMFORTABLE_GRID -> null
                                 }
-                                val slotIndex = hitItem?.index
+                                val slotIndex = hitItem
                                 val mediaIndex = slotIndex?.let { cellMediaAt(currentGeometry.slots, it) }
                                     ?: cellAt(currentGeometry.cellRects, gestureCentroid.x, gestureCentroid.y + contentScrollY())
                                 val item = mediaIndex?.let { pages.peek(it) }
@@ -1106,7 +1179,8 @@ private fun AlbumPagesGrid(
                         }
                     } else if (finalScale < 0.75f) {
                         when (currentMode) {
-                            GalleryLayoutMode.MASONRY_GRID -> {
+                            GalleryLayoutMode.MASONRY_GRID,
+                            GalleryLayoutMode.RIVER_GRID -> {
                                 view.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
                                 currentOnLevel(GridZoomLevel.Day)
                             }
@@ -1147,7 +1221,7 @@ private fun AlbumPagesGrid(
                 }
             } else {
                 Crossfade(
-                    targetState = shown.toLayoutMode(),
+                    targetState = shown.toLayoutMode(zoomedInLayout),
                     animationSpec = tween(220),
                     label = "galleryLayoutMode",
                 ) { mode ->
@@ -1163,7 +1237,7 @@ private fun AlbumPagesGrid(
                             ) {
                                 items(
                                     count = geometry.slots.size,
-                                    key = { slotKey(geometry.slots[it], snapshot) },
+                                    key = { slotKey(geometry.slots[it]) },
                                     span = { index ->
                                         if (geometry.slots[index] is GridSlot.Header) {
                                             GridItemSpan(maxLineSpan)
@@ -1212,7 +1286,7 @@ private fun AlbumPagesGrid(
                             ) {
                                 items(
                                     count = geometry.slots.size,
-                                    key = { slotKey(geometry.slots[it], snapshot) },
+                                    key = { slotKey(geometry.slots[it]) },
                                     span = { index ->
                                         if (geometry.slots[index] is GridSlot.Header) {
                                             GridItemSpan(maxLineSpan)
@@ -1261,7 +1335,7 @@ private fun AlbumPagesGrid(
                             ) {
                                 items(
                                     count = geometry.slots.size,
-                                    key = { slotKey(geometry.slots[it], snapshot) },
+                                    key = { slotKey(geometry.slots[it]) },
                                     span = { index ->
                                         if (geometry.slots[index] is GridSlot.Header) {
                                             StaggeredGridItemSpan.FullLine
@@ -1312,6 +1386,62 @@ private fun AlbumPagesGrid(
                                 }
                             }
                         }
+                        GalleryLayoutMode.RIVER_GRID -> {
+                            LazyColumn(
+                                state = listState,
+                                modifier = Modifier.fillMaxSize().then(dragModifier),
+                                contentPadding = PaddingValues(bottom = bottomContentPadding),
+                                verticalArrangement = Arrangement.spacedBy(GridZoomMotion.COMFORTABLE_GUTTER_DP.dp),
+                            ) {
+                                items(
+                                    count = geometry.slots.size,
+                                    key = { slotKey(geometry.slots[it]) },
+                                    contentType = { slotContentType(geometry.slots[it]) },
+                                ) { index ->
+                                    when (val slot = geometry.slots[index]) {
+                                        is GridSlot.Header -> SectionHeaderSlot(
+                                            span = spans[slot.section],
+                                            snapshot = snapshot,
+                                            today = today,
+                                            grain = headerGrain,
+                                            selection = selection,
+                                            onSelectSection = onSelectSection,
+                                        )
+                                        is GridSlot.Row -> Box(
+                                            Modifier
+                                                .fillMaxWidth()
+                                                .height(with(density) { slot.height.toDp() }),
+                                        ) {
+                                            for (media in slot.media) {
+                                                val rect = geometry.cellRects.getOrNull(media) ?: continue
+                                                Box(
+                                                    Modifier
+                                                        .offset { IntOffset(rect.left.roundToInt(), 0) }
+                                                        .size(
+                                                            with(density) { rect.width.toDp() },
+                                                            with(density) { rect.height.toDp() },
+                                                        ),
+                                                ) {
+                                                    PagingCell(
+                                                        item = pages[media],
+                                                        index = media,
+                                                        badges = badges,
+                                                        selection = selection,
+                                                        onOpenItem = onOpenItem,
+                                                        onToggleItem = onToggleItem,
+                                                        onLongPressItem = null,
+                                                        square = false,
+                                                        showUntagged = showUntagged,
+                                                        showCountBadges = showCountBadges,
+                                                    )
+                                                }
+                                            }
+                                        }
+                                        is GridSlot.Cell -> Unit
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -1331,7 +1461,7 @@ private fun AlbumPagesGrid(
                 tonalElevation = 4.dp,
             ) {
                 Text(
-                    text = shown.toLayoutMode().label,
+                    text = shown.toLayoutMode(zoomedInLayout).label,
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.onSurface,
@@ -1343,10 +1473,11 @@ private fun AlbumPagesGrid(
             geometry = geometry,
             scrollY = { contentScrollY() },
             selectionActive = selection.active,
-            scrolling = when (shown.toLayoutMode()) {
+            scrolling = when (shown.toLayoutMode(zoomedInLayout)) {
                 GalleryLayoutMode.COMPACT_GRID -> gridState5.isScrollInProgress
                 GalleryLayoutMode.COMFORTABLE_GRID -> gridState3.isScrollInProgress
                 GalleryLayoutMode.MASONRY_GRID -> staggeredGridState.isScrollInProgress
+                GalleryLayoutMode.RIVER_GRID -> listState.isScrollInProgress
             },
             viewportHeight = viewportHeight,
             today = today,
@@ -1356,10 +1487,11 @@ private fun AlbumPagesGrid(
             onScrub = { media ->
                 val slot = geometry.mediaSlot.getOrElse(media) { media }
                 scope.launch {
-                    when (shown.toLayoutMode()) {
+                    when (shown.toLayoutMode(zoomedInLayout)) {
                         GalleryLayoutMode.COMPACT_GRID -> gridState5.scrollToItem(slot)
                         GalleryLayoutMode.COMFORTABLE_GRID -> gridState3.scrollToItem(slot)
                         GalleryLayoutMode.MASONRY_GRID -> staggeredGridState.scrollToItem(slot)
+                        GalleryLayoutMode.RIVER_GRID -> listState.scrollToItem(slot)
                     }
                 }
             },
@@ -1367,9 +1499,9 @@ private fun AlbumPagesGrid(
     }
 }
 
-private fun slotKey(slot: GridSlot, snapshot: List<MediaItem?>): Any = when (slot) {
+private fun slotKey(slot: GridSlot): Any = when (slot) {
     is GridSlot.Header -> "h${slot.section}"
-    is GridSlot.Cell -> snapshot.getOrNull(slot.mediaIndex)?.id ?: "c${slot.mediaIndex}"
+    is GridSlot.Cell -> "c${slot.mediaIndex}"
     is GridSlot.Row -> "r${slot.media.first}"
 }
 

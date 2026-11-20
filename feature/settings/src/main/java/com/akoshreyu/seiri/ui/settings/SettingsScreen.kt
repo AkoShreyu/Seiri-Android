@@ -97,6 +97,9 @@ class SettingsViewModel(private val preferences: UserPreferences) : ViewModel() 
     val viewerQuickActions: StateFlow<List<String>> = preferences.viewerQuickActions
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), listOf("share", "favorite", "delete", "copy"))
 
+    val zoomedInLayout: StateFlow<String> = preferences.zoomedInLayout
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), UserPreferences.ZOOMED_IN_RIVER)
+
     fun setThemePalette(palette: String) {
         viewModelScope.launch { preferences.setThemePalette(palette) }
     }
@@ -149,6 +152,10 @@ class SettingsViewModel(private val preferences: UserPreferences) : ViewModel() 
         viewModelScope.launch { preferences.setShortcutHidden(key, hidden) }
     }
 
+    fun setZoomedInLayout(layout: String) {
+        viewModelScope.launch { preferences.setZoomedInLayout(layout) }
+    }
+
     fun toggleViewerQuickAction(action: String) {
         viewModelScope.launch {
             val current = viewerQuickActions.value.toMutableList()
@@ -194,11 +201,13 @@ fun SettingsScreen(
     val confirmTrash by viewModel.confirmTrash.collectAsStateWithLifecycle()
     val hiddenShortcuts by viewModel.hiddenShortcuts.collectAsStateWithLifecycle()
     val viewerQuickActions by viewModel.viewerQuickActions.collectAsStateWithLifecycle()
+    val zoomedInLayout by viewModel.zoomedInLayout.collectAsStateWithLifecycle()
     SettingsContent(
         palette = palette,
         gridSpacingDp = gridSpacing,
         deviceAlbumsColumns = deviceAlbumsColumns,
         albumGrouping = albumGrouping,
+        zoomedInLayout = zoomedInLayout,
         showUntaggedCounts = showUntagged,
         showTagCountBadges = showTagCountBadges,
         tagDefaultSort = tagDefaultSort,
@@ -212,6 +221,7 @@ fun SettingsScreen(
         onGridSpacingDp = viewModel::setGridSpacingDp,
         onDeviceAlbumsColumns = viewModel::setDeviceAlbumsColumns,
         onAlbumGrouping = viewModel::setAlbumGrouping,
+        onZoomedInLayout = viewModel::setZoomedInLayout,
         onShowUntaggedCounts = viewModel::setShowUntaggedCounts,
         onShowTagCountBadges = viewModel::setShowTagCountBadges,
         onTagDefaultSort = viewModel::setTagDefaultSort,
@@ -234,6 +244,7 @@ fun SettingsContent(
     gridSpacingDp: Int,
     deviceAlbumsColumns: Int = 2,
     albumGrouping: String = "day",
+    zoomedInLayout: String = UserPreferences.ZOOMED_IN_RIVER,
     showUntaggedCounts: Boolean = false,
     showTagCountBadges: Boolean = false,
     tagDefaultSort: String = "count",
@@ -247,6 +258,7 @@ fun SettingsContent(
     onGridSpacingDp: (Int) -> Unit = {},
     onDeviceAlbumsColumns: (Int) -> Unit = {},
     onAlbumGrouping: (String) -> Unit = {},
+    onZoomedInLayout: (String) -> Unit = {},
     onShowUntaggedCounts: (Boolean) -> Unit = {},
     onShowTagCountBadges: (Boolean) -> Unit = {},
     onTagDefaultSort: (String) -> Unit = {},
@@ -340,6 +352,32 @@ fun SettingsContent(
             }
 
             item { SettingsSection(stringResource(R.string.settings_section_photos)) }
+            item {
+                Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) {
+                    Text(
+                        text = stringResource(R.string.settings_zoomed_in_layout),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    androidx.compose.foundation.layout.Spacer(Modifier.padding(top = 8.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        val layouts = listOf(
+                            UserPreferences.ZOOMED_IN_RIVER to stringResource(R.string.settings_zoomed_in_river),
+                            UserPreferences.ZOOMED_IN_MASONRY to stringResource(R.string.settings_zoomed_in_masonry),
+                        )
+                        layouts.forEach { (key, label) ->
+                            FilterChip(
+                                selected = zoomedInLayout == key,
+                                onClick = { onZoomedInLayout(key) },
+                                label = { Text(label) },
+                            )
+                        }
+                    }
+                }
+            }
             item {
                 Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) {
                     Text(

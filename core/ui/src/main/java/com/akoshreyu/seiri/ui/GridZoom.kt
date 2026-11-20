@@ -27,30 +27,34 @@ enum class GridZoomLevel {
  * - COMPACT_GRID: 5 columns fixed (1:1 square thumbnails, tight 2.dp spacing)
  * - COMFORTABLE_GRID: 3 columns fixed (1:1 square thumbnails, 4.dp spacing)
  * - MASONRY_GRID: 2 columns staggered (natural aspect ratios, 6.dp spacing, 12.dp rounded corners)
+ * - RIVER_GRID: Justified dynamic aspect-ratio rows (fluid Google Photos style)
  */
 enum class GalleryLayoutMode {
     COMPACT_GRID,
     COMFORTABLE_GRID,
-    MASONRY_GRID;
+    MASONRY_GRID,
+    RIVER_GRID;
 
     val label: String
         get() = when (this) {
             COMPACT_GRID -> "5 Columns"
             COMFORTABLE_GRID -> "3 Columns"
             MASONRY_GRID -> "Masonry"
+            RIVER_GRID -> "River"
         }
 }
 
-fun GridZoomLevel.toLayoutMode(): GalleryLayoutMode = when (this) {
+fun GridZoomLevel.toLayoutMode(zoomedInPref: String = UserPreferences.ZOOMED_IN_RIVER): GalleryLayoutMode = when (this) {
     GridZoomLevel.Month -> GalleryLayoutMode.COMPACT_GRID
     GridZoomLevel.Day -> GalleryLayoutMode.COMFORTABLE_GRID
-    GridZoomLevel.Comfortable -> GalleryLayoutMode.MASONRY_GRID
+    GridZoomLevel.Comfortable -> if (zoomedInPref == UserPreferences.ZOOMED_IN_MASONRY) GalleryLayoutMode.MASONRY_GRID else GalleryLayoutMode.RIVER_GRID
 }
 
 fun GalleryLayoutMode.toZoomLevel(): GridZoomLevel = when (this) {
     GalleryLayoutMode.COMPACT_GRID -> GridZoomLevel.Month
     GalleryLayoutMode.COMFORTABLE_GRID -> GridZoomLevel.Day
-    GalleryLayoutMode.MASONRY_GRID -> GridZoomLevel.Comfortable
+    GalleryLayoutMode.MASONRY_GRID,
+    GalleryLayoutMode.RIVER_GRID -> GridZoomLevel.Comfortable
 }
 
 object GridZoomMotion {

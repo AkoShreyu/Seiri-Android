@@ -117,6 +117,12 @@ class UserPreferencesTest {
             assertEquals(listOf("anime", "landscape"), preferences.searchHistory.first())
             preferences.clearSearchHistory()
             assertEquals(emptyList<String>(), preferences.searchHistory.first())
+
+            assertEquals(UserPreferences.ZOOMED_IN_RIVER, preferences.zoomedInLayout.first())
+            preferences.setZoomedInLayout(UserPreferences.ZOOMED_IN_MASONRY)
+            assertEquals(UserPreferences.ZOOMED_IN_MASONRY, preferences.zoomedInLayout.first())
+            preferences.setZoomedInLayout(UserPreferences.ZOOMED_IN_RIVER)
+            assertEquals(UserPreferences.ZOOMED_IN_RIVER, preferences.zoomedInLayout.first())
         } finally {
             directory.toFile().deleteRecursively()
         }

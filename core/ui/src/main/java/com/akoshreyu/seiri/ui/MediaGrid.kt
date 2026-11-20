@@ -19,6 +19,8 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.staggeredgrid.LazyStaggeredGridState
@@ -241,9 +243,48 @@ fun rememberPagingStaggeredGridRevealState(
         }
         val index = pages.itemSnapshotList.indexOfFirst { it?.id == id }
         if (index < 0) return@LaunchedEffect
-        gridState.scrollToItem(indexOfState.value(index).coerceAtLeast(0))
+        gridState.revealLoaded(indexOfState.value(index).coerceAtLeast(0))
     }
     return gridState
+}
+
+@Composable
+fun rememberPagingListRevealState(
+    revealItemId: Long?,
+    pages: LazyPagingItems<MediaItem>,
+    indexOf: (Int) -> Int = { it },
+): LazyListState {
+    val listState = rememberLazyListState()
+    val gate = remember { RevealGate() }
+    val indexOfState = rememberUpdatedState(indexOf)
+    LaunchedEffect(revealItemId) {
+        val id = revealItemId ?: return@LaunchedEffect
+        if (!gate.allow(id)) return@LaunchedEffect
+        var steps = 0
+        while (steps++ < 200 && pages.itemSnapshotList.none { it?.id == id }) {
+            val append = pages.loadState.append
+            if (append is LoadState.Error) return@LaunchedEffect
+            val count = pages.itemCount
+            if (count == 0) {
+                snapshotFlow { pages.itemCount to pages.loadState.refresh }.first { (newCount, refresh) ->
+                    newCount > 0 || refresh is LoadState.Error
+                }
+                continue
+            }
+            if (append is LoadState.NotLoading && append.endOfPaginationReached) return@LaunchedEffect
+            listState.scrollToItem(indexOfState.value(count - 1).coerceAtLeast(0))
+            snapshotFlow { pages.itemCount to pages.loadState.append }.first { (newCount, state) ->
+                newCount > count ||
+                    pages.itemSnapshotList.any { it?.id == id } ||
+                    state is LoadState.Error ||
+                    (state is LoadState.NotLoading && state.endOfPaginationReached)
+            }
+        }
+        val index = pages.itemSnapshotList.indexOfFirst { it?.id == id }
+        if (index < 0) return@LaunchedEffect
+        listState.revealLoaded(indexOfState.value(index).coerceAtLeast(0))
+    }
+    return listState
 }
 
 private suspend fun LazyGridState.revealLoaded(index: Int) {
@@ -263,6 +304,62 @@ private suspend fun LazyGridState.revealLoaded(index: Int) {
             firstVisibleIndex = first,
             lastVisibleIndex = last,
             columns = columns,
+            rowStridePx = stride,
+            targetTopPx = null,
+            targetBottomPx = null,
+            viewportStartPx = info.viewportStartOffset,
+            viewportEndPx = info.viewportEndOffset,
+        )
+    ) {
+        RevealMotion.Stay -> Unit
+        is RevealMotion.AlignToStart -> scrollToItem(motion.index)
+        is RevealMotion.ScrollBy -> if (motion.deltaPx > 0) scroll { scrollBy(motion.deltaPx.toFloat()) }
+    }
+}
+
+private suspend fun LazyStaggeredGridState.revealLoaded(index: Int) {
+    snapshotFlow { layoutInfo.viewportEndOffset to layoutInfo.visibleItemsInfo.size }
+        .first { (end, count) -> end > 0 && count > 0 }
+    val info = layoutInfo
+    val visible = info.visibleItemsInfo
+    if (visible.isEmpty() || visible.any { it.index == index }) return
+    val first = visible.minOf { it.index }
+    val last = visible.maxOf { it.index }
+    val stride = (visible.firstOrNull()?.size?.height ?: 200) + 6
+    when (
+        val motion = revealMotion(
+            targetIndex = index,
+            firstVisibleIndex = first,
+            lastVisibleIndex = last,
+            columns = 2,
+            rowStridePx = stride,
+            targetTopPx = null,
+            targetBottomPx = null,
+            viewportStartPx = info.viewportStartOffset,
+            viewportEndPx = info.viewportEndOffset,
+        )
+    ) {
+        RevealMotion.Stay -> Unit
+        is RevealMotion.AlignToStart -> scrollToItem(motion.index)
+        is RevealMotion.ScrollBy -> if (motion.deltaPx > 0) scroll { scrollBy(motion.deltaPx.toFloat()) }
+    }
+}
+
+private suspend fun LazyListState.revealLoaded(index: Int) {
+    snapshotFlow { layoutInfo.viewportEndOffset to layoutInfo.visibleItemsInfo.size }
+        .first { (end, count) -> end > 0 && count > 0 }
+    val info = layoutInfo
+    val visible = info.visibleItemsInfo
+    if (visible.isEmpty() || visible.any { it.index == index }) return
+    val first = visible.minOf { it.index }
+    val last = visible.maxOf { it.index }
+    val stride = (visible.firstOrNull()?.size ?: 200) + info.mainAxisItemSpacing
+    when (
+        val motion = revealMotion(
+            targetIndex = index,
+            firstVisibleIndex = first,
+            lastVisibleIndex = last,
+            columns = 1,
             rowStridePx = stride,
             targetTopPx = null,
             targetBottomPx = null,
