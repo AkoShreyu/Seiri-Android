@@ -40,6 +40,7 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalResources
@@ -108,7 +109,13 @@ internal fun ZoomablePhoto(
     }
     val zoomableState = rememberZoomableState(zoomSpec = zoomSpec)
     val imageState = rememberZoomableImageState(zoomableState)
-    var viewport by remember { mutableStateOf(IntSize.Zero) }
+    val config = LocalConfiguration.current
+    val initialViewport = remember(config, density) {
+        with(density) {
+            IntSize(config.screenWidthDp.dp.roundToPx(), config.screenHeightDp.dp.roundToPx())
+        }
+    }
+    var viewport by remember { mutableStateOf(initialViewport) }
     val viewportState = rememberUpdatedState(viewport)
     val reportZoom = LocalViewerUserZoom.current
     val shareKeyState = rememberUpdatedState(shareKey)

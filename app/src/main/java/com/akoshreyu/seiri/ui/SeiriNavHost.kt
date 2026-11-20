@@ -18,6 +18,7 @@ import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.SharedTransitionLayout
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.activity.compose.BackHandler
@@ -311,10 +312,11 @@ fun SeiriNavHost(
                 }
 
                 val currentViewer = activeViewer ?: lastViewer
+                val overlayFadeSpec = tween<Float>(durationMillis = SeiriShare.MOTION_MILLIS)
                 AnimatedVisibility(
                     visible = activeViewer != null,
-                    enter = fadeIn(animationSpec = SeiriShare.ContentFadeSpec),
-                    exit = fadeOut(animationSpec = SeiriShare.ContentFadeSpec),
+                    enter = fadeIn(animationSpec = overlayFadeSpec),
+                    exit = fadeOut(animationSpec = overlayFadeSpec),
                     modifier = Modifier.fillMaxSize(),
                 ) {
                     if (currentViewer != null) {
