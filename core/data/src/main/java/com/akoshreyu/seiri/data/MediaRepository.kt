@@ -348,6 +348,7 @@ class MediaRepository(
                             initialLoadSize = PAGE_SIZE * 2,
                             prefetchDistance = PAGE_SIZE,
                             enablePlaceholders = true,
+                            jumpThreshold = PAGE_SIZE * 3,
                         ),
                         pagingSourceFactory = factory,
                     ).flow,

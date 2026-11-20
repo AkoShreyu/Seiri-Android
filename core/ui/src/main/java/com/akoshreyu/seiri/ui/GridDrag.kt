@@ -114,17 +114,14 @@ fun Modifier.photoDragSelect(
                     val isActiveSelection = selectionActiveSink.value
                     while (true) {
                         // A finger held still sends no events, so the long-press fires on timeout.
-                        val event = if (armed) {
-                            awaitPointerEvent(PointerEventPass.Initial)
-                        } else if (isActiveSelection) {
-                            // Selection is already active: respond immediately to pointer motion without waiting for long-press
+                        val event = if (armed || isActiveSelection) {
                             awaitPointerEvent(PointerEventPass.Initial)
                         } else {
                             val left = (down.uptimeMillis + timeout - heldAt).coerceAtLeast(0L)
                             withTimeoutOrNull(left) { awaitPointerEvent(PointerEventPass.Initial) }
                         }
                         if (event == null) {
-                            if (!arm(adjusted(held))) break
+                            if (!arm(adjusted(origin))) break
                             continue
                         }
                         if (event.changes.count { it.pressed } >= 2) break
@@ -139,21 +136,24 @@ fun Modifier.photoDragSelect(
                         if (!armed) {
                             if (isActiveSelection) {
                                 if (distance > slop) {
-                                    if (!arm(origin)) break
+                                    if (!arm(adjusted(origin))) break
+                                    change.consume()
                                 } else {
                                     continue
                                 }
                             } else {
-                                if (distance > slop * 1.5f) break
+                                if (distance > slop * 2.0f) break
                                 held = change.position
                                 heldAt = change.uptimeMillis
                                 if (heldAt - down.uptimeMillis < timeout) continue
-                                if (!arm(point)) break
+                                if (!arm(adjusted(origin))) break
+                                change.consume()
                             }
+                        } else {
+                            change.consume()
+                            last = point
+                            itemSink.value(point)?.let { moveSink.value(it) }
                         }
-                        change.consume()
-                        last = point
-                        itemSink.value(point)?.let { moveSink.value(it) }
                     }
                     if (armed) {
                         dragging = false

@@ -61,6 +61,7 @@ import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.Surface
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -194,6 +195,7 @@ import com.akoshreyu.seiri.ui.MediaThumbnail
 import com.akoshreyu.seiri.ui.SelectionBar
 import com.akoshreyu.seiri.ui.justified.comfortableAspect
 import com.akoshreyu.seiri.ui.rememberPagingRevealState
+import com.akoshreyu.seiri.ui.rememberPagingStaggeredGridRevealState
 import com.akoshreyu.seiri.ui.R as UiR
 import com.akoshreyu.seiri.ui.SeiriShare
 import com.akoshreyu.seiri.ui.sharedTransitionKey
@@ -450,7 +452,8 @@ fun AlbumScreen(
     var confirmDelete by remember { mutableStateOf(false) }
     var confirmTrashOpen by remember { mutableStateOf(false) }
     val confirmTrash by graph.preferences.confirmTrash.collectAsStateWithLifecycle(false)
-    val zoomLevel = rememberGridZoomLevel(graph.preferences)
+    val savedGridCellDp by graph.preferences.gridCellDp.collectAsStateWithLifecycle(null)
+    val zoomLevel = rememberGridZoomLevel(graph.preferences, savedGridCellDp)
     FileActionHost(
         prompts = viewModel.actionPrompts,
         snackbarHostState = snackbarHostState,
@@ -875,11 +878,15 @@ private fun AlbumPagesGrid(
     val gridState5 = rememberPagingRevealState(revealItemId, pages) { media ->
         geometry.mediaSlot.getOrElse(media) { media }
     }
-    val gridState3 = rememberLazyGridState()
-    val staggeredGridState = rememberLazyStaggeredGridState()
+    val gridState3 = rememberPagingRevealState(revealItemId, pages) { media ->
+        geometry.mediaSlot.getOrElse(media) { media }
+    }
+    val staggeredGridState = rememberPagingStaggeredGridRevealState(revealItemId, pages) { media ->
+        geometry.mediaSlot.getOrElse(media) { media }
+    }
     val scope = rememberCoroutineScope()
 
-    var lastMode by remember { mutableStateOf(shown.toLayoutMode()) }
+    var lastMode by rememberSaveable { mutableStateOf(shown.toLayoutMode()) }
     LaunchedEffect(shown) {
         val targetMode = shown.toLayoutMode()
         if (targetMode != lastMode) {
@@ -889,40 +896,42 @@ private fun AlbumPagesGrid(
                 GalleryLayoutMode.MASONRY_GRID -> staggeredGridState.firstVisibleItemIndex
             }
             lastMode = targetMode
-            when (targetMode) {
-                GalleryLayoutMode.COMPACT_GRID -> gridState5.scrollToItem(fromIndex)
-                GalleryLayoutMode.COMFORTABLE_GRID -> gridState3.scrollToItem(fromIndex)
-                GalleryLayoutMode.MASONRY_GRID -> staggeredGridState.scrollToItem(fromIndex)
+            if (fromIndex > 0) {
+                when (targetMode) {
+                    GalleryLayoutMode.COMPACT_GRID -> gridState5.scrollToItem(fromIndex)
+                    GalleryLayoutMode.COMFORTABLE_GRID -> gridState3.scrollToItem(fromIndex)
+                    GalleryLayoutMode.MASONRY_GRID -> staggeredGridState.scrollToItem(fromIndex)
+                }
             }
         }
     }
 
     fun contentScrollY(): Float {
-        val mode = shown.toLayoutMode()
+        val mode = currentShown.toLayoutMode()
         val first = when (mode) {
             GalleryLayoutMode.COMPACT_GRID -> gridState5.layoutInfo.visibleItemsInfo.minByOrNull { it.index }?.let { it.index to it.offset.y }
             GalleryLayoutMode.COMFORTABLE_GRID -> gridState3.layoutInfo.visibleItemsInfo.minByOrNull { it.index }?.let { it.index to it.offset.y }
             GalleryLayoutMode.MASONRY_GRID -> staggeredGridState.layoutInfo.visibleItemsInfo.minByOrNull { it.index }?.let { it.index to it.offset.y }
         } ?: return 0f
-        val top = geometry.slotTops.getOrNull(first.first) ?: return 0f
+        val top = currentGeometry.slotTops.getOrNull(first.first) ?: return 0f
         return top - first.second
     }
 
     fun anchorIndex(): Int? = cellAt(
-        geometry.cellRects,
+        currentGeometry.cellRects,
         pinchCentroid.x,
         pinchCentroid.y + contentScrollY(),
     )
 
     fun viewportTopOf(index: Int): Float {
-        val rect = geometry.cellRects.getOrNull(index) ?: return 0f
+        val rect = currentGeometry.cellRects.getOrNull(index) ?: return 0f
         return rect.top - contentScrollY()
     }
 
-    fun mediaId(index: Int): Long? = pages.peek(index)?.id
+    fun mediaId(index: Int): Long? = pages.peek(index)?.id ?: snapshot.getOrNull(index)?.id
 
     fun itemAt(position: Offset): Long? {
-        val mode = shown.toLayoutMode()
+        val mode = currentShown.toLayoutMode()
         val hitIndex = when (mode) {
             GalleryLayoutMode.COMPACT_GRID -> {
                 val hit = gridState5.layoutInfo.visibleItemsInfo.firstOrNull { info ->
@@ -991,9 +1000,9 @@ private fun AlbumPagesGrid(
                 hit?.index
             }
         }
-        val fromSlot = hitIndex?.let { cellMediaAt(geometry.slots, it) }?.let { mediaId(it) }
+        val fromSlot = hitIndex?.let { cellMediaAt(currentGeometry.slots, it) }?.let { mediaId(it) }
         if (fromSlot != null) return fromSlot
-        val media = cellAt(geometry.cellRects, position.x, position.y + contentScrollY()) ?: return null
+        val media = cellAt(currentGeometry.cellRects, position.x, position.y + contentScrollY()) ?: return null
         return mediaId(media)
     }
 
@@ -1001,7 +1010,7 @@ private fun AlbumPagesGrid(
         itemAt = ::itemAt,
         viewportHeightPx = { viewportHeight },
         scrollBy = { delta ->
-            when (shown.toLayoutMode()) {
+            when (currentShown.toLayoutMode()) {
                 GalleryLayoutMode.COMPACT_GRID -> gridState5.scrollBy(delta)
                 GalleryLayoutMode.COMFORTABLE_GRID -> gridState3.scrollBy(delta)
                 GalleryLayoutMode.MASONRY_GRID -> staggeredGridState.scrollBy(delta)
@@ -1018,7 +1027,7 @@ private fun AlbumPagesGrid(
             viewportWidth = it.width.toFloat()
             viewportHeight = it.height.toFloat()
         }
-        .pointerInput(shown, fixedColumns == null) {
+        .pointerInput(fixedColumns == null) {
             if (fixedColumns != null) return@pointerInput
             awaitEachGesture {
                 var startSpan = 0f

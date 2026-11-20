@@ -17,9 +17,13 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -205,12 +209,27 @@ fun rememberSquareColumns(level: GridZoomLevel): Int {
     return squareColumnCount(level, config.smallestScreenWidthDp, widthPx, heightPx)
 }
 
+val GridZoomLevelSaver = Saver<MutableState<GridZoomLevel>, String>(
+    save = { it.value.name },
+    restore = { mutableStateOf(runCatching { GridZoomLevel.valueOf(it) }.getOrDefault(GridZoomLevel.Day)) },
+)
+
 /** Loads the library zoom level from the saved cell size and writes later edits. */
 @Composable
-fun rememberGridZoomLevel(preferences: UserPreferences): MutableState<GridZoomLevel> {
-    val level = remember { mutableStateOf(GridZoomLevel.Day) }
-    LaunchedEffect(preferences) {
-        level.value = gridLevelFromCellDp(preferences.gridCellDp.first())
+fun rememberGridZoomLevel(
+    preferences: UserPreferences,
+    initialCellDp: Int? = null,
+): MutableState<GridZoomLevel> {
+    val level = rememberSaveable(saver = GridZoomLevelSaver) {
+        mutableStateOf(initialCellDp?.let { gridLevelFromCellDp(it) } ?: GridZoomLevel.Day)
+    }
+    var initializedFromPrefs by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(preferences, initialCellDp) {
+        if (!initializedFromPrefs) {
+            val dp = initialCellDp ?: preferences.gridCellDp.first()
+            level.value = gridLevelFromCellDp(dp)
+            initializedFromPrefs = true
+        }
         snapshotFlow { level.value }
             .distinctUntilChanged()
             .drop(1)
