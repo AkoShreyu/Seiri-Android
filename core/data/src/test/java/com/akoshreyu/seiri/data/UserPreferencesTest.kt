@@ -123,6 +123,26 @@ class UserPreferencesTest {
             assertEquals(UserPreferences.ZOOMED_IN_MASONRY, preferences.zoomedInLayout.first())
             preferences.setZoomedInLayout(UserPreferences.ZOOMED_IN_RIVER)
             assertEquals(UserPreferences.ZOOMED_IN_RIVER, preferences.zoomedInLayout.first())
+
+            assertEquals(false, preferences.amoledBlack.first())
+            preferences.setAmoledBlack(true)
+            assertEquals(true, preferences.amoledBlack.first())
+            preferences.setAmoledBlack(false)
+            assertEquals(false, preferences.amoledBlack.first())
+
+            assertEquals("system", preferences.themeMode.first())
+            preferences.setThemeMode("dark")
+            assertEquals("dark", preferences.themeMode.first())
+            preferences.setThemeMode("light")
+            assertEquals("light", preferences.themeMode.first())
+            preferences.setThemeMode("system")
+            assertEquals("system", preferences.themeMode.first())
+
+            assertEquals(true, preferences.dynamicColor.first())
+            preferences.setDynamicColor(false)
+            assertEquals(false, preferences.dynamicColor.first())
+            preferences.setDynamicColor(true)
+            assertEquals(true, preferences.dynamicColor.first())
         } finally {
             directory.toFile().deleteRecursively()
         }

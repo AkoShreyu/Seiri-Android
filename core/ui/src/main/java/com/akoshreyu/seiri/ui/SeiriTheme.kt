@@ -229,20 +229,180 @@ private val MonochromeDark = darkColorScheme(
     surfaceContainerLow = Color(0xFF1A1A1A),
 )
 
+val MikuLight = lightColorScheme(
+    primary = Color(0xFF006A65),
+    onPrimary = Color.White,
+    primaryContainer = Color(0xFF71F7EE),
+    onPrimaryContainer = Color(0xFF00201E),
+    secondary = Color(0xFF4A6361),
+    onSecondary = Color.White,
+    secondaryContainer = Color(0xFFCCE8E5),
+    onSecondaryContainer = Color(0xFF051F1E),
+    background = Color(0xFFF4FAF9),
+    surface = Color(0xFFF4FAF9),
+    surfaceContainerHigh = Color(0xFFE5EFEF),
+    surfaceContainerLow = Color(0xFFEEF6F5),
+)
+
+val MikuDark = darkColorScheme(
+    primary = Color(0xFF50DBD2),
+    onPrimary = Color(0xFF003734),
+    primaryContainer = Color(0xFF00504C),
+    onPrimaryContainer = Color(0xFF71F7EE),
+    secondary = Color(0xFFB0CCC9),
+    onSecondary = Color(0xFF1B3533),
+    secondaryContainer = Color(0xFF334B49),
+    onSecondaryContainer = Color(0xFFCCE8E5),
+    background = Color(0xFF0E1514),
+    surface = Color(0xFF0E1514),
+    surfaceContainerHigh = Color(0xFF202B2A),
+    surfaceContainerLow = Color(0xFF151D1D),
+)
+
+val AsukaLight = lightColorScheme(
+    primary = Color(0xFFB3261E),
+    onPrimary = Color.White,
+    primaryContainer = Color(0xFFFFDAD6),
+    onPrimaryContainer = Color(0xFF410002),
+    secondary = Color(0xFF775652),
+    onSecondary = Color.White,
+    secondaryContainer = Color(0xFFFFDAD5),
+    onSecondaryContainer = Color(0xFF2C1512),
+    background = Color(0xFFFFF8F7),
+    surface = Color(0xFFFFF8F7),
+    surfaceContainerHigh = Color(0xFFF4EBE9),
+    surfaceContainerLow = Color(0xFFFBF1EF),
+)
+
+val AsukaDark = darkColorScheme(
+    primary = Color(0xFFFFB4AB),
+    onPrimary = Color(0xFF690005),
+    primaryContainer = Color(0xFF93000A),
+    onPrimaryContainer = Color(0xFFFFDAD6),
+    secondary = Color(0xFFE7BDB7),
+    onSecondary = Color(0xFF442926),
+    secondaryContainer = Color(0xFF5D3F3B),
+    onSecondaryContainer = Color(0xFFFFDAD5),
+    background = Color(0xFF1A1110),
+    surface = Color(0xFF1A1110),
+    surfaceContainerHigh = Color(0xFF2B201F),
+    surfaceContainerLow = Color(0xFF201716),
+)
+
+val TotoroLight = lightColorScheme(
+    primary = Color(0xFF3B6470),
+    onPrimary = Color.White,
+    primaryContainer = Color(0xFFBFE9F8),
+    onPrimaryContainer = Color(0xFF001F27),
+    secondary = Color(0xFF4C616B),
+    onSecondary = Color.White,
+    secondaryContainer = Color(0xFFCFE6F1),
+    onSecondaryContainer = Color(0xFF071E26),
+    background = Color(0xFFF6FAFB),
+    surface = Color(0xFFF6FAFB),
+    surfaceContainerHigh = Color(0xFFE7EFF2),
+    surfaceContainerLow = Color(0xFFEFF5F7),
+)
+
+val TotoroDark = darkColorScheme(
+    primary = Color(0xFFA3CDDB),
+    onPrimary = Color(0xFF033541),
+    primaryContainer = Color(0xFF214C58),
+    onPrimaryContainer = Color(0xFFBFE9F8),
+    secondary = Color(0xFFB3CAD5),
+    onSecondary = Color(0xFF1E333C),
+    secondaryContainer = Color(0xFF354A53),
+    onSecondaryContainer = Color(0xFFCFE6F1),
+    background = Color(0xFF0F1416),
+    surface = Color(0xFF0F1416),
+    surfaceContainerHigh = Color(0xFF21282B),
+    surfaceContainerLow = Color(0xFF161C1E),
+)
+
+val LavenderLight = lightColorScheme(
+    primary = Color(0xFF6B4EA2),
+    onPrimary = Color.White,
+    primaryContainer = Color(0xFFEBDDFF),
+    onPrimaryContainer = Color(0xFF25005A),
+    secondary = Color(0xFF625B71),
+    onSecondary = Color.White,
+    secondaryContainer = Color(0xFFE8DEF8),
+    onSecondaryContainer = Color(0xFF1E192B),
+    background = Color(0xFFFFF7FF),
+    surface = Color(0xFFFFF7FF),
+    surfaceContainerHigh = Color(0xFFF1E9F4),
+    surfaceContainerLow = Color(0xFFFAF1FB),
+)
+
+val LavenderDark = darkColorScheme(
+    primary = Color(0xFFD4BBFF),
+    onPrimary = Color(0xFF3C1D71),
+    primaryContainer = Color(0xFF533589),
+    onPrimaryContainer = Color(0xFFEBDDFF),
+    secondary = Color(0xFFCCC2DC),
+    onSecondary = Color(0xFF332D41),
+    secondaryContainer = Color(0xFF4A4458),
+    onSecondaryContainer = Color(0xFFE8DEF8),
+    background = Color(0xFF151218),
+    surface = Color(0xFF151218),
+    surfaceContainerHigh = Color(0xFF27232B),
+    surfaceContainerLow = Color(0xFF1D1A21),
+)
+
+data class ThemePaletteInfo(
+    val key: String,
+    val name: String,
+    val primaryColor: Color,
+    val secondaryColor: Color,
+    val previewLight: androidx.compose.material3.ColorScheme,
+    val previewDark: androidx.compose.material3.ColorScheme,
+)
+
+val ThemePalettes: List<ThemePaletteInfo> = listOf(
+    ThemePaletteInfo("system", "Dynamic Monet", Color(0xFF0061A4), Color(0xFF535F70), ExpressiveLight, ExpressiveDark),
+    ThemePaletteInfo("expressive", "Expressive", Color(0xFF9C4146), Color(0xFF775656), ExpressiveLight, ExpressiveDark),
+    ThemePaletteInfo("miku", "Miku", Color(0xFF00A39B), Color(0xFF4A6361), MikuLight, MikuDark),
+    ThemePaletteInfo("asuka", "Asuka", Color(0xFFB3261E), Color(0xFF775652), AsukaLight, AsukaDark),
+    ThemePaletteInfo("totoro", "Totoro", Color(0xFF3B6470), Color(0xFF4C616B), TotoroLight, TotoroDark),
+    ThemePaletteInfo("ocean", "Ocean", Color(0xFF006590), Color(0xFF4F606E), OceanLight, OceanDark),
+    ThemePaletteInfo("forest", "Forest", Color(0xFF236A4C), Color(0xFF4F6354), ForestLight, ForestDark),
+    ThemePaletteInfo("blossom", "Blossom", Color(0xFF8C4A60), Color(0xFF74565F), BlossomLight, BlossomDark),
+    ThemePaletteInfo("lavender", "Lavender", Color(0xFF6B4EA2), Color(0xFF625B71), LavenderLight, LavenderDark),
+    ThemePaletteInfo("monochrome", "Monochrome", Color(0xFF2E2E2E), Color(0xFF5C5C5C), MonochromeLight, MonochromeDark),
+)
+
 @Composable
 fun SeiriTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
     palette: String = "system",
+    amoledBlack: Boolean = false,
     content: @Composable () -> Unit,
 ) {
     val context = LocalContext.current
-    val colorScheme = when (palette) {
+    val baseScheme = when (palette) {
         "expressive" -> if (darkTheme) ExpressiveDark else ExpressiveLight
+        "miku" -> if (darkTheme) MikuDark else MikuLight
+        "asuka" -> if (darkTheme) AsukaDark else AsukaLight
+        "totoro" -> if (darkTheme) TotoroDark else TotoroLight
         "ocean" -> if (darkTheme) OceanDark else OceanLight
         "forest" -> if (darkTheme) ForestDark else ForestLight
         "blossom" -> if (darkTheme) BlossomDark else BlossomLight
+        "lavender" -> if (darkTheme) LavenderDark else LavenderLight
         "monochrome" -> if (darkTheme) MonochromeDark else MonochromeLight
         else -> if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+    }
+    val colorScheme = if (darkTheme && amoledBlack) {
+        baseScheme.copy(
+            background = Color.Black,
+            surface = Color.Black,
+            surfaceContainerLowest = Color.Black,
+            surfaceContainerLow = Color(0xFF080808),
+            surfaceContainer = Color(0xFF101010),
+            surfaceContainerHigh = Color(0xFF1A1A1A),
+            surfaceContainerHighest = Color(0xFF242424),
+        )
+    } else {
+        baseScheme
     }
     val typography = remember { seiriTypography() }
     MaterialTheme(colorScheme = colorScheme, typography = typography, content = content)

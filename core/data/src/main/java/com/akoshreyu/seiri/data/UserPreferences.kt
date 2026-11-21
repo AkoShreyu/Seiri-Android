@@ -106,6 +106,18 @@ class UserPreferences private constructor(
         dataStore.data.map { it[THEME_PALETTE] ?: "system" }.distinctUntilChanged()
     }
 
+    val amoledBlack: Flow<Boolean> by lazy {
+        dataStore.data.map { it[AMOLED_BLACK] == true }.distinctUntilChanged()
+    }
+
+    val themeMode: Flow<String> by lazy {
+        dataStore.data.map { it[THEME_MODE] ?: "system" }.distinctUntilChanged()
+    }
+
+    val dynamicColor: Flow<Boolean> by lazy {
+        dataStore.data.map { it[DYNAMIC_COLOR] ?: true }.distinctUntilChanged()
+    }
+
     val viewerQuickActions: Flow<List<String>> by lazy {
         dataStore.data.map { prefs ->
             val raw = prefs[VIEWER_ACTIONS]
@@ -231,6 +243,24 @@ class UserPreferences private constructor(
     suspend fun setThemePalette(palette: String) {
         dataStore.edit { prefs ->
             if (palette == "system") prefs.remove(THEME_PALETTE) else prefs[THEME_PALETTE] = palette
+        }
+    }
+
+    suspend fun setAmoledBlack(enabled: Boolean) {
+        dataStore.edit { prefs ->
+            if (!enabled) prefs.remove(AMOLED_BLACK) else prefs[AMOLED_BLACK] = true
+        }
+    }
+
+    suspend fun setThemeMode(mode: String) {
+        dataStore.edit { prefs ->
+            if (mode == "system") prefs.remove(THEME_MODE) else prefs[THEME_MODE] = mode
+        }
+    }
+
+    suspend fun setDynamicColor(enabled: Boolean) {
+        dataStore.edit { prefs ->
+            if (enabled) prefs.remove(DYNAMIC_COLOR) else prefs[DYNAMIC_COLOR] = false
         }
     }
 
@@ -383,6 +413,9 @@ class UserPreferences private constructor(
         private val SEARCH_SAVE_HISTORY = booleanPreferencesKey("search_save_history")
         private val SEARCH_HISTORY = stringPreferencesKey("search_history")
         private val THEME_PALETTE = stringPreferencesKey("theme_palette")
+        private val AMOLED_BLACK = booleanPreferencesKey("amoled_black")
+        private val THEME_MODE = stringPreferencesKey("theme_mode")
+        private val DYNAMIC_COLOR = booleanPreferencesKey("dynamic_color")
         private val VIEWER_ACTIONS = stringPreferencesKey("viewer_quick_actions")
         private val HIDDEN_SHORTCUTS = stringSetPreferencesKey("hidden_shortcuts")
         private val GRID_CELL_DP = intPreferencesKey("grid_cell_dp")

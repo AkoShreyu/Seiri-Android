@@ -72,6 +72,19 @@ import com.akoshreyu.seiri.ui.permissions.permissionsViewModel
 import com.akoshreyu.seiri.ui.search.SearchScreen
 import com.akoshreyu.seiri.ui.search.tags.TagsScreen
 import com.akoshreyu.seiri.ui.settings.SettingsScreen
+import com.akoshreyu.seiri.ui.settings.SettingsViewModel
+import com.akoshreyu.seiri.ui.settings.AppearanceSettingsScreen
+import com.akoshreyu.seiri.ui.settings.PhotosSettingsScreen
+import com.akoshreyu.seiri.ui.settings.CollectionsSettingsScreen
+import com.akoshreyu.seiri.ui.settings.TagsSettingsScreen
+import com.akoshreyu.seiri.ui.settings.SearchSettingsScreen
+import com.akoshreyu.seiri.ui.settings.ViewerSettingsScreen
+import com.akoshreyu.seiri.ui.settings.MiscSettingsScreen
+import com.akoshreyu.seiri.ui.settings.AboutSettingsScreen
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.lifecycle.viewmodel.compose.viewModel
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import com.akoshreyu.seiri.ui.viewer.ViewerScreen
 
 private val ViewerRouteSaver = Saver<MutableState<ViewerRoute?>, List<Any>>(
@@ -119,6 +132,28 @@ fun SeiriNavHost(
         WindowInsets.navigationBars.getBottom(this).toDp()
     }
     val underBar = tabBarHideDistanceDp(navBottom.value).dp
+
+    val graph = LocalSeiriGraph.current
+    val coroutineScope = rememberCoroutineScope()
+    val settingsViewModel: SettingsViewModel = viewModel(factory = SettingsViewModel.factory(graph.preferences))
+    val palette by settingsViewModel.themePalette.collectAsStateWithLifecycle()
+    val amoledBlack by settingsViewModel.amoledBlack.collectAsStateWithLifecycle()
+    val themeMode by settingsViewModel.themeMode.collectAsStateWithLifecycle()
+    val dynamicColor by settingsViewModel.dynamicColor.collectAsStateWithLifecycle()
+    val gridSpacing by settingsViewModel.gridSpacingDp.collectAsStateWithLifecycle()
+    val deviceAlbumsColumns by settingsViewModel.deviceAlbumsColumns.collectAsStateWithLifecycle()
+    val albumGrouping by settingsViewModel.albumGrouping.collectAsStateWithLifecycle()
+    val zoomedInLayout by settingsViewModel.zoomedInLayout.collectAsStateWithLifecycle()
+    val showUntagged by settingsViewModel.showUntaggedCounts.collectAsStateWithLifecycle()
+    val showTagBadges by settingsViewModel.showTagCountBadges.collectAsStateWithLifecycle()
+    val tagDefaultSort by settingsViewModel.tagDefaultSort.collectAsStateWithLifecycle()
+    val tagShowCounts by settingsViewModel.tagShowCounts.collectAsStateWithLifecycle()
+    val searchSaveHistory by settingsViewModel.searchSaveHistory.collectAsStateWithLifecycle()
+    val videoMuted by settingsViewModel.videoMuted.collectAsStateWithLifecycle()
+    val confirmTrash by settingsViewModel.confirmTrash.collectAsStateWithLifecycle()
+    val hiddenShortcuts by settingsViewModel.hiddenShortcuts.collectAsStateWithLifecycle()
+    val viewerQuickActions by settingsViewModel.viewerQuickActions.collectAsStateWithLifecycle()
+    val browseCatalog by graph.repository.browse.collectAsStateWithLifecycle()
 
     LifecycleResumeEffect(context) {
         permissionsViewModel.refresh(context)
@@ -343,9 +378,122 @@ fun SeiriNavHost(
                     composable<SettingsRoute> {
                         ProvideTransition {
                             SettingsScreen(
+                                onNavigateToAppearance = { navController.navigate(SettingsAppearanceRoute) },
+                                onNavigateToPhotos = { navController.navigate(SettingsPhotosRoute) },
+                                onNavigateToCollections = { navController.navigate(SettingsCollectionsRoute) },
+                                onNavigateToTags = { navController.navigate(SettingsTagsRoute) },
+                                onNavigateToSearch = { navController.navigate(SettingsSearchRoute) },
+                                onNavigateToViewer = { navController.navigate(SettingsViewerRoute) },
+                                onNavigateToMisc = { navController.navigate(SettingsMiscRoute) },
+                                onNavigateToAbout = { navController.navigate(SettingsAboutRoute) },
                                 onBack = { navController.popBackStack() },
-                                onOpenHiddenFolders = { navController.navigate(HiddenFoldersRoute) },
+                            )
+                        }
+                    }
+                    composable<SettingsAppearanceRoute> {
+                        ProvideTransition {
+                            AppearanceSettingsScreen(
+                                palette = palette,
+                                amoledBlack = amoledBlack,
+                                themeMode = themeMode,
+                                dynamicColor = dynamicColor,
+                                gridSpacingDp = gridSpacing,
+                                onThemePalette = { settingsViewModel.setThemePalette(it) },
+                                onAmoledBlack = { settingsViewModel.setAmoledBlack(it) },
+                                onThemeMode = { settingsViewModel.setThemeMode(it) },
+                                onDynamicColor = { settingsViewModel.setDynamicColor(it) },
+                                onGridSpacingDp = { settingsViewModel.setGridSpacingDp(it) },
+                                onBack = { navController.popBackStack() },
+                            )
+                        }
+                    }
+                    composable<SettingsPhotosRoute> {
+                        ProvideTransition {
+                            PhotosSettingsScreen(
+                                zoomedInLayout = zoomedInLayout,
+                                albumGrouping = albumGrouping,
+                                showUntaggedCounts = showUntagged,
+                                showTagCountBadges = showTagBadges,
+                                onZoomedInLayout = { settingsViewModel.setZoomedInLayout(it) },
+                                onAlbumGrouping = { settingsViewModel.setAlbumGrouping(it) },
+                                onShowUntaggedCounts = { settingsViewModel.setShowUntaggedCounts(it) },
+                                onShowTagCountBadges = { settingsViewModel.setShowTagCountBadges(it) },
+                                onBack = { navController.popBackStack() },
+                            )
+                        }
+                    }
+                    composable<SettingsCollectionsRoute> {
+                        ProvideTransition {
+                            CollectionsSettingsScreen(
+                                deviceAlbumsColumns = deviceAlbumsColumns,
+                                hiddenShortcuts = hiddenShortcuts,
+                                onDeviceAlbumsColumns = { settingsViewModel.setDeviceAlbumsColumns(it) },
+                                onShortcutHidden = { key, hidden -> settingsViewModel.setShortcutHidden(key, hidden) },
                                 onOpenPinEditor = { navController.navigate(CollectionsTabRoute) },
+                                onOpenHiddenFolders = { navController.navigate(HiddenFoldersRoute) },
+                                onBack = { navController.popBackStack() },
+                            )
+                        }
+                    }
+                    composable<SettingsTagsRoute> {
+                        ProvideTransition {
+                            TagsSettingsScreen(
+                                tagDefaultSort = tagDefaultSort,
+                                tagShowCounts = tagShowCounts,
+                                onTagDefaultSort = { settingsViewModel.setTagDefaultSort(it) },
+                                onTagShowCounts = { settingsViewModel.setTagShowCounts(it) },
+                                onBack = { navController.popBackStack() },
+                            )
+                        }
+                    }
+                    composable<SettingsSearchRoute> {
+                        ProvideTransition {
+                            SearchSettingsScreen(
+                                searchSaveHistory = searchSaveHistory,
+                                onSearchSaveHistory = { settingsViewModel.setSearchSaveHistory(it) },
+                                onClearSearchHistory = { settingsViewModel.clearSearchHistory() },
+                                onBack = { navController.popBackStack() },
+                            )
+                        }
+                    }
+                    composable<SettingsViewerRoute> {
+                        ProvideTransition {
+                            ViewerSettingsScreen(
+                                videoMuted = videoMuted,
+                                confirmTrash = confirmTrash,
+                                viewerQuickActions = viewerQuickActions,
+                                onVideoMuted = { settingsViewModel.setVideoMuted(it) },
+                                onConfirmTrash = { settingsViewModel.setConfirmTrash(it) },
+                                onToggleViewerQuickAction = { settingsViewModel.toggleViewerQuickAction(it) },
+                                onBack = { navController.popBackStack() },
+                            )
+                        }
+                    }
+                    composable<SettingsMiscRoute> {
+                        ProvideTransition {
+                            MiscSettingsScreen(
+                                foldersCount = browseCatalog.albums.size,
+                                itemsCount = browseCatalog.allCount,
+                                totalSizeBytes = browseCatalog.allSizeBytes,
+                                onRescanMedia = {
+                                    coroutineScope.launch(Dispatchers.IO) {
+                                        graph.repository.refresh()
+                                    }
+                                },
+                                onClearCache = {
+                                    coroutineScope.launch(Dispatchers.IO) {
+                                        coil3.SingletonImageLoader.get(context).memoryCache?.clear()
+                                        coil3.SingletonImageLoader.get(context).diskCache?.clear()
+                                    }
+                                },
+                                onBack = { navController.popBackStack() },
+                            )
+                        }
+                    }
+                    composable<SettingsAboutRoute> {
+                        ProvideTransition {
+                            AboutSettingsScreen(
+                                onBack = { navController.popBackStack() },
                             )
                         }
                     }
@@ -472,9 +620,20 @@ private fun NavDestination?.tabIndex(): Int? = when {
     else -> null
 }
 
+private fun NavDestination?.isSettingsSubRoute(): Boolean =
+    this?.hasRoute<SettingsAppearanceRoute>() == true ||
+    this?.hasRoute<SettingsPhotosRoute>() == true ||
+    this?.hasRoute<SettingsCollectionsRoute>() == true ||
+    this?.hasRoute<SettingsTagsRoute>() == true ||
+    this?.hasRoute<SettingsSearchRoute>() == true ||
+    this?.hasRoute<SettingsViewerRoute>() == true ||
+    this?.hasRoute<SettingsMiscRoute>() == true ||
+    this?.hasRoute<SettingsAboutRoute>() == true
+
 private fun NavDestination?.isDetailRoute(): Boolean =
     this?.hasRoute<AlbumRoute>() == true ||
     this?.hasRoute<SettingsRoute>() == true ||
+    this?.isSettingsSubRoute() == true ||
     this?.hasRoute<HiddenFoldersRoute>() == true
 
 private fun NavDestination?.isSearchRoute(): Boolean =

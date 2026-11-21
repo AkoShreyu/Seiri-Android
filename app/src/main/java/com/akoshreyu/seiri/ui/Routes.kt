@@ -30,6 +30,30 @@ data object HiddenFoldersRoute
 data object SettingsRoute
 
 @Serializable
+data object SettingsAppearanceRoute
+
+@Serializable
+data object SettingsPhotosRoute
+
+@Serializable
+data object SettingsCollectionsRoute
+
+@Serializable
+data object SettingsTagsRoute
+
+@Serializable
+data object SettingsSearchRoute
+
+@Serializable
+data object SettingsViewerRoute
+
+@Serializable
+data object SettingsMiscRoute
+
+@Serializable
+data object SettingsAboutRoute
+
+@Serializable
 data class AlbumRoute(val albumKey: String)
 
 @Serializable

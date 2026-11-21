@@ -31,7 +31,15 @@ class MainActivity : ComponentActivity() {
         setContent {
             CompositionLocalProvider(LocalSeiriGraph provides container) {
                 val palette by container.preferences.themePalette.collectAsStateWithLifecycle("system")
-                SeiriTheme(palette = palette) {
+                val amoledBlack by container.preferences.amoledBlack.collectAsStateWithLifecycle(false)
+                val themeMode by container.preferences.themeMode.collectAsStateWithLifecycle("system")
+                val systemDark = androidx.compose.foundation.isSystemInDarkTheme()
+                val isDark = when (themeMode) {
+                    "light" -> false
+                    "dark" -> true
+                    else -> systemDark
+                }
+                SeiriTheme(darkTheme = isDark, palette = palette, amoledBlack = amoledBlack) {
                     SeiriNavHost()
                 }
             }
