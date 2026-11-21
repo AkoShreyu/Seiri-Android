@@ -13,6 +13,9 @@ package com.akoshreyu.seiri.ui.album
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
@@ -73,9 +76,14 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import com.akoshreyu.seiri.ui.ClipboardCopy
 import com.akoshreyu.seiri.ui.GalleryLayoutMode
+import com.akoshreyu.seiri.ui.GridMorphOverlay
 import com.akoshreyu.seiri.ui.LocalGalleryViewerBridge
 import com.akoshreyu.seiri.ui.Lora
+import com.akoshreyu.seiri.ui.gridLevelNeighbour
+import com.akoshreyu.seiri.ui.gridRubberBand
+import com.akoshreyu.seiri.ui.layoutMasonrySections
 import com.akoshreyu.seiri.ui.pointerSpan
+import com.akoshreyu.seiri.ui.scrollOffsetForViewportTop
 import com.akoshreyu.seiri.ui.toLayoutMode
 import com.akoshreyu.seiri.ui.toZoomLevel
 import kotlinx.coroutines.delay
@@ -882,6 +890,19 @@ private fun AlbumPagesGrid(
         animationSpec = spring(dampingRatio = 0.8f, stiffness = 380f),
         label = "pinchScale",
     )
+    var isMorphing by remember { mutableStateOf(false) }
+    var isSettling by remember { mutableStateOf(false) }
+    var morphGestureProgress by remember { mutableFloatStateOf(0f) }
+    var morphSourceMode by remember { mutableStateOf(GalleryLayoutMode.COMFORTABLE_GRID) }
+    var morphDestMode by remember { mutableStateOf<GalleryLayoutMode?>(null) }
+    var morphAnchorIndex by remember { mutableIntStateOf(0) }
+    var morphSourceScrollY by remember { mutableFloatStateOf(0f) }
+    val morphProgress = remember { Animatable(0f) }
+    var morphPanOffset by remember { mutableStateOf(Offset.Zero) }
+    var morphRubberScale by remember { mutableFloatStateOf(1f) }
+    var morphSourceGeometry by remember { mutableStateOf(SectionGeometry.Empty) }
+    var morphDestGeometry by remember { mutableStateOf<SectionGeometry?>(null) }
+    var skipNextModeScroll by remember { mutableStateOf(false) }
     var viewportWidth by remember { mutableFloatStateOf(widthPx.toFloat()) }
     var viewportHeight by remember { mutableFloatStateOf(heightPx.toFloat()) }
     val gapPx = with(density) { gridSpacing.dp.toPx() }
@@ -908,7 +929,7 @@ private fun AlbumPagesGrid(
             sectionSpans(buckets(SectionGrain.Day))
         }
     }
-    val monthSpans = if (shown == GridZoomLevel.Month || isPinching || grouping == AlbumGrouping.Month) {
+    val monthSpans = if (shown == GridZoomLevel.Month || isPinching || isMorphing || grouping == AlbumGrouping.Month) {
         remember(if (hasScrubTimes) Unit else snapshot, scrubTimes, zone, pageCount) {
             if (hasScrubTimes) {
                 sectionSpansFromTimes(scrubTimes, SectionGrain.Month, zone)
@@ -927,8 +948,8 @@ private fun AlbumPagesGrid(
     val headerGrain = if (grouping == AlbumGrouping.Month || shown == GridZoomLevel.Month) SectionGrain.Month else SectionGrain.Day
     val currentMode = shown.toLayoutMode(zoomedInLayout)
     val isRiver = currentMode == GalleryLayoutMode.RIVER_GRID
-    val aspects = remember(isRiver, snapshot, pageCount) {
-        if (!isRiver || pageCount <= 0) return@remember emptyList()
+    val aspects = remember(snapshot, pageCount) {
+        if (pageCount <= 0) return@remember emptyList()
         List(pageCount) { index ->
             val item = snapshot.getOrNull(index)
             if (item == null) 1f else item.comfortableAspect()
@@ -958,12 +979,14 @@ private fun AlbumPagesGrid(
         }
         GalleryLayoutMode.MASONRY_GRID -> {
             val cols = fixedColumns ?: 2
-            layoutSquareSections(
-                spans,
-                cols.coerceAtLeast(1),
-                squareCellSize(viewportWidth, cols, gapPx),
-                gapPx,
-                headerPx,
+            val masonryGap = with(density) { 6.dp.toPx() }
+            layoutMasonrySections(
+                spans = spans,
+                aspects = aspects,
+                columns = cols.coerceAtLeast(1),
+                viewportWidthPx = viewportWidth,
+                gapPx = masonryGap,
+                headerPx = headerPx,
             )
         }
         GalleryLayoutMode.RIVER_GRID -> {
@@ -1009,6 +1032,11 @@ private fun AlbumPagesGrid(
     LaunchedEffect(shown, zoomedInLayout) {
         val targetMode = shown.toLayoutMode(zoomedInLayout)
         if (targetMode != lastMode) {
+            if (skipNextModeScroll) {
+                skipNextModeScroll = false
+                lastMode = targetMode
+                return@LaunchedEffect
+            }
             val fromIndex = when (lastMode) {
                 GalleryLayoutMode.COMPACT_GRID -> gridState5.firstVisibleItemIndex
                 GalleryLayoutMode.COMFORTABLE_GRID -> gridState3.firstVisibleItemIndex
@@ -1183,7 +1211,13 @@ private fun AlbumPagesGrid(
                 var currentZoom = 1f
                 var activePinch = false
                 var gestureCentroid = Offset.Zero
+                var startCentroid = Offset.Zero
                 val slop = viewConfiguration.touchSlop
+                var currentSourceMode = currentShown.toLayoutMode(zoomedInLayout)
+                var currentTargetMode: GalleryLayoutMode? = null
+                var activeSourceGeom: SectionGeometry? = null
+                var activeDestGeom: SectionGeometry? = null
+
                 while (true) {
                     val event = awaitPointerEvent(PointerEventPass.Initial)
                     val pressed = event.changes.filter { it.pressed }
@@ -1204,17 +1238,57 @@ private fun AlbumPagesGrid(
                         if (kotlin.math.abs(span - startSpan) >= slop) {
                             activePinch = true
                             isPinching = true
+                            isMorphing = true
                             indicatorVisible = true
                             lastSpan = span
                             currentZoom = 1f
-                            pinchScale = 1f
-                            pinchCentroid = gestureCentroid
+                            startCentroid = gestureCentroid
+                            morphPanOffset = Offset.Zero
+                            morphRubberScale = 1f
+
+                            currentSourceMode = currentShown.toLayoutMode(zoomedInLayout)
+                            morphSourceMode = currentSourceMode
+                            val scrollY = contentScrollY()
+                            morphSourceScrollY = scrollY
+
+                            val anchor = cellAt(currentGeometry.cellRects, gestureCentroid.x, gestureCentroid.y + scrollY) ?: 0
+                            morphAnchorIndex = anchor
+                            activeSourceGeom = currentGeometry
+                            morphSourceGeometry = currentGeometry
                         }
                     } else if (lastSpan > 0f && span > 0f) {
                         currentZoom *= span / lastSpan
                         lastSpan = span
-                        pinchScale = currentZoom
-                        pinchCentroid = gestureCentroid
+                        morphPanOffset = gestureCentroid - startCentroid
+
+                        val towardLarger = currentZoom >= 1f
+                        val targetLevel = gridLevelNeighbour(currentSourceMode.toZoomLevel(), towardLarger)
+                        val targetLayout = targetLevel?.toLayoutMode(zoomedInLayout)
+
+                        if (targetLayout != currentTargetMode) {
+                            currentTargetMode = targetLayout
+                            morphDestMode = targetLayout
+                            if (targetLayout != null) {
+                                activeDestGeom = geometryFor(targetLayout)
+                                morphDestGeometry = activeDestGeom
+                            } else {
+                                activeDestGeom = null
+                                morphDestGeometry = null
+                            }
+                        }
+
+                        if (targetLayout != null) {
+                            val p = if (towardLarger) {
+                                ((currentZoom - 1f) / 0.5f).coerceIn(0f, 1f)
+                            } else {
+                                ((1f - currentZoom) / 0.4f).coerceIn(0f, 1f)
+                            }
+                            morphGestureProgress = p
+                            morphRubberScale = 1f
+                        } else {
+                            morphGestureProgress = 0f
+                            morphRubberScale = gridRubberBand(currentZoom)
+                        }
                     }
                     if (activePinch) {
                         event.changes.forEach { it.consume() }
@@ -1223,55 +1297,100 @@ private fun AlbumPagesGrid(
                 if (activePinch) {
                     isPinching = false
                     val finalScale = currentZoom
-                    val currentMode = currentShown.toLayoutMode(zoomedInLayout)
-                    pinchScale = 1f
-                    if (finalScale > 1.25f) {
-                        when (currentMode) {
-                            GalleryLayoutMode.COMPACT_GRID -> {
-                                view.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
-                                currentOnLevel(GridZoomLevel.Day)
+                    val targetMode = currentTargetMode
+                    val isRubberBanding = targetMode == null
+                    val currentP = morphGestureProgress
+
+                    if (isRubberBanding) {
+                        if (finalScale > 1.25f && (currentSourceMode == GalleryLayoutMode.RIVER_GRID || currentSourceMode == GalleryLayoutMode.MASONRY_GRID)) {
+                            val hitItem = when (currentSourceMode) {
+                                GalleryLayoutMode.MASONRY_GRID -> staggeredGridState.layoutInfo.visibleItemsInfo.firstOrNull { info ->
+                                    gestureCentroid.x >= info.offset.x &&
+                                        gestureCentroid.x < info.offset.x + info.size.width &&
+                                        gestureCentroid.y >= info.offset.y &&
+                                        gestureCentroid.y < info.offset.y + info.size.height
+                                }?.index
+                                GalleryLayoutMode.RIVER_GRID -> listState.layoutInfo.visibleItemsInfo.firstOrNull { info: LazyListItemInfo ->
+                                    gestureCentroid.y >= info.offset.toFloat() && gestureCentroid.y < (info.offset + info.size).toFloat()
+                                }?.index
+                                GalleryLayoutMode.COMPACT_GRID,
+                                GalleryLayoutMode.COMFORTABLE_GRID -> null
                             }
-                            GalleryLayoutMode.COMFORTABLE_GRID -> {
+                            val slotIndex = hitItem
+                            val mediaIndex = slotIndex?.let { cellMediaAt(currentGeometry.slots, it) }
+                                ?: cellAt(currentGeometry.cellRects, gestureCentroid.x, gestureCentroid.y + contentScrollY())
+                            val item = mediaIndex?.let { pages.peek(it) }
+                            if (mediaIndex != null && item != null) {
                                 view.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
-                                currentOnLevel(GridZoomLevel.Comfortable)
-                            }
-                            GalleryLayoutMode.MASONRY_GRID,
-                            GalleryLayoutMode.RIVER_GRID -> {
-                                val hitItem = when (currentMode) {
-                                    GalleryLayoutMode.MASONRY_GRID -> staggeredGridState.layoutInfo.visibleItemsInfo.firstOrNull { info ->
-                                        gestureCentroid.x >= info.offset.x &&
-                                            gestureCentroid.x < info.offset.x + info.size.width &&
-                                            gestureCentroid.y >= info.offset.y &&
-                                            gestureCentroid.y < info.offset.y + info.size.height
-                                    }?.index
-                                    GalleryLayoutMode.RIVER_GRID -> listState.layoutInfo.visibleItemsInfo.firstOrNull { info: LazyListItemInfo ->
-                                        gestureCentroid.y >= info.offset.toFloat() && gestureCentroid.y < (info.offset + info.size).toFloat()
-                                    }?.index
-                                    GalleryLayoutMode.COMPACT_GRID,
-                                    GalleryLayoutMode.COMFORTABLE_GRID -> null
-                                }
-                                val slotIndex = hitItem
-                                val mediaIndex = slotIndex?.let { cellMediaAt(currentGeometry.slots, it) }
-                                    ?: cellAt(currentGeometry.cellRects, gestureCentroid.x, gestureCentroid.y + contentScrollY())
-                                val item = mediaIndex?.let { pages.peek(it) }
-                                if (mediaIndex != null && item != null) {
-                                    view.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
-                                    currentOnOpenItem(mediaIndex, item.id)
-                                }
+                                currentOnOpenItem(mediaIndex, item.id)
                             }
                         }
-                    } else if (finalScale < 0.75f) {
-                        when (currentMode) {
-                            GalleryLayoutMode.MASONRY_GRID,
-                            GalleryLayoutMode.RIVER_GRID -> {
-                                view.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
-                                currentOnLevel(GridZoomLevel.Day)
+                        scope.launch {
+                            animate(
+                                initialValue = morphRubberScale,
+                                targetValue = 1f,
+                                animationSpec = tween(150, easing = LinearOutSlowInEasing),
+                            ) { value, _ ->
+                                morphRubberScale = value
                             }
-                            GalleryLayoutMode.COMFORTABLE_GRID -> {
-                                view.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
-                                currentOnLevel(GridZoomLevel.Month)
+                            isMorphing = false
+                            morphGestureProgress = 0f
+                        }
+                    } else if (currentP >= 0.25f || finalScale > 1.15f || finalScale < 0.85f) {
+                        isSettling = true
+                        scope.launch {
+                            morphProgress.snapTo(morphGestureProgress)
+                            morphProgress.animateTo(
+                                targetValue = 1f,
+                                animationSpec = spring(
+                                    dampingRatio = Spring.DampingRatioNoBouncy,
+                                    stiffness = Spring.StiffnessMediumLow,
+                                ),
+                            )
+                            view.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
+
+                            val destGeom = activeDestGeom ?: geometryFor(targetMode)
+                            val anchorSlot = destGeom.mediaSlot.getOrElse(morphAnchorIndex) { morphAnchorIndex }
+                            val anchorSourceRect = activeSourceGeom?.cellRects?.getOrNull(morphAnchorIndex)
+                                ?: currentGeometry.cellRects.getOrNull(morphAnchorIndex)
+                            val anchorDestRect = destGeom.cellRects.getOrNull(morphAnchorIndex)
+                            val viewportY = if (anchorSourceRect != null && anchorDestRect != null) {
+                                anchorSourceRect.top - morphSourceScrollY + morphPanOffset.y
+                            } else {
+                                0f
                             }
-                            GalleryLayoutMode.COMPACT_GRID -> Unit
+                            val targetScrollOffset = scrollOffsetForViewportTop(viewportY)
+
+                            skipNextModeScroll = true
+                            currentOnLevel(targetMode.toZoomLevel())
+
+                            when (targetMode) {
+                                GalleryLayoutMode.COMPACT_GRID -> gridState5.scrollToItem(anchorSlot, targetScrollOffset)
+                                GalleryLayoutMode.COMFORTABLE_GRID -> gridState3.scrollToItem(anchorSlot, targetScrollOffset)
+                                GalleryLayoutMode.MASONRY_GRID -> staggeredGridState.scrollToItem(anchorSlot, targetScrollOffset)
+                                GalleryLayoutMode.RIVER_GRID -> listState.scrollToItem(anchorSlot, targetScrollOffset)
+                            }
+
+                            delay(24L)
+                            isSettling = false
+                            isMorphing = false
+                            morphGestureProgress = 0f
+                            morphProgress.snapTo(0f)
+                        }
+                    } else {
+                        isSettling = true
+                        scope.launch {
+                            morphProgress.snapTo(morphGestureProgress)
+                            morphProgress.animateTo(
+                                targetValue = 0f,
+                                animationSpec = spring(
+                                    dampingRatio = Spring.DampingRatioNoBouncy,
+                                    stiffness = Spring.StiffnessMediumLow,
+                                ),
+                            )
+                            isSettling = false
+                            isMorphing = false
+                            morphGestureProgress = 0f
                         }
                     }
                     scope.launch {
@@ -1287,15 +1406,7 @@ private fun AlbumPagesGrid(
             Modifier
                 .fillMaxSize()
                 .graphicsLayer {
-                    val scale = if (isPinching) pinchScale else animatedPinchScale
-                    scaleX = scale
-                    scaleY = scale
-                    if (viewportWidth > 0f && viewportHeight > 0f && pinchCentroid != Offset.Zero) {
-                        transformOrigin = TransformOrigin(
-                            (pinchCentroid.x / viewportWidth).coerceIn(0f, 1f),
-                            (pinchCentroid.y / viewportHeight).coerceIn(0f, 1f),
-                        )
-                    }
+                    alpha = if (isMorphing) 0f else 1f
                 },
         ) {
             if (pages.itemCount == 0 && pages.loadState.refresh is LoadState.Loading) {
@@ -1532,6 +1643,50 @@ private fun AlbumPagesGrid(
                 }
             }
         }
+
+        if (isMorphing) {
+            GridMorphOverlay(
+                sourceGeometry = morphSourceGeometry,
+                destGeometry = morphDestGeometry,
+                anchorIndex = morphAnchorIndex,
+                sourceScrollY = morphSourceScrollY,
+                progress = { if (isSettling) morphProgress.value else morphGestureProgress },
+                panOffset = { morphPanOffset },
+                rubberScale = { morphRubberScale },
+                viewportWidthPx = viewportWidth,
+                viewportHeightPx = viewportHeight,
+                count = pages.itemCount,
+                spans = spans,
+                sourceCornerDp = if (morphSourceMode == GalleryLayoutMode.MASONRY_GRID) 12f else 0f,
+                destCornerDp = if (morphDestMode == GalleryLayoutMode.MASONRY_GRID) 12f else 0f,
+                headerPx = headerPx,
+                headerContent = { secIndex ->
+                    SectionHeaderSlot(
+                        span = spans[secIndex],
+                        snapshot = snapshot,
+                        today = today,
+                        grain = headerGrain,
+                        selection = selection,
+                        onSelectSection = onSelectSection,
+                    )
+                },
+                cell = { mediaIndex ->
+                    val item = snapshot.getOrNull(mediaIndex) ?: pages.peek(mediaIndex)
+                    PagingCell(
+                        item = item,
+                        index = mediaIndex,
+                        badges = badges,
+                        selection = selection,
+                        onOpenItem = onOpenItem,
+                        onToggleItem = onToggleItem,
+                        onLongPressItem = null,
+                        square = false,
+                        showUntagged = showUntagged,
+                        showCountBadges = showCountBadges,
+                    )
+                },
+            )
+        }
     }
         AnimatedVisibility(
             visible = indicatorVisible,
@@ -1548,7 +1703,7 @@ private fun AlbumPagesGrid(
                 tonalElevation = 4.dp,
             ) {
                 Text(
-                    text = shown.toLayoutMode(zoomedInLayout).label,
+                    text = (if (isMorphing && morphDestMode != null && (if (isSettling) morphProgress.value else morphGestureProgress) >= 0.5f) morphDestMode!!.label else shown.toLayoutMode(zoomedInLayout).label),
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.onSurface,

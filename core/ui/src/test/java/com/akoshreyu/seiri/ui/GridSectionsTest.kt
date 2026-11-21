@@ -71,6 +71,43 @@ class GridSectionsTest {
     }
 
     @Test
+    fun masonryLayoutAlternatesShortestColumnAndPushesHeadersDown() {
+        val spans = listOf(SectionSpan(1L, 0, 3), SectionSpan(2L, 3, 4))
+        // 2 columns, viewport width 206, gap 6 -> colWidth = (206 - 6) / 2 = 100
+        // Item 0: aspect 1.0 -> height 100 -> placed in lane 0 (top 54, bottom 154)
+        // Item 1: aspect 2.0 -> height 50 -> placed in lane 1 (top 54, bottom 104)
+        // Item 2: aspect 1.0 -> height 100 -> minH is lane 1 (104) -> placed in lane 1 (top 110, bottom 210)
+        // Header 1: maxCol is max(154, 210) = 210 -> headerTop = 210 + 6 = 216
+        val aspects = listOf(1.0f, 2.0f, 1.0f, 1.0f)
+        val geometry = layoutMasonrySections(
+            spans = spans,
+            aspects = aspects,
+            columns = 2,
+            viewportWidthPx = 206f,
+            gapPx = 6f,
+            headerPx = 48f,
+        )
+        assertEquals(0f, geometry.headerTops[0], 0f)
+        assertEquals(54f, geometry.cellRects[0].top, 0f)
+        assertEquals(0f, geometry.cellRects[0].left, 0f)
+        assertEquals(100f, geometry.cellRects[0].height, 0f)
+
+        assertEquals(54f, geometry.cellRects[1].top, 0f)
+        assertEquals(106f, geometry.cellRects[1].left, 0f)
+        assertEquals(50f, geometry.cellRects[1].height, 0f)
+
+        // Item 2 placed in lane 1 at 104 + 6 = 110
+        assertEquals(110f, geometry.cellRects[2].top, 0f)
+        assertEquals(106f, geometry.cellRects[2].left, 0f)
+
+        // Header 1 placed at max(154, 210) + 6 = 216
+        assertEquals(216f, geometry.headerTops[1], 0f)
+        // Item 3 placed after header at 216 + 48 + 6 = 270
+        assertEquals(270f, geometry.cellRects[3].top, 0f)
+        assertEquals(5, geometry.mediaSlot[3])
+    }
+
+    @Test
     fun pillHidesNearItsHeaderAndWhileSelecting() {
         val tops = listOf(0f, 200f, 500f)
         assertEquals(0, activeSectionIndex(tops, scrollY = 0f))

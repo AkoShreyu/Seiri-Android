@@ -256,6 +256,68 @@ fun layoutComfortableSections(
     }
 }
 
+/**
+ * 2-column (or N-column) masonry / staggered layout with natural aspect ratios.
+ * Respects section boundaries with full-width headers.
+ */
+fun layoutMasonrySections(
+    spans: List<SectionSpan>,
+    aspects: List<Float>,
+    columns: Int = 2,
+    viewportWidthPx: Float,
+    gapPx: Float,
+    headerPx: Float,
+): SectionGeometry {
+    val count = spans.sumOf { (it.endExclusive - it.start).coerceAtLeast(0) }
+    val writer = SectionWriter(count, spans.size)
+    val cols = columns.coerceAtLeast(1)
+    val colWidth = ((viewportWidthPx - gapPx * (cols - 1)) / cols).coerceAtLeast(1f)
+    val colHeights = FloatArray(cols) { 0f }
+
+    for (index in spans.indices) {
+        val span = spans[index]
+        if (span.bucket != null && headerPx > 0f) {
+            val maxCol = colHeights.maxOrNull() ?: 0f
+            val headerTop = if (index == 0 && maxCol == 0f) 0f else maxCol + gapPx
+            writer.addHeader(index, headerTop)
+            val afterHeader = headerTop + headerPx
+            for (c in 0 until cols) {
+                colHeights[c] = afterHeader
+            }
+        }
+
+        for (itemIdx in span.start until span.endExclusive) {
+            var bestLane = 0
+            var minH = colHeights[0]
+            for (c in 1 until cols) {
+                if (colHeights[c] < minH) {
+                    minH = colHeights[c]
+                    bestLane = c
+                }
+            }
+            val rawAspect = aspects.getOrElse(itemIdx) { 1f }
+            val aspect = if (rawAspect.isFinite() && rawAspect > 0f) rawAspect.coerceIn(0.5f, 2.0f) else 1f
+            val itemHeight = colWidth / aspect
+            val itemTop = colHeights[bestLane] + gapPx
+            val left = bestLane * (colWidth + gapPx)
+            val rect = GridRect(left, itemTop, colWidth, itemHeight)
+            writer.addCell(index, itemIdx, rect, itemTop)
+            colHeights[bestLane] = itemTop + itemHeight
+        }
+    }
+    val contentHeight = colHeights.maxOrNull() ?: 0f
+    writer.contentHeight = contentHeight
+    return SectionGeometry(
+        spans = spans,
+        slots = writer.slots,
+        slotTops = writer.slotTops,
+        cellRects = writer.cellRects,
+        mediaSlot = writer.mediaSlot,
+        headerTops = writer.headerTops,
+        contentHeight = contentHeight,
+    )
+}
+
 private class SectionWriter(count: Int, spanCount: Int) {
     val slots = ArrayList<GridSlot>()
     val slotTops = ArrayList<Float>()
