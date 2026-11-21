@@ -57,15 +57,14 @@ fun GridMorphOverlay(
     if (count <= 0 || viewportWidthPx <= 0f || sourceGeometry.cellRects.isEmpty()) return
     val density = LocalDensity.current
     val anchor = anchorIndex.coerceIn(0, count - 1)
-    val anchorSource = sourceGeometry.cellRects.getOrNull(anchor) ?: return
-    val anchorDest = destGeometry?.cellRects?.getOrNull(anchor) ?: anchorSource
-
-    val start = (anchor - 54).coerceAtLeast(0)
-    val end = (anchor + 54).coerceAtMost(count - 1)
+    val anchorSource = sourceGeometry.cellRects.getOrNull(anchor) ?: sourceGeometry.cellRects.firstOrNull() ?: return
+    val anchorDest = destGeometry?.cellRects?.getOrNull(anchor) ?: destGeometry?.cellRects?.firstOrNull() ?: anchorSource
 
     val visibleItems = remember(sourceGeometry, destGeometry, anchor, sourceScrollY, viewportHeightPx) {
         val list = ArrayList<Int>()
         val dy = anchorSource.top - anchorDest.top
+        val start = (anchor - 60).coerceAtLeast(0)
+        val end = (anchor + 60).coerceAtMost(count - 1)
         for (i in start..end) {
             val sRect = sourceGeometry.cellRects.getOrNull(i) ?: continue
             val top0 = sRect.top - sourceScrollY
@@ -76,13 +75,20 @@ fun GridMorphOverlay(
                 val bottom1 = dRect.bottom + dy - sourceScrollY
                 val topMin = minOf(top0, top1)
                 val bottomMax = maxOf(bottom0, bottom1)
-                if (bottomMax >= -150f && topMin <= viewportHeightPx + 150f) {
+                if (bottomMax >= -200f && topMin <= viewportHeightPx + 200f) {
                     list.add(i)
                 }
             } else {
-                if (bottom0 >= -150f && top0 <= viewportHeightPx + 150f) {
+                if (bottom0 >= -200f && top0 <= viewportHeightPx + 200f) {
                     list.add(i)
                 }
+            }
+        }
+        if (list.isEmpty() && sourceGeometry.cellRects.isNotEmpty()) {
+            val fallbackStart = (anchor - 20).coerceAtLeast(0)
+            val fallbackEnd = (anchor + 20).coerceAtMost(count - 1)
+            for (i in fallbackStart..fallbackEnd) {
+                if (i in sourceGeometry.cellRects.indices) list.add(i)
             }
         }
         list
@@ -102,11 +108,11 @@ fun GridMorphOverlay(
                 val bottom1 = top1 + headerPx
                 val topMin = minOf(top0, top1)
                 val bottomMax = maxOf(bottom0, bottom1)
-                if (bottomMax >= -50f && topMin <= viewportHeightPx + 50f) {
+                if (bottomMax >= -100f && topMin <= viewportHeightPx + 100f) {
                     list.add(s)
                 }
             } else {
-                if (bottom0 >= -50f && top0 <= viewportHeightPx + 50f) {
+                if (bottom0 >= -100f && top0 <= viewportHeightPx + 100f) {
                     list.add(s)
                 }
             }

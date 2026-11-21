@@ -213,4 +213,29 @@ class GridSectionsTest {
         assertEquals(2, directSpans[1].start)
         assertEquals(5, directSpans[1].endExclusive)
     }
+
+    @Test
+    fun comfortableSectionsGeneratesCorrectPlacementsAndRowSlots() {
+        val spans = listOf(SectionSpan(1L, 0, 8))
+        val aspects = listOf(1f, 1.5f, 0.8f, 1.2f, 1.1f, 1.3f, 0.9f, 1f)
+        val geo = layoutComfortableSections(
+            spans = spans,
+            aspects = aspects,
+            widthPx = 800,
+            gapPx = 4,
+            headerPx = 40f,
+            targetRowPx = 200,
+            minRowPx = 150,
+            maxRowPx = 260,
+        )
+
+        assertEquals(8, geo.cellRects.size)
+        for (i in 0 until 8) {
+            val rect = geo.cellRects[i]
+            assertTrue(rect.width > 0f)
+            assertTrue(rect.height > 0f)
+            assertTrue(geo.mediaSlot[i] >= 1)
+        }
+        assertTrue(geo.headerTops[0] == 0f)
+    }
 }

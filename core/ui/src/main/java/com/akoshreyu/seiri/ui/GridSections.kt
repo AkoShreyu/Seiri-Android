@@ -10,6 +10,8 @@
 package com.akoshreyu.seiri.ui
 
 import com.akoshreyu.seiri.ui.justified.ComfortableRows
+import com.akoshreyu.seiri.ui.justified.JustifiedPlacement
+import com.akoshreyu.seiri.ui.justified.JustifiedRow
 import com.akoshreyu.seiri.ui.justified.packJustifiedRows
 import java.time.Instant
 import java.time.LocalDate
@@ -227,9 +229,9 @@ fun layoutComfortableSections(
     return layoutSections(spans, headerPx, gapPx.toFloat()) { index, span, place ->
         val count = span.endExclusive - span.start
         if (count <= 0 || widthPx <= 0) return@layoutSections
-        val slice = List(count) { offset ->
-            val raw = aspects.getOrElse(span.start + offset) { 1f }
-            if (raw.isFinite() && raw > 0f) raw else 1f
+        val slice = object : AbstractList<Float>() {
+            override val size: Int get() = count
+            override fun get(index: Int): Float = aspects.getOrElse(span.start + index) { 1f }
         }
         val packed = packJustifiedRows(
             slice,
@@ -242,16 +244,7 @@ fun layoutComfortableSections(
         )
         for (row in packed.rows) {
             val top = place(row.height.toFloat())
-            val cells = (row.firstItem..row.lastItem).map { local ->
-                val placement = packed.placements[local]
-                (span.start + local) to GridRect(
-                    placement.x.toFloat(),
-                    top,
-                    placement.width.toFloat(),
-                    placement.height.toFloat(),
-                )
-            }
-            addRow(index, top, row.height.toFloat(), cells)
+            addRowPlacements(index, top, row.height.toFloat(), span.start, row, packed.placements)
         }
     }
 }
@@ -339,6 +332,31 @@ private class SectionWriter(count: Int, spanCount: Int) {
         }
         slots.add(GridSlot.Cell(section, media))
         slotTops.add(top)
+    }
+
+    fun addRowPlacements(
+        section: Int,
+        top: Float,
+        height: Float,
+        spanStart: Int,
+        row: JustifiedRow,
+        placements: List<JustifiedPlacement>,
+    ) {
+        val count = row.lastItem - row.firstItem + 1
+        if (count <= 0) return
+        val slot = slots.size
+        val firstMedia = spanStart + row.firstItem
+        val lastMedia = spanStart + row.lastItem
+        slots.add(GridSlot.Row(section, firstMedia..lastMedia, height))
+        slotTops.add(top)
+        for (local in row.firstItem..row.lastItem) {
+            val media = spanStart + local
+            if (media in cellRects.indices) {
+                val p = placements[local]
+                cellRects[media] = GridRect(p.x.toFloat(), top, p.width.toFloat(), height)
+                mediaSlot[media] = slot
+            }
+        }
     }
 
     fun addRow(section: Int, top: Float, height: Float, cells: List<Pair<Int, GridRect>>) {

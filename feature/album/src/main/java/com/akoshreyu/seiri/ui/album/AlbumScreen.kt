@@ -929,38 +929,41 @@ private fun AlbumPagesGrid(
             sectionSpans(buckets(SectionGrain.Day))
         }
     }
-    val monthSpans = if (shown == GridZoomLevel.Month || isPinching || isMorphing || grouping == AlbumGrouping.Month) {
-        remember(if (hasScrubTimes) Unit else snapshot, scrubTimes, zone, pageCount) {
-            if (hasScrubTimes) {
-                sectionSpansFromTimes(scrubTimes, SectionGrain.Month, zone)
-            } else {
-                sectionSpans(buckets(SectionGrain.Month))
-            }
+    val monthSpans = remember(if (hasScrubTimes) Unit else snapshot, scrubTimes, zone, pageCount) {
+        if (hasScrubTimes) {
+            sectionSpansFromTimes(scrubTimes, SectionGrain.Month, zone)
+        } else {
+            sectionSpans(buckets(SectionGrain.Month))
         }
-    } else {
-        emptyList()
     }
-    val spans = when (grouping) {
+    fun spansFor(mode: GalleryLayoutMode): List<SectionSpan> = when (grouping) {
         AlbumGrouping.None -> if (pageCount > 0) listOf(SectionSpan(bucket = null, start = 0, endExclusive = pageCount)) else emptyList()
         AlbumGrouping.Month -> monthSpans
-        AlbumGrouping.Day -> if (shown == GridZoomLevel.Month) monthSpans else daySpans
+        AlbumGrouping.Day -> if (mode == GalleryLayoutMode.COMPACT_GRID) monthSpans else daySpans
     }
+    val spans = spansFor(shown.toLayoutMode(zoomedInLayout))
     val headerGrain = if (grouping == AlbumGrouping.Month || shown == GridZoomLevel.Month) SectionGrain.Month else SectionGrain.Day
     val currentMode = shown.toLayoutMode(zoomedInLayout)
     val isRiver = currentMode == GalleryLayoutMode.RIVER_GRID
     val aspects = remember(snapshot, pageCount) {
         if (pageCount <= 0) return@remember emptyList()
-        List(pageCount) { index ->
-            val item = snapshot.getOrNull(index)
-            if (item == null) 1f else item.comfortableAspect()
+        object : AbstractList<Float>() {
+            override val size: Int get() = pageCount
+            override fun get(index: Int): Float {
+                val item = snapshot.getOrNull(index)
+                return if (item == null) 1f else item.comfortableAspect()
+            }
         }
     }
     val comfortableGap = with(density) { GridZoomMotion.COMFORTABLE_GUTTER_DP.dp.roundToPx() }
-    fun geometryFor(mode: GalleryLayoutMode): SectionGeometry = when (mode) {
+    val geometryCache = remember(spans, viewportWidth, gapPx, headerPx, fixedColumns, aspects, density) {
+        mutableMapOf<GalleryLayoutMode, SectionGeometry>()
+    }
+    fun computeGeometry(mode: GalleryLayoutMode): SectionGeometry = when (mode) {
         GalleryLayoutMode.COMPACT_GRID -> {
             val cols = fixedColumns ?: 5
             layoutSquareSections(
-                spans,
+                spansFor(GalleryLayoutMode.COMPACT_GRID),
                 cols.coerceAtLeast(1),
                 squareCellSize(viewportWidth, cols, gapPx),
                 gapPx,
@@ -970,7 +973,7 @@ private fun AlbumPagesGrid(
         GalleryLayoutMode.COMFORTABLE_GRID -> {
             val cols = fixedColumns ?: 3
             layoutSquareSections(
-                spans,
+                spansFor(GalleryLayoutMode.COMFORTABLE_GRID),
                 cols.coerceAtLeast(1),
                 squareCellSize(viewportWidth, cols, gapPx),
                 gapPx,
@@ -981,7 +984,7 @@ private fun AlbumPagesGrid(
             val cols = fixedColumns ?: 2
             val masonryGap = with(density) { 6.dp.toPx() }
             layoutMasonrySections(
-                spans = spans,
+                spans = spansFor(GalleryLayoutMode.MASONRY_GRID),
                 aspects = aspects,
                 columns = cols.coerceAtLeast(1),
                 viewportWidthPx = viewportWidth,
@@ -991,7 +994,7 @@ private fun AlbumPagesGrid(
         }
         GalleryLayoutMode.RIVER_GRID -> {
             layoutComfortableSections(
-                spans,
+                spansFor(GalleryLayoutMode.RIVER_GRID),
                 aspects,
                 viewportWidth.toInt().coerceAtLeast(1),
                 comfortableGap,
@@ -1003,6 +1006,8 @@ private fun AlbumPagesGrid(
             )
         }
     }
+    fun geometryFor(mode: GalleryLayoutMode): SectionGeometry =
+        geometryCache.getOrPut(mode) { computeGeometry(mode) }
     val geometry = remember(currentMode, spans, viewportWidth, gapPx, headerPx, fixedColumns, aspects, density) {
         geometryFor(currentMode)
     }
@@ -1028,6 +1033,95 @@ private fun AlbumPagesGrid(
     ) { media -> geometry.mediaSlot.getOrElse(media) { media } }
     val scope = rememberCoroutineScope()
 
+    fun contentScrollY(): Float {
+        val mode = currentShown.toLayoutMode(zoomedInLayout)
+        val first = when (mode) {
+            GalleryLayoutMode.COMPACT_GRID -> gridState5.layoutInfo.visibleItemsInfo.minByOrNull { it.index }?.let { it.index to it.offset.y }
+            GalleryLayoutMode.COMFORTABLE_GRID -> gridState3.layoutInfo.visibleItemsInfo.minByOrNull { it.index }?.let { it.index to it.offset.y }
+            GalleryLayoutMode.MASONRY_GRID -> staggeredGridState.layoutInfo.visibleItemsInfo.minByOrNull { it.index }?.let { it.index to it.offset.y }
+            GalleryLayoutMode.RIVER_GRID -> listState.layoutInfo.visibleItemsInfo.minByOrNull { it.index }?.let { info: LazyListItemInfo -> info.index to info.offset }
+        } ?: return 0f
+        val top = currentGeometry.slotTops.getOrNull(first.first) ?: return 0f
+        return top - first.second
+    }
+
+    fun findVisibleAnchor(position: Offset): Int? {
+        val mode = currentShown.toLayoutMode(zoomedInLayout)
+        val hitIndex = when (mode) {
+            GalleryLayoutMode.COMPACT_GRID -> {
+                val infos = gridState5.layoutInfo.visibleItemsInfo
+                infos.firstOrNull { info ->
+                    position.x >= info.offset.x && position.x < info.offset.x + info.size.width &&
+                        position.y >= info.offset.y && position.y < info.offset.y + info.size.height
+                }?.index ?: infos.minByOrNull { info ->
+                    val cx = info.offset.x + info.size.width / 2f
+                    val cy = info.offset.y + info.size.height / 2f
+                    val dx = position.x - cx
+                    val dy = position.y - cy
+                    dx * dx + dy * dy
+                }?.index
+            }
+            GalleryLayoutMode.COMFORTABLE_GRID -> {
+                val infos = gridState3.layoutInfo.visibleItemsInfo
+                infos.firstOrNull { info ->
+                    position.x >= info.offset.x && position.x < info.offset.x + info.size.width &&
+                        position.y >= info.offset.y && position.y < info.offset.y + info.size.height
+                }?.index ?: infos.minByOrNull { info ->
+                    val cx = info.offset.x + info.size.width / 2f
+                    val cy = info.offset.y + info.size.height / 2f
+                    val dx = position.x - cx
+                    val dy = position.y - cy
+                    dx * dx + dy * dy
+                }?.index
+            }
+            GalleryLayoutMode.MASONRY_GRID -> {
+                val infos = staggeredGridState.layoutInfo.visibleItemsInfo
+                infos.firstOrNull { info ->
+                    position.x >= info.offset.x && position.x < info.offset.x + info.size.width &&
+                        position.y >= info.offset.y && position.y < info.offset.y + info.size.height
+                }?.index ?: infos.minByOrNull { info ->
+                    val cx = info.offset.x + info.size.width / 2f
+                    val cy = info.offset.y + info.size.height / 2f
+                    val dx = position.x - cx
+                    val dy = position.y - cy
+                    dx * dx + dy * dy
+                }?.index
+            }
+            GalleryLayoutMode.RIVER_GRID -> {
+                val infos = listState.layoutInfo.visibleItemsInfo
+                val hitRow = infos.firstOrNull { info: LazyListItemInfo ->
+                    position.y >= info.offset.toFloat() && position.y < (info.offset + info.size).toFloat()
+                } ?: infos.minByOrNull { info: LazyListItemInfo ->
+                    val cy = info.offset + info.size / 2f
+                    kotlin.math.abs(position.y - cy)
+                }
+                hitRow?.index
+            }
+        } ?: return null
+        val slot = currentGeometry.slots.getOrNull(hitIndex) ?: return null
+        return when (slot) {
+            is GridSlot.Cell -> slot.mediaIndex
+            is GridSlot.Row -> {
+                var bestMedia = slot.media.first
+                var bestDist = Float.MAX_VALUE
+                for (m in slot.media) {
+                    val rect = currentGeometry.cellRects.getOrNull(m) ?: continue
+                    if (position.x >= rect.left && position.x < rect.right) {
+                        return m
+                    }
+                    val cx = rect.left + rect.width / 2f
+                    val dist = kotlin.math.abs(position.x - cx)
+                    if (dist < bestDist) {
+                        bestDist = dist
+                        bestMedia = m
+                    }
+                }
+                bestMedia
+            }
+            is GridSlot.Header -> spansFor(mode).getOrNull(slot.section)?.start ?: 0
+        }
+    }
+
     var lastMode by rememberSaveable { mutableStateOf(shown.toLayoutMode(zoomedInLayout)) }
     LaunchedEffect(shown, zoomedInLayout) {
         val targetMode = shown.toLayoutMode(zoomedInLayout)
@@ -1043,41 +1137,66 @@ private fun AlbumPagesGrid(
                 GalleryLayoutMode.MASONRY_GRID -> staggeredGridState.firstVisibleItemIndex
                 GalleryLayoutMode.RIVER_GRID -> listState.firstVisibleItemIndex
             }
-            val fromGeometry = geometryFor(lastMode)
             val mediaIndex = when {
                 fromIndex <= 0 -> 0
-                else -> fromGeometry.slots.getOrNull(fromIndex)?.let {
+                else -> currentGeometry.slots.getOrNull(fromIndex)?.let {
                     when (it) {
                         is GridSlot.Row -> it.media.first
-                        is GridSlot.Header -> spans.getOrNull(it.section)?.start ?: fromIndex
+                        is GridSlot.Header -> spansFor(lastMode).getOrNull(it.section)?.start ?: fromIndex
                         is GridSlot.Cell -> it.mediaIndex
                     }
                 } ?: fromIndex
             }
-            lastMode = targetMode
             val targetGeometry = geometryFor(targetMode)
             val targetSlot = targetGeometry.mediaSlot.getOrElse(mediaIndex) { mediaIndex }
-            if (targetSlot > 0) {
-                when (targetMode) {
-                    GalleryLayoutMode.COMPACT_GRID -> gridState5.scrollToItem(targetSlot)
-                    GalleryLayoutMode.COMFORTABLE_GRID -> gridState3.scrollToItem(targetSlot)
-                    GalleryLayoutMode.MASONRY_GRID -> staggeredGridState.scrollToItem(targetSlot)
-                    GalleryLayoutMode.RIVER_GRID -> listState.scrollToItem(targetSlot)
+
+            if (!isMorphing && viewportWidth > 0f && viewportHeight > 0f) {
+                val anchorMedia = findVisibleAnchor(Offset(viewportWidth / 2f, viewportHeight / 2f)) ?: mediaIndex
+                morphSourceMode = lastMode
+                morphDestMode = targetMode
+                morphSourceGeometry = currentGeometry
+                morphDestGeometry = targetGeometry
+                morphAnchorIndex = anchorMedia
+                morphSourceScrollY = contentScrollY()
+                morphPanOffset = Offset.Zero
+                morphRubberScale = 1f
+                isMorphing = true
+                isSettling = true
+                indicatorVisible = true
+                scope.launch {
+                    morphProgress.snapTo(0f)
+                    morphProgress.animateTo(
+                        targetValue = 1f,
+                        animationSpec = tween(durationMillis = 220, easing = LinearOutSlowInEasing),
+                    )
+                    lastMode = targetMode
+                    if (targetSlot > 0) {
+                        when (targetMode) {
+                            GalleryLayoutMode.COMPACT_GRID -> gridState5.scrollToItem(targetSlot)
+                            GalleryLayoutMode.COMFORTABLE_GRID -> gridState3.scrollToItem(targetSlot)
+                            GalleryLayoutMode.MASONRY_GRID -> staggeredGridState.scrollToItem(targetSlot)
+                            GalleryLayoutMode.RIVER_GRID -> listState.scrollToItem(targetSlot)
+                        }
+                    }
+                    delay(24L)
+                    isMorphing = false
+                    isSettling = false
+                    morphProgress.snapTo(0f)
+                    delay(500L)
+                    indicatorVisible = false
+                }
+            } else {
+                lastMode = targetMode
+                if (targetSlot > 0) {
+                    when (targetMode) {
+                        GalleryLayoutMode.COMPACT_GRID -> gridState5.scrollToItem(targetSlot)
+                        GalleryLayoutMode.COMFORTABLE_GRID -> gridState3.scrollToItem(targetSlot)
+                        GalleryLayoutMode.MASONRY_GRID -> staggeredGridState.scrollToItem(targetSlot)
+                        GalleryLayoutMode.RIVER_GRID -> listState.scrollToItem(targetSlot)
+                    }
                 }
             }
         }
-    }
-
-    fun contentScrollY(): Float {
-        val mode = currentShown.toLayoutMode(zoomedInLayout)
-        val first = when (mode) {
-            GalleryLayoutMode.COMPACT_GRID -> gridState5.layoutInfo.visibleItemsInfo.minByOrNull { it.index }?.let { it.index to it.offset.y }
-            GalleryLayoutMode.COMFORTABLE_GRID -> gridState3.layoutInfo.visibleItemsInfo.minByOrNull { it.index }?.let { it.index to it.offset.y }
-            GalleryLayoutMode.MASONRY_GRID -> staggeredGridState.layoutInfo.visibleItemsInfo.minByOrNull { it.index }?.let { it.index to it.offset.y }
-            GalleryLayoutMode.RIVER_GRID -> listState.layoutInfo.visibleItemsInfo.minByOrNull { it.index }?.let { info: LazyListItemInfo -> info.index to info.offset }
-        } ?: return 0f
-        val top = currentGeometry.slotTops.getOrNull(first.first) ?: return 0f
-        return top - first.second
     }
 
     LaunchedEffect(Unit) {
@@ -1251,7 +1370,9 @@ private fun AlbumPagesGrid(
                             val scrollY = contentScrollY()
                             morphSourceScrollY = scrollY
 
-                            val anchor = cellAt(currentGeometry.cellRects, gestureCentroid.x, gestureCentroid.y + scrollY) ?: 0
+                            val anchor = findVisibleAnchor(gestureCentroid)
+                                ?: cellAt(currentGeometry.cellRects, gestureCentroid.x, gestureCentroid.y + scrollY)
+                                ?: 0
                             morphAnchorIndex = anchor
                             activeSourceGeom = currentGeometry
                             morphSourceGeometry = currentGeometry
@@ -1406,7 +1527,7 @@ private fun AlbumPagesGrid(
             Modifier
                 .fillMaxSize()
                 .graphicsLayer {
-                    alpha = if (isMorphing) 0f else 1f
+                    alpha = if (isMorphing && morphDestGeometry != null) 0f else 1f
                 },
         ) {
             if (pages.itemCount == 0 && pages.loadState.refresh is LoadState.Loading) {
@@ -1423,6 +1544,8 @@ private fun AlbumPagesGrid(
                     label = "galleryLayoutTransition",
                     modifier = Modifier.fillMaxSize(),
                 ) { targetMode ->
+                    val modeGeom = geometryFor(targetMode)
+                    val modeSpans = spansFor(targetMode)
                     when (targetMode) {
                     GalleryLayoutMode.COMPACT_GRID -> {
                         LazyVerticalGrid(
@@ -1434,20 +1557,20 @@ private fun AlbumPagesGrid(
                             verticalArrangement = Arrangement.spacedBy(2.dp),
                         ) {
                             items(
-                                count = geometry.slots.size,
-                                key = { slotKey(geometry.slots[it]) },
+                                count = modeGeom.slots.size,
+                                key = { slotKey(modeGeom.slots[it]) },
                                 span = { index ->
-                                    if (geometry.slots[index] is GridSlot.Header) {
+                                    if (modeGeom.slots[index] is GridSlot.Header) {
                                         GridItemSpan(maxLineSpan)
                                     } else {
                                         GridItemSpan(1)
                                     }
                                 },
-                                contentType = { slotContentType(geometry.slots[it]) },
+                                contentType = { slotContentType(modeGeom.slots[it]) },
                             ) { index ->
-                                when (val slot = geometry.slots[index]) {
+                                when (val slot = modeGeom.slots[index]) {
                                     is GridSlot.Header -> SectionHeaderSlot(
-                                        span = spans[slot.section],
+                                        span = modeSpans[slot.section],
                                         snapshot = snapshot,
                                         today = today,
                                         grain = headerGrain,
@@ -1483,20 +1606,20 @@ private fun AlbumPagesGrid(
                             verticalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
                             items(
-                                count = geometry.slots.size,
-                                key = { slotKey(geometry.slots[it]) },
+                                count = modeGeom.slots.size,
+                                key = { slotKey(modeGeom.slots[it]) },
                                 span = { index ->
-                                    if (geometry.slots[index] is GridSlot.Header) {
+                                    if (modeGeom.slots[index] is GridSlot.Header) {
                                         GridItemSpan(maxLineSpan)
                                     } else {
                                         GridItemSpan(1)
                                     }
                                 },
-                                contentType = { slotContentType(geometry.slots[it]) },
+                                contentType = { slotContentType(modeGeom.slots[it]) },
                             ) { index ->
-                                when (val slot = geometry.slots[index]) {
+                                when (val slot = modeGeom.slots[index]) {
                                     is GridSlot.Header -> SectionHeaderSlot(
-                                        span = spans[slot.section],
+                                        span = modeSpans[slot.section],
                                         snapshot = snapshot,
                                         today = today,
                                         grain = headerGrain,
@@ -1532,20 +1655,20 @@ private fun AlbumPagesGrid(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
                             items(
-                                count = geometry.slots.size,
-                                key = { slotKey(geometry.slots[it]) },
+                                count = modeGeom.slots.size,
+                                key = { slotKey(modeGeom.slots[it]) },
                                 span = { index ->
-                                    if (geometry.slots[index] is GridSlot.Header) {
+                                    if (modeGeom.slots[index] is GridSlot.Header) {
                                         StaggeredGridItemSpan.FullLine
                                     } else {
                                         StaggeredGridItemSpan.SingleLane
                                     }
                                 },
-                                contentType = { slotContentType(geometry.slots[it]) },
+                                contentType = { slotContentType(modeGeom.slots[it]) },
                             ) { index ->
-                                when (val slot = geometry.slots[index]) {
+                                when (val slot = modeGeom.slots[index]) {
                                     is GridSlot.Header -> SectionHeaderSlot(
-                                        span = spans[slot.section],
+                                        span = modeSpans[slot.section],
                                         snapshot = snapshot,
                                         today = today,
                                         grain = headerGrain,
@@ -1555,7 +1678,7 @@ private fun AlbumPagesGrid(
                                     is GridSlot.Cell -> {
                                         val mediaItem = pages.peek(slot.mediaIndex)
                                         val aspect = if (mediaItem != null && mediaItem.width > 0 && mediaItem.height > 0) {
-                                            (mediaItem.width.toFloat() / mediaItem.height.toFloat()).coerceIn(0.5f, 2.0f)
+                                             (mediaItem.width.toFloat() / mediaItem.height.toFloat()).coerceIn(0.5f, 2.0f)
                                         } else {
                                             1f
                                         }
@@ -1592,13 +1715,13 @@ private fun AlbumPagesGrid(
                             verticalArrangement = Arrangement.spacedBy(GridZoomMotion.COMFORTABLE_GUTTER_DP.dp),
                         ) {
                             items(
-                                count = geometry.slots.size,
-                                key = { slotKey(geometry.slots[it]) },
-                                contentType = { slotContentType(geometry.slots[it]) },
+                                count = modeGeom.slots.size,
+                                key = { slotKey(modeGeom.slots[it]) },
+                                contentType = { slotContentType(modeGeom.slots[it]) },
                             ) { index ->
-                                when (val slot = geometry.slots[index]) {
+                                when (val slot = modeGeom.slots[index]) {
                                     is GridSlot.Header -> SectionHeaderSlot(
-                                        span = spans[slot.section],
+                                        span = modeSpans[slot.section],
                                         snapshot = snapshot,
                                         today = today,
                                         grain = headerGrain,
@@ -1611,7 +1734,7 @@ private fun AlbumPagesGrid(
                                             .height(with(density) { slot.height.toDp() }),
                                     ) {
                                         for (media in slot.media) {
-                                            val rect = geometry.cellRects.getOrNull(media) ?: continue
+                                            val rect = modeGeom.cellRects.getOrNull(media) ?: continue
                                             Box(
                                                 Modifier
                                                     .offset { IntOffset(rect.left.roundToInt(), 0) }
@@ -1656,19 +1779,22 @@ private fun AlbumPagesGrid(
                 viewportWidthPx = viewportWidth,
                 viewportHeightPx = viewportHeight,
                 count = pages.itemCount,
-                spans = spans,
+                spans = spansFor(morphSourceMode),
                 sourceCornerDp = if (morphSourceMode == GalleryLayoutMode.MASONRY_GRID) 12f else 0f,
                 destCornerDp = if (morphDestMode == GalleryLayoutMode.MASONRY_GRID) 12f else 0f,
                 headerPx = headerPx,
                 headerContent = { secIndex ->
-                    SectionHeaderSlot(
-                        span = spans[secIndex],
-                        snapshot = snapshot,
-                        today = today,
-                        grain = headerGrain,
-                        selection = selection,
-                        onSelectSection = onSelectSection,
-                    )
+                    val morphSpans = spansFor(morphSourceMode)
+                    if (secIndex in morphSpans.indices) {
+                        SectionHeaderSlot(
+                            span = morphSpans[secIndex],
+                            snapshot = snapshot,
+                            today = today,
+                            grain = headerGrain,
+                            selection = selection,
+                            onSelectSection = onSelectSection,
+                        )
+                    }
                 },
                 cell = { mediaIndex ->
                     val item = snapshot.getOrNull(mediaIndex) ?: pages.peek(mediaIndex)

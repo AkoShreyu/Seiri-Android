@@ -119,7 +119,13 @@ fun packJustifiedRows(
     minHorizontalGap: Int = ComfortableRows.MIN_HORIZONTAL_GAP_DP,
 ): JustifiedLayout {
     if (aspects.isEmpty() || availableWidth <= 0) return JustifiedLayout.Empty
-    val clean = aspects.map { aspect -> if (aspect.isFinite() && aspect > 0f) aspect else 1f }
+    val clean = object : AbstractList<Float>() {
+        override val size: Int get() = aspects.size
+        override fun get(index: Int): Float {
+            val aspect = aspects[index]
+            return if (aspect.isFinite() && aspect > 0f) aspect else 1f
+        }
+    }
     val gapPx = gap.coerceAtLeast(0)
     val lower = minOf(minRowHeight, maxRowHeight).coerceAtLeast(1)
     val upper = maxOf(minRowHeight, maxRowHeight).coerceAtLeast(lower)
