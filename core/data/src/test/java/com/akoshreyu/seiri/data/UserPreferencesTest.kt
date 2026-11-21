@@ -143,6 +143,33 @@ class UserPreferencesTest {
             assertEquals(false, preferences.dynamicColor.first())
             preferences.setDynamicColor(true)
             assertEquals(true, preferences.dynamicColor.first())
+
+            assertEquals(true, preferences.viewerHideTitle.first())
+            preferences.setViewerHideTitle(false)
+            assertEquals(false, preferences.viewerHideTitle.first())
+            preferences.setViewerHideTitle(true)
+            assertEquals(true, preferences.viewerHideTitle.first())
+
+            preferences.resetViewerActionsToDefault()
+            assertEquals(UserPreferences.DEFAULT_VIEWER_QUICK_ACTIONS, preferences.viewerQuickActions.first())
+            assertEquals(UserPreferences.DEFAULT_VIEWER_OVERFLOW_ACTIONS, preferences.viewerOverflowActions.first())
+
+            preferences.setViewerQuickActions(listOf("share", "favorite"))
+            assertEquals(listOf("share", "favorite"), preferences.viewerQuickActions.first())
+
+            preferences.setViewerOverflowActions(listOf("rename", "info"))
+            assertEquals(listOf("rename", "info"), preferences.viewerOverflowActions.first())
+
+            preferences.resetViewerActionsToDefault()
+            assertEquals(UserPreferences.DEFAULT_VIEWER_QUICK_ACTIONS, preferences.viewerQuickActions.first())
+            assertEquals(UserPreferences.DEFAULT_VIEWER_OVERFLOW_ACTIONS, preferences.viewerOverflowActions.first())
+
+            assertEquals(UserPreferences.DEFAULT_VIEWER_INFO_ORDER, preferences.viewerInfoOrder.first())
+            val customOrder = listOf("characters", "general", "rating", "info")
+            preferences.setViewerInfoOrder(customOrder)
+            assertEquals(customOrder, preferences.viewerInfoOrder.first())
+            preferences.resetViewerInfoOrderToDefault()
+            assertEquals(UserPreferences.DEFAULT_VIEWER_INFO_ORDER, preferences.viewerInfoOrder.first())
         } finally {
             directory.toFile().deleteRecursively()
         }

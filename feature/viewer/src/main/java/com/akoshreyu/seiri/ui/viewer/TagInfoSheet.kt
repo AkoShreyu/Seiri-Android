@@ -14,24 +14,43 @@ package com.akoshreyu.seiri.ui.viewer
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.outlined.AspectRatio
+import androidx.compose.material.icons.outlined.CalendarToday
+import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.Storage
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.foundation.ScrollState
 import androidx.compose.material3.OutlinedTextField
@@ -47,9 +66,11 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
@@ -57,8 +78,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.akoshreyu.seiri.tags.TagNormalizer
+import com.akoshreyu.seiri.ui.R as UiR
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -200,6 +225,18 @@ class TagInfoViewModel(
         }
     }
 
+    fun updateRating(newRating: String) {
+        val canonical = TagNormalizer.canonicalRating(newRating) ?: return
+        val current = document()
+        val updated = current.copy(rating = canonical)
+        if (updated == current) return
+        write(SidecarSerializer.serialize(updated), submittedQuery = "")
+    }
+
+    fun addBatch(entries: List<TagEntry>) {
+        add(entries)
+    }
+
     fun create(rating: String) {
         val created = SidecarDocument.create(rating) ?: return
         write(SidecarSerializer.serialize(created), submittedQuery = _state.value.query)
@@ -304,6 +341,8 @@ fun TagInfoSheet(
     restoreGeneration: Int,
     onDeleted: (message: String, actionLabel: String, previousText: String) -> Unit,
     onSearchTag: (category: String, name: String, everywhere: Boolean) -> Unit,
+    onRename: () -> Unit = {},
+    viewerInfoOrder: List<String> = listOf("info", "rating", "characters", "general"),
 ) {
     val repository = LocalSeiriGraph.current.repository
     // One model per media id, so reopening info after a swipe cannot show the previous photo's tags.
@@ -313,6 +352,7 @@ fun TagInfoSheet(
     )
     val state by viewModel.state.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
     var pendingEvent by remember { mutableStateOf<TagSheetEvent?>(null) }
     LaunchedEffect(item.id) { viewModel.refresh() }
     LaunchedEffect(restoreGeneration) {
@@ -328,6 +368,7 @@ fun TagInfoSheet(
         val previous = event.previousText
         LaunchedEffect(event) {
             onDeleted(message, action, previous)
+            snackbarHostState.showSnackbar(message = message, actionLabel = action)
             pendingEvent = null
         }
     } else if (event != null) {
@@ -351,10 +392,17 @@ fun TagInfoSheet(
                 onQueryChange = viewModel::onQueryChange,
                 onCommit = viewModel::commit,
                 onSuggestion = viewModel::addSuggestion,
+                onAddBatch = viewModel::addBatch,
+                onUpdateRating = viewModel::updateRating,
                 onDelete = viewModel::delete,
                 onCreate = viewModel::create,
                 onCopy = { copyTag(context, it) },
                 onSearchTag = onSearchTag,
+                onRename = onRename,
+                viewerInfoOrder = viewerInfoOrder,
+                onNotify = { msg ->
+                    scope.launch { snackbarHostState.showSnackbar(msg) }
+                },
                 modifier = Modifier.fillMaxSize(),
             )
             SnackbarHost(
@@ -375,14 +423,26 @@ private fun TagInfoContent(
     onQueryChange: (String) -> Unit,
     onCommit: () -> Unit,
     onSuggestion: (String, String) -> Unit,
+    onAddBatch: (List<TagEntry>) -> Unit,
+    onUpdateRating: (String) -> Unit,
     onDelete: (String, String) -> Unit,
     onCreate: (String) -> Unit,
     onCopy: (String) -> Unit,
     onSearchTag: (category: String, name: String, everywhere: Boolean) -> Unit,
+    onRename: () -> Unit,
+    viewerInfoOrder: List<String>,
+    onNotify: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    var pending by remember { mutableStateOf<Pair<String, String>?>(null) }
+    val context = LocalContext.current
+    var pendingDelete by remember { mutableStateOf<Pair<String, String>?>(null) }
     var pickingRating by remember { mutableStateOf(false) }
+    var showAddTagModal by remember { mutableStateOf(false) }
+    var showRelativeTime by remember { mutableStateOf(false) }
+
+    val nameCopiedMsg = stringResource(R.string.name_copied)
+    val pathCopiedMsg = stringResource(R.string.path_copied)
+
     Column(
         modifier = modifier
             .fillMaxWidth()
@@ -390,161 +450,505 @@ private fun TagInfoContent(
             .padding(horizontal = ViewerMotion.SHEET_HEADER_PADDING_DP.dp)
             .navigationBarsPadding()
             .padding(bottom = 32.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        MetaRow(stringResource(R.string.tag_name), item.displayName)
-        MetaRow(stringResource(R.string.tag_path), item.path)
-        MetaRow(stringResource(R.string.tag_size), FileSize.format(item.sizeBytes))
-        MetaRow(
-            stringResource(R.string.tag_resolution),
-            if (item.width > 0 && item.height > 0) {
-                stringResource(R.string.tag_resolution_value, item.width, item.height)
-            } else {
-                stringResource(R.string.tag_unknown)
-            },
-        )
-        val whenMillis = item.sortTimeMillis()
-        MetaRow(
-            stringResource(R.string.tag_date),
-            formatWhen(whenMillis).ifBlank { stringResource(R.string.tag_unknown) },
-        )
         if (state.loading) {
-            CircularProgressIndicator(modifier = Modifier.padding(vertical = 12.dp))
-        } else if (!state.hasSidecar) {
-            if (!item.isVideo) {
-                FilledTonalButton(
-                    onClick = { pickingRating = true },
-                    enabled = !state.saving,
-                ) {
-                    Text(stringResource(R.string.tag_create))
-                }
+            Box(Modifier.fillMaxWidth().padding(vertical = 24.dp), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator()
             }
         } else {
-            val focusRequester = remember { FocusRequester() }
-            val keyboardController = LocalSoftwareKeyboardController.current
-            var holdFocus by remember { mutableIntStateOf(0) }
-            LaunchedEffect(holdFocus) {
-                if (holdFocus == 0) return@LaunchedEffect
-                focusRequester.requestFocus()
-                keyboardController?.show()
-            }
-            val rating = state.rating
-            Text(stringResource(R.string.tag_rating), style = MaterialTheme.typography.titleSmall)
-            if (rating != null) {
-                Surface(color = ratingContainer(rating), shape = MaterialTheme.shapes.small) {
-                    Text(
-                        text = ratingLabel(rating),
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                        style = MaterialTheme.typography.labelLarge,
-                    )
-                }
+            // Render sections dynamically according to viewerInfoOrder
+            val effectiveOrder = if (viewerInfoOrder.isEmpty()) {
+                listOf("info", "rating", "characters", "general")
             } else {
-                Text(
-                    stringResource(R.string.tag_none),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                viewerInfoOrder
             }
-            TagGroup(
-                title = stringResource(R.string.tag_characters),
-                category = TagCategory.CHARACTER,
-                names = state.characters,
-                enabled = !state.saving,
-                onCopy = onCopy,
-                onAskDelete = { pending = TagCategory.CHARACTER to it },
-                onSearchTag = onSearchTag,
-            )
-            TagGroup(
-                title = stringResource(R.string.tag_general),
-                category = TagCategory.GENERAL,
-                names = state.general,
-                enabled = !state.saving,
-                onCopy = onCopy,
-                onAskDelete = { pending = TagCategory.GENERAL to it },
-                onSearchTag = onSearchTag,
-            )
-            OutlinedTextField(
-                value = state.query,
-                onValueChange = onQueryChange,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .focusRequester(focusRequester),
-                singleLine = true,
-                label = { Text(stringResource(R.string.tag_add_label)) },
-                placeholder = { Text(stringResource(R.string.tag_add_hint)) },
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                keyboardActions = KeyboardActions(onDone = {
-                    onCommit()
-                    holdFocus++
-                }),
-            )
-            if (state.suggestions.isNotEmpty()) {
-                Text(stringResource(R.string.tag_suggestions), style = MaterialTheme.typography.titleSmall)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    for (suggestion in state.suggestions) {
-                        AssistChip(
-                            onClick = {
-                                onSuggestion(suggestion.category, suggestion.name)
-                                holdFocus++
-                            },
-                            modifier = Modifier.focusProperties { canFocus = false },
-                            enabled = !state.saving,
-                            label = { Text(suggestion.name) },
-                        )
+
+            for (section in effectiveOrder) {
+                when (section) {
+                    "info" -> {
+                        // Section: File Name & Meta
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            // Name row: clicking name copies name to clipboard; rename & copy path buttons on right
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable {
+                                        copyToClipboard(context, item.displayName)
+                                        onNotify(nameCopiedMsg)
+                                    }
+                                    .padding(start = 4.dp, top = 2.dp, bottom = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Text(
+                                    text = item.displayName,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    IconButton(onClick = onRename) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Edit,
+                                            contentDescription = stringResource(UiR.string.action_rename),
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(20.dp),
+                                        )
+                                    }
+                                    IconButton(onClick = {
+                                        copyToClipboard(context, item.path)
+                                        onNotify(pathCopiedMsg)
+                                    }) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.ContentCopy,
+                                            contentDescription = stringResource(R.string.tag_path),
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(20.dp),
+                                        )
+                                    }
+                                }
+                            }
+
+                            // Meta row: size • resolution • date/time (clicks to toggle relative time)
+                            val whenMillis = item.sortTimeMillis()
+                            val shortDate = remember(whenMillis) { formatWhen(whenMillis).ifBlank { "Unknown" } }
+                            val relativeDate = remember(whenMillis) { formatRelativeTime(whenMillis) }
+
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Storage,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(15.dp),
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                    Text(
+                                        text = FileSize.format(item.sizeBytes),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+
+                                Text("•", color = MaterialTheme.colorScheme.outlineVariant)
+
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.AspectRatio,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(15.dp),
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                    val resText = if (item.width > 0 && item.height > 0) {
+                                        stringResource(R.string.tag_resolution_value, item.width, item.height)
+                                    } else {
+                                        stringResource(R.string.tag_unknown)
+                                    }
+                                    Text(
+                                        text = resText,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+
+                                Text("•", color = MaterialTheme.colorScheme.outlineVariant)
+
+                                Row(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .clickable { showRelativeTime = !showRelativeTime }
+                                        .padding(horizontal = 4.dp, vertical = 2.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.CalendarToday,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(14.dp),
+                                        tint = MaterialTheme.colorScheme.primary,
+                                    )
+                                    Text(
+                                        text = if (showRelativeTime) relativeDate else shortDate,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        fontWeight = FontWeight.Medium,
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    "rating" -> {
+                        if (!state.hasSidecar) {
+                            if (!item.isVideo) {
+                                NoTagsCreateCard(
+                                    saving = state.saving,
+                                    onCreateClick = { pickingRating = true },
+                                )
+                            }
+                        } else {
+                            val rating = state.rating
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Text(
+                                        text = "${stringResource(R.string.tag_rating)}: ",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                    )
+                                    if (rating != null) {
+                                        Surface(
+                                            color = ratingContainer(rating),
+                                            shape = RoundedCornerShape(8.dp),
+                                        ) {
+                                            Text(
+                                                text = ratingLabel(rating),
+                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                                style = MaterialTheme.typography.labelLarge,
+                                                fontWeight = FontWeight.Bold,
+                                            )
+                                        }
+                                    } else {
+                                        Text(
+                                            text = stringResource(R.string.tag_none),
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                }
+                                IconButton(
+                                    onClick = { pickingRating = true },
+                                    enabled = !state.saving,
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Edit,
+                                        contentDescription = stringResource(R.string.edit_rating),
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    "characters" -> {
+                        if (state.hasSidecar) {
+                            TagGroup(
+                                title = stringResource(R.string.tag_characters),
+                                category = TagCategory.CHARACTER,
+                                names = state.characters,
+                                enabled = !state.saving,
+                                onCopy = onCopy,
+                                onAskDelete = { pendingDelete = TagCategory.CHARACTER to it },
+                                onSearchTag = onSearchTag,
+                            )
+                        }
+                    }
+
+                    "general" -> {
+                        if (state.hasSidecar) {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.tag_general),
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                    )
+                                    IconButton(
+                                        onClick = { showAddTagModal = true },
+                                        enabled = !state.saving,
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Add,
+                                            contentDescription = stringResource(R.string.add_tags_title),
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(20.dp),
+                                        )
+                                    }
+                                }
+                                TagChipsFlow(
+                                    category = TagCategory.GENERAL,
+                                    names = state.general,
+                                    enabled = !state.saving,
+                                    onCopy = onCopy,
+                                    onAskDelete = { pendingDelete = TagCategory.GENERAL to it },
+                                    onSearchTag = onSearchTag,
+                                )
+                            }
+                        }
                     }
                 }
             }
         }
     }
-    val delete = pending
-    if (delete != null) {
+
+    // Modal: Add Tags with instant suggestions and multi-chip selection
+    if (showAddTagModal) {
+        AddTagModal(
+            query = state.query,
+            onQueryChange = onQueryChange,
+            suggestions = state.suggestions,
+            onDismiss = { showAddTagModal = false },
+            onSave = { selectedTagNames ->
+                showAddTagModal = false
+                val entries = selectedTagNames.map { TagEntry(TagCategory.GENERAL, it) }
+                onAddBatch(entries)
+            },
+        )
+    }
+
+    // Dialog: Delete Tag confirmation
+    val toDelete = pendingDelete
+    if (toDelete != null) {
         AlertDialog(
-            onDismissRequest = { pending = null },
+            onDismissRequest = { pendingDelete = null },
             title = { Text(stringResource(R.string.tag_delete_title)) },
-            text = { Text(stringResource(R.string.tag_delete_body, delete.second)) },
+            text = { Text(stringResource(R.string.tag_delete_body, toDelete.second)) },
             confirmButton = {
-                TextButton(
+                Button(
                     onClick = {
-                        pending = null
-                        onDelete(delete.first, delete.second)
+                        pendingDelete = null
+                        onDelete(toDelete.first, toDelete.second)
                     },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
                 ) {
                     Text(stringResource(R.string.tag_delete))
                 }
             },
             dismissButton = {
-                TextButton(onClick = { pending = null }) {
+                TextButton(onClick = { pendingDelete = null }) {
                     Text(stringResource(R.string.tag_cancel))
                 }
             },
         )
     }
+
+    // Dialog: Rating Picker (4 presets)
     if (pickingRating) {
         AlertDialog(
             onDismissRequest = { pickingRating = false },
             title = { Text(stringResource(R.string.tag_pick_rating)) },
             text = {
-                Column {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     for (rating in RATINGS) {
                         TextButton(
                             onClick = {
                                 pickingRating = false
-                                onCreate(rating)
+                                if (state.hasSidecar) {
+                                    onUpdateRating(rating)
+                                } else {
+                                    onCreate(rating)
+                                }
                             },
                             modifier = Modifier.fillMaxWidth(),
                         ) {
-                            Text(ratingLabel(rating))
+                            Text(
+                                text = ratingLabel(rating),
+                                style = MaterialTheme.typography.bodyLarge,
+                                fontWeight = if (state.rating == rating) FontWeight.Bold else FontWeight.Normal,
+                                color = if (state.rating == rating) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                            )
                         }
                     }
                 }
             },
-            confirmButton = {
+            confirmButton = {},
+            dismissButton = {
                 TextButton(onClick = { pickingRating = false }) {
                     Text(stringResource(R.string.tag_cancel))
                 }
             },
         )
     }
+}
+
+@Composable
+private fun NoTagsCreateCard(
+    saving: Boolean,
+    onCreateClick: () -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 12.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(
+            text = stringResource(R.string.no_tags_found),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        FilledTonalButton(
+            onClick = onCreateClick,
+            enabled = !saving,
+        ) {
+            Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(8.dp))
+            Text(stringResource(R.string.tag_create))
+        }
+    }
+}
+
+@Composable
+private fun AddTagModal(
+    query: String,
+    onQueryChange: (String) -> Unit,
+    suggestions: List<TagSuggestion>,
+    onDismiss: () -> Unit,
+    onSave: (List<String>) -> Unit,
+) {
+    var stagedTags by remember { mutableStateOf(setOf<String>()) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.add_tags_title)) },
+        text = {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = onQueryChange,
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    placeholder = { Text(stringResource(R.string.tag_add_hint)) },
+                    trailingIcon = {
+                        if (query.isNotBlank()) {
+                            IconButton(onClick = {
+                                val normalized = query.trim().lowercase()
+                                if (normalized.isNotEmpty()) {
+                                    stagedTags = stagedTags + normalized
+                                    onQueryChange("")
+                                }
+                            }) {
+                                Icon(Icons.Filled.Add, contentDescription = "Add custom tag")
+                            }
+                        }
+                    },
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = {
+                        val normalized = query.trim().lowercase()
+                        if (normalized.isNotEmpty()) {
+                            stagedTags = stagedTags + normalized
+                            onQueryChange("")
+                        }
+                    }),
+                )
+
+                if (stagedTags.isNotEmpty()) {
+                    Text(
+                        text = stringResource(R.string.tags_to_add, stagedTags.size),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        for (tag in stagedTags) {
+                            FilterChip(
+                                selected = true,
+                                onClick = {
+                                    stagedTags = stagedTags - tag
+                                },
+                                label = { Text(tag) },
+                                trailingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Filled.Check,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                },
+                            )
+                        }
+                    }
+                }
+
+                if (suggestions.isNotEmpty()) {
+                    Text(
+                        text = stringResource(R.string.tag_suggestions),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        for (suggestion in suggestions) {
+                            val isSelected = suggestion.name in stagedTags
+                            FilterChip(
+                                selected = isSelected,
+                                onClick = {
+                                    stagedTags = if (isSelected) {
+                                        stagedTags - suggestion.name
+                                    } else {
+                                        stagedTags + suggestion.name
+                                    }
+                                },
+                                label = { Text(suggestion.name) },
+                                trailingIcon = {
+                                    Icon(
+                                        imageVector = if (isSelected) Icons.Filled.Check else Icons.Filled.Add,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                },
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    val finalTags = stagedTags.toMutableSet()
+                    val typed = query.trim().lowercase()
+                    if (typed.isNotEmpty()) finalTags += typed
+                    onSave(finalTags.toList())
+                },
+                enabled = stagedTags.isNotEmpty() || query.isNotBlank(),
+            ) {
+                Text(stringResource(R.string.save))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.tag_cancel))
+            }
+        },
+    )
 }
 
 @Composable
@@ -557,10 +961,34 @@ private fun TagGroup(
     onAskDelete: (String) -> Unit,
     onSearchTag: (category: String, name: String, everywhere: Boolean) -> Unit,
 ) {
-    Text(title, style = MaterialTheme.typography.titleSmall)
+    Text(
+        text = title,
+        style = MaterialTheme.typography.titleSmall,
+        fontWeight = FontWeight.SemiBold,
+        color = MaterialTheme.colorScheme.onSurface,
+    )
+    TagChipsFlow(
+        category = category,
+        names = names,
+        enabled = enabled,
+        onCopy = onCopy,
+        onAskDelete = onAskDelete,
+        onSearchTag = onSearchTag,
+    )
+}
+
+@Composable
+private fun TagChipsFlow(
+    category: String,
+    names: List<String>,
+    enabled: Boolean,
+    onCopy: (String) -> Unit,
+    onAskDelete: (String) -> Unit,
+    onSearchTag: (category: String, name: String, everywhere: Boolean) -> Unit,
+) {
     if (names.isEmpty()) {
         Text(
-            stringResource(R.string.tag_none),
+            text = stringResource(R.string.tag_none),
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -628,14 +1056,6 @@ private fun TagChip(
 }
 
 @Composable
-private fun MetaRow(label: String, value: String) {
-    Column {
-        Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Text(value, style = MaterialTheme.typography.bodyLarge)
-    }
-}
-
-@Composable
 private fun ratingLabel(rating: String): String = when (rating) {
     "general" -> stringResource(R.string.rating_general)
     "sensitive" -> stringResource(R.string.rating_sensitive)
@@ -659,9 +1079,31 @@ private fun formatWhen(millis: Long): String {
         .format(Instant.ofEpochMilli(millis))
 }
 
+private fun formatRelativeTime(millis: Long): String {
+    if (millis <= 0L) return "Unknown"
+    val diff = System.currentTimeMillis() - millis
+    val seconds = diff / 1000
+    val minutes = seconds / 60
+    val hours = minutes / 60
+    val days = hours / 24
+    return when {
+        diff < 60_000 -> "Just now"
+        minutes < 60 -> "$minutes min ago"
+        hours < 24 -> "$hours hr${if (hours > 1) "s" else ""} ago"
+        days < 30 -> "$days day${if (days > 1) "s" else ""} ago"
+        days < 365 -> "${days / 30} mo${if (days / 30 > 1) "s" else ""} ago"
+        else -> "${days / 365} yr${if (days / 365 > 1) "s" else ""} ago"
+    }
+}
+
 private fun copyTag(context: Context, text: String) {
     val clipboard = context.getSystemService(ClipboardManager::class.java) ?: return
     clipboard.setPrimaryClip(ClipData.newPlainText("tag", text))
+}
+
+private fun copyToClipboard(context: Context, text: String) {
+    val clipboard = context.getSystemService(ClipboardManager::class.java) ?: return
+    clipboard.setPrimaryClip(ClipData.newPlainText("text", text))
 }
 
 private val RATINGS = arrayOf("general", "sensitive", "questionable", "explicit")

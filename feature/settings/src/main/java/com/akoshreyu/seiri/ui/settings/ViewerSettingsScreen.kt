@@ -11,7 +11,6 @@
 
 package com.akoshreyu.seiri.ui.settings
 
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -20,35 +19,115 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.ArrowForward
+import androidx.compose.material.icons.automirrored.outlined.DriveFileMove
 import androidx.compose.material.icons.automirrored.outlined.VolumeMute
+import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.DriveFileRenameOutline
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.FavoriteBorder
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material.icons.outlined.RestartAlt
+import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material.icons.outlined.Shield
+import androidx.compose.material.icons.outlined.Tag
+import androidx.compose.material.icons.outlined.VisibilityOff
+import androidx.compose.material.icons.outlined.Wallpaper
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.akoshreyu.seiri.settings.R
 import com.akoshreyu.seiri.ui.R as UiR
+
+private fun <T> List<T>.swap(i: Int, j: Int): List<T> {
+    if (i !in indices || j !in indices || i == j) return this
+    val mutable = toMutableList()
+    val temp = mutable[i]
+    mutable[i] = mutable[j]
+    mutable[j] = temp
+    return mutable
+}
+
+private fun actionLabel(key: String): String = when (key) {
+    "share" -> "Share"
+    "favorite" -> "Favorite"
+    "delete" -> "Delete"
+    "copy" -> "Copy"
+    "move" -> "Move"
+    "edit" -> "Edit"
+    "set_as" -> "Set as"
+    "info" -> "Info & Tags"
+    "rename" -> "Rename"
+    else -> key.replaceFirstChar { it.uppercase() }
+}
+
+private fun actionIcon(key: String): ImageVector = when (key) {
+    "share" -> Icons.Outlined.Share
+    "favorite" -> Icons.Outlined.FavoriteBorder
+    "delete" -> Icons.Outlined.Delete
+    "copy" -> Icons.Outlined.ContentCopy
+    "move" -> Icons.AutoMirrored.Outlined.DriveFileMove
+    "edit" -> Icons.Outlined.Edit
+    "set_as" -> Icons.Outlined.Wallpaper
+    "info" -> Icons.Outlined.Info
+    "rename" -> Icons.Outlined.DriveFileRenameOutline
+    else -> Icons.Outlined.Info
+}
+
+private fun infoSectionLabel(key: String): String = when (key) {
+    "info" -> "File Info & Metadata"
+    "rating" -> "Rating"
+    "characters" -> "Characters"
+    "general" -> "General Tags"
+    else -> key.replaceFirstChar { it.uppercase() }
+}
+
+private fun infoSectionIcon(key: String): ImageVector = when (key) {
+    "info" -> Icons.Outlined.Info
+    "rating" -> Icons.Outlined.Shield
+    "characters" -> Icons.Outlined.Person
+    "general" -> Icons.Outlined.Tag
+    else -> Icons.Outlined.Info
+}
 
 @Composable
 fun ViewerSettingsScreen(
     videoMuted: Boolean,
     confirmTrash: Boolean,
+    viewerHideTitle: Boolean,
     viewerQuickActions: List<String>,
+    viewerOverflowActions: List<String>,
+    viewerInfoOrder: List<String>,
     onVideoMuted: (Boolean) -> Unit,
     onConfirmTrash: (Boolean) -> Unit,
-    onToggleViewerQuickAction: (String) -> Unit,
+    onViewerHideTitle: (Boolean) -> Unit,
+    onUpdateViewerQuickActions: (List<String>) -> Unit,
+    onUpdateViewerOverflowActions: (List<String>) -> Unit,
+    onResetViewerActions: () -> Unit,
+    onUpdateViewerInfoOrder: (List<String>) -> Unit,
+    onResetViewerInfoOrder: () -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -70,8 +149,221 @@ fun ViewerSettingsScreen(
                 .fillMaxSize()
                 .padding(innerPadding),
         ) {
+            // General & Title options
             item {
-                SettingsCardGroup(title = "MEDIA PLAYBACK & SAFETY") {
+                Text(
+                    text = "HEADER & TITLE",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.primary,
+                    letterSpacing = 0.5.sp,
+                    modifier = Modifier.padding(start = 24.dp, top = 16.dp, bottom = 6.dp),
+                )
+            }
+
+            item {
+                SettingsCardGroup {
+                    SettingsSwitchItem(
+                        title = stringResource(R.string.settings_viewer_hide_title),
+                        summary = stringResource(R.string.settings_viewer_hide_title_detail),
+                        checked = viewerHideTitle,
+                        onCheckedChange = onViewerHideTitle,
+                        icon = Icons.Outlined.VisibilityOff,
+                    )
+                }
+            }
+
+            // Toolbar Quick Actions section
+            item {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 24.dp, end = 16.dp, top = 20.dp, bottom = 4.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "TOOLBAR QUICK ACTIONS",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary,
+                        letterSpacing = 0.5.sp,
+                    )
+                    TextButton(onClick = onResetViewerActions) {
+                        Icon(Icons.Outlined.RestartAlt, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(stringResource(R.string.settings_reset_to_default), style = MaterialTheme.typography.labelMedium)
+                    }
+                }
+            }
+
+            item {
+                SettingsCardGroup {
+                    Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) {
+                        Text(
+                            text = stringResource(R.string.settings_viewer_quick_actions_desc),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    if (viewerQuickActions.isEmpty()) {
+                        Text(
+                            text = "No quick actions. Move actions here from the overflow menu below.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(16.dp),
+                        )
+                    } else {
+                        viewerQuickActions.forEachIndexed { index, actionKey ->
+                            ReorderableSettingItem(
+                                title = actionLabel(actionKey),
+                                icon = actionIcon(actionKey),
+                                canMoveUp = index > 0,
+                                canMoveDown = index < viewerQuickActions.lastIndex,
+                                onMoveUp = {
+                                    onUpdateViewerQuickActions(viewerQuickActions.swap(index, index - 1))
+                                },
+                                onMoveDown = {
+                                    onUpdateViewerQuickActions(viewerQuickActions.swap(index, index + 1))
+                                },
+                                transferActionLabel = stringResource(R.string.settings_action_to_overflow),
+                                transferActionIcon = Icons.AutoMirrored.Outlined.ArrowForward,
+                                onTransfer = {
+                                    onUpdateViewerQuickActions(viewerQuickActions - actionKey)
+                                    onUpdateViewerOverflowActions(viewerOverflowActions + actionKey)
+                                },
+                            )
+                            if (index < viewerQuickActions.lastIndex) {
+                                SettingsDivider()
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Overflow Menu Actions section
+            item {
+                Text(
+                    text = "OVERFLOW MENU ACTIONS",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.primary,
+                    letterSpacing = 0.5.sp,
+                    modifier = Modifier.padding(start = 24.dp, top = 20.dp, bottom = 6.dp),
+                )
+            }
+
+            item {
+                SettingsCardGroup {
+                    Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) {
+                        Text(
+                            text = stringResource(R.string.settings_viewer_overflow_actions_desc),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    if (viewerOverflowActions.isEmpty()) {
+                        Text(
+                            text = "No overflow actions. Move actions here from the toolbar above.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(16.dp),
+                        )
+                    } else {
+                        viewerOverflowActions.forEachIndexed { index, actionKey ->
+                            ReorderableSettingItem(
+                                title = actionLabel(actionKey),
+                                icon = actionIcon(actionKey),
+                                canMoveUp = index > 0,
+                                canMoveDown = index < viewerOverflowActions.lastIndex,
+                                onMoveUp = {
+                                    onUpdateViewerOverflowActions(viewerOverflowActions.swap(index, index - 1))
+                                },
+                                onMoveDown = {
+                                    onUpdateViewerOverflowActions(viewerOverflowActions.swap(index, index + 1))
+                                },
+                                transferActionLabel = stringResource(R.string.settings_action_to_toolbar),
+                                transferActionIcon = Icons.AutoMirrored.Outlined.ArrowBack,
+                                onTransfer = {
+                                    onUpdateViewerOverflowActions(viewerOverflowActions - actionKey)
+                                    onUpdateViewerQuickActions(viewerQuickActions + actionKey)
+                                },
+                            )
+                            if (index < viewerOverflowActions.lastIndex) {
+                                SettingsDivider()
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Info Sheet Sections Order
+            item {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 24.dp, end = 16.dp, top = 20.dp, bottom = 4.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "INFO SHEET SECTIONS ORDER",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary,
+                        letterSpacing = 0.5.sp,
+                    )
+                    TextButton(onClick = onResetViewerInfoOrder) {
+                        Icon(Icons.Outlined.RestartAlt, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(stringResource(R.string.settings_reset_to_default), style = MaterialTheme.typography.labelMedium)
+                    }
+                }
+            }
+
+            item {
+                SettingsCardGroup {
+                    Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) {
+                        Text(
+                            text = stringResource(R.string.settings_viewer_info_order_desc),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    viewerInfoOrder.forEachIndexed { index, sectionKey ->
+                        ReorderableSettingItem(
+                            title = infoSectionLabel(sectionKey),
+                            icon = infoSectionIcon(sectionKey),
+                            canMoveUp = index > 0,
+                            canMoveDown = index < viewerInfoOrder.lastIndex,
+                            onMoveUp = {
+                                onUpdateViewerInfoOrder(viewerInfoOrder.swap(index, index - 1))
+                            },
+                            onMoveDown = {
+                                onUpdateViewerInfoOrder(viewerInfoOrder.swap(index, index + 1))
+                            },
+                        )
+                        if (index < viewerInfoOrder.lastIndex) {
+                            SettingsDivider()
+                        }
+                    }
+                }
+            }
+
+            // Media Playback & Safety
+            item {
+                Text(
+                    text = "MEDIA PLAYBACK & SAFETY",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.primary,
+                    letterSpacing = 0.5.sp,
+                    modifier = Modifier.padding(start = 24.dp, top = 20.dp, bottom = 6.dp),
+                )
+            }
+
+            item {
+                SettingsCardGroup {
                     SettingsSwitchItem(
                         title = stringResource(R.string.settings_video_muted),
                         summary = stringResource(R.string.settings_video_muted_detail),
@@ -91,50 +383,7 @@ fun ViewerSettingsScreen(
             }
 
             item {
-                SettingsCardGroup(title = "TOOLBAR QUICK ACTIONS") {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 10.dp),
-                    ) {
-                        Text(
-                            text = stringResource(R.string.settings_viewer_quick_actions),
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = MaterialTheme.colorScheme.onSurface,
-                        )
-                        Spacer(Modifier.height(2.dp))
-                        Text(
-                            text = stringResource(R.string.settings_viewer_quick_actions_detail),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        Spacer(Modifier.height(10.dp))
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            val actions = listOf(
-                                "share" to "Share",
-                                "favorite" to "Favorite",
-                                "delete" to "Delete",
-                                "copy" to "Copy",
-                            )
-                            actions.forEach { (key, label) ->
-                                FilterChip(
-                                    selected = key in viewerQuickActions,
-                                    onClick = { onToggleViewerQuickAction(key) },
-                                    label = { Text(label) },
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
-            item {
-                Spacer(Modifier.height(24.dp))
+                Spacer(Modifier.height(32.dp))
             }
         }
     }

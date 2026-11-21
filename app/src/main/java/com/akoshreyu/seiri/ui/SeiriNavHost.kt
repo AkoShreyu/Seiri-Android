@@ -153,6 +153,9 @@ fun SeiriNavHost(
     val confirmTrash by settingsViewModel.confirmTrash.collectAsStateWithLifecycle()
     val hiddenShortcuts by settingsViewModel.hiddenShortcuts.collectAsStateWithLifecycle()
     val viewerQuickActions by settingsViewModel.viewerQuickActions.collectAsStateWithLifecycle()
+    val viewerOverflowActions by settingsViewModel.viewerOverflowActions.collectAsStateWithLifecycle()
+    val viewerHideTitle by settingsViewModel.viewerHideTitle.collectAsStateWithLifecycle()
+    val viewerInfoOrder by settingsViewModel.viewerInfoOrder.collectAsStateWithLifecycle()
     val browseCatalog by graph.repository.browse.collectAsStateWithLifecycle()
 
     LifecycleResumeEffect(context) {
@@ -461,10 +464,18 @@ fun SeiriNavHost(
                             ViewerSettingsScreen(
                                 videoMuted = videoMuted,
                                 confirmTrash = confirmTrash,
+                                viewerHideTitle = viewerHideTitle,
                                 viewerQuickActions = viewerQuickActions,
+                                viewerOverflowActions = viewerOverflowActions,
+                                viewerInfoOrder = viewerInfoOrder,
                                 onVideoMuted = { settingsViewModel.setVideoMuted(it) },
                                 onConfirmTrash = { settingsViewModel.setConfirmTrash(it) },
-                                onToggleViewerQuickAction = { settingsViewModel.toggleViewerQuickAction(it) },
+                                onViewerHideTitle = { settingsViewModel.setViewerHideTitle(it) },
+                                onUpdateViewerQuickActions = { settingsViewModel.setViewerQuickActions(it) },
+                                onUpdateViewerOverflowActions = { settingsViewModel.setViewerOverflowActions(it) },
+                                onResetViewerActions = { settingsViewModel.resetViewerActions() },
+                                onUpdateViewerInfoOrder = { settingsViewModel.setViewerInfoOrder(it) },
+                                onResetViewerInfoOrder = { settingsViewModel.resetViewerInfoOrder() },
                                 onBack = { navController.popBackStack() },
                             )
                         }

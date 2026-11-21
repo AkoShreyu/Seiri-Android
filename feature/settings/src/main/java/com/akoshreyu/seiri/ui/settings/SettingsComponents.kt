@@ -31,8 +31,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.DragHandle
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -44,6 +48,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -299,12 +304,12 @@ fun PalettePreviewCard(
     modifier: Modifier = Modifier,
 ) {
     val scheme = if (isDark) palette.previewDark else palette.previewLight
-    val cardBg = if (isDark && isAmoled) Color.Black else scheme.surfaceContainer
+    val cardBg = if (isDark && isAmoled && selected) Color.Black else scheme.surfaceContainerHigh
     val primaryColor = scheme.primary
     val onSurface = scheme.onSurface
-    val onSurfaceVariant = scheme.onSurfaceVariant
+    val barColor = scheme.secondary.copy(alpha = 0.85f)
     val borderColor by animateColorAsState(
-        targetValue = if (selected) MaterialTheme.colorScheme.primary else Color.Transparent,
+        targetValue = if (selected) primaryColor else Color.Transparent,
         animationSpec = spring(stiffness = 380f),
         label = "paletteBorder",
     )
@@ -326,7 +331,7 @@ fun PalettePreviewCard(
                     color = if (selected) borderColor else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f),
                     shape = RoundedCornerShape(16.dp),
                 )
-                .padding(10.dp),
+                .padding(12.dp),
         ) {
             Column(
                 modifier = Modifier.fillMaxSize(),
@@ -369,21 +374,21 @@ fun PalettePreviewCard(
                                 .width(34.dp)
                                 .height(5.dp)
                                 .clip(RoundedCornerShape(2.5.dp))
-                                .background(onSurfaceVariant.copy(alpha = 0.5f)),
+                                .background(barColor),
                         )
                         Box(
                             modifier = Modifier
-                                .width(50.dp)
+                                .width(48.dp)
                                 .height(5.dp)
                                 .clip(RoundedCornerShape(2.5.dp))
-                                .background(onSurfaceVariant.copy(alpha = 0.35f)),
+                                .background(barColor.copy(alpha = 0.65f)),
                         )
                     }
                     Box(
                         modifier = Modifier
-                            .width(18.dp)
-                            .height(12.dp)
-                            .clip(RoundedCornerShape(4.dp))
+                            .width(20.dp)
+                            .height(14.dp)
+                            .clip(RoundedCornerShape(5.dp))
                             .background(primaryColor),
                     )
                 }
@@ -399,6 +404,102 @@ fun PalettePreviewCard(
             overflow = TextOverflow.Ellipsis,
             textAlign = TextAlign.Center,
         )
+    }
+}
+
+/**
+ * A draggable/reorderable row item for action customization and section ordering.
+ */
+@Composable
+fun ReorderableSettingItem(
+    title: String,
+    icon: ImageVector?,
+    canMoveUp: Boolean,
+    canMoveDown: Boolean,
+    onMoveUp: () -> Unit,
+    onMoveDown: () -> Unit,
+    modifier: Modifier = Modifier,
+    transferActionLabel: String? = null,
+    transferActionIcon: ImageVector? = null,
+    onTransfer: (() -> Unit)? = null,
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            imageVector = Icons.Filled.DragHandle,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
+            modifier = Modifier.size(20.dp),
+        )
+        Spacer(Modifier.width(10.dp))
+        if (icon != null) {
+            Box(
+                modifier = Modifier
+                    .size(32.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(17.dp),
+                )
+            }
+            Spacer(Modifier.width(10.dp))
+        }
+        Text(
+            text = title,
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.Medium,
+            color = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.weight(1f),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        if (transferActionIcon != null && onTransfer != null) {
+            IconButton(
+                onClick = onTransfer,
+                modifier = Modifier.size(32.dp),
+            ) {
+                Icon(
+                    imageVector = transferActionIcon,
+                    contentDescription = transferActionLabel,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+            Spacer(Modifier.width(4.dp))
+        }
+        IconButton(
+            onClick = onMoveUp,
+            enabled = canMoveUp,
+            modifier = Modifier.size(32.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Filled.KeyboardArrowUp,
+                contentDescription = stringResource(com.akoshreyu.seiri.settings.R.string.settings_action_move_up),
+                tint = if (canMoveUp) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
+                modifier = Modifier.size(20.dp),
+            )
+        }
+        IconButton(
+            onClick = onMoveDown,
+            enabled = canMoveDown,
+            modifier = Modifier.size(32.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Filled.KeyboardArrowDown,
+                contentDescription = stringResource(com.akoshreyu.seiri.settings.R.string.settings_action_move_down),
+                tint = if (canMoveDown) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
+                modifier = Modifier.size(20.dp),
+            )
+        }
     }
 }
 

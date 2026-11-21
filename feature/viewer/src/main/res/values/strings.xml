@@ -46,4 +46,11 @@
     <string name="tag_bad_rating">Unknown rating. Use g, s, q, e, or the full name.</string>
     <string name="tag_cancel">Cancel</string>
     <string name="tag_suggestions">Suggestions</string>
+    <string name="save">Save</string>
+    <string name="name_copied">Name copied to clipboard</string>
+    <string name="path_copied">Path copied to clipboard</string>
+    <string name="no_tags_found">No tags found</string>
+    <string name="edit_rating">Edit rating</string>
+    <string name="tags_to_add">Tags to add (%1$d):</string>
+    <string name="add_tags_title">Add tags</string>
 </resources>

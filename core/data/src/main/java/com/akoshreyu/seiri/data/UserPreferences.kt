@@ -118,13 +118,39 @@ class UserPreferences private constructor(
         dataStore.data.map { it[DYNAMIC_COLOR] ?: true }.distinctUntilChanged()
     }
 
+    val viewerHideTitle: Flow<Boolean> by lazy {
+        dataStore.data.map { it[VIEWER_HIDE_TITLE] ?: true }.distinctUntilChanged()
+    }
+
     val viewerQuickActions: Flow<List<String>> by lazy {
         dataStore.data.map { prefs ->
             val raw = prefs[VIEWER_ACTIONS]
             if (raw.isNullOrBlank()) {
-                listOf("share", "favorite", "delete", "copy")
+                DEFAULT_VIEWER_QUICK_ACTIONS
             } else {
-                runCatching { json.decodeFromString(listSerializer, raw) }.getOrDefault(listOf("share", "favorite", "delete", "copy"))
+                runCatching { json.decodeFromString(listSerializer, raw) }.getOrDefault(DEFAULT_VIEWER_QUICK_ACTIONS)
+            }
+        }.distinctUntilChanged()
+    }
+
+    val viewerOverflowActions: Flow<List<String>> by lazy {
+        dataStore.data.map { prefs ->
+            val raw = prefs[VIEWER_OVERFLOW_ACTIONS]
+            if (raw.isNullOrBlank()) {
+                DEFAULT_VIEWER_OVERFLOW_ACTIONS
+            } else {
+                runCatching { json.decodeFromString(listSerializer, raw) }.getOrDefault(DEFAULT_VIEWER_OVERFLOW_ACTIONS)
+            }
+        }.distinctUntilChanged()
+    }
+
+    val viewerInfoOrder: Flow<List<String>> by lazy {
+        dataStore.data.map { prefs ->
+            val raw = prefs[VIEWER_INFO_ORDER]
+            if (raw.isNullOrBlank()) {
+                DEFAULT_VIEWER_INFO_ORDER
+            } else {
+                runCatching { json.decodeFromString(listSerializer, raw) }.getOrDefault(DEFAULT_VIEWER_INFO_ORDER)
             }
         }.distinctUntilChanged()
     }
@@ -270,6 +296,37 @@ class UserPreferences private constructor(
         }
     }
 
+    suspend fun setViewerOverflowActions(actions: List<String>) {
+        dataStore.edit { prefs ->
+            prefs[VIEWER_OVERFLOW_ACTIONS] = json.encodeToString(listSerializer, actions)
+        }
+    }
+
+    suspend fun setViewerHideTitle(hide: Boolean) {
+        dataStore.edit { prefs ->
+            if (hide) prefs.remove(VIEWER_HIDE_TITLE) else prefs[VIEWER_HIDE_TITLE] = false
+        }
+    }
+
+    suspend fun setViewerInfoOrder(order: List<String>) {
+        dataStore.edit { prefs ->
+            prefs[VIEWER_INFO_ORDER] = json.encodeToString(listSerializer, order)
+        }
+    }
+
+    suspend fun resetViewerActionsToDefault() {
+        dataStore.edit { prefs ->
+            prefs.remove(VIEWER_ACTIONS)
+            prefs.remove(VIEWER_OVERFLOW_ACTIONS)
+        }
+    }
+
+    suspend fun resetViewerInfoOrderToDefault() {
+        dataStore.edit { prefs ->
+            prefs.remove(VIEWER_INFO_ORDER)
+        }
+    }
+
     suspend fun setGridCellDp(dp: Int) {
         val clamped = dp.coerceIn(GRID_CELL_MIN_DP, GRID_CELL_MAX_DP)
         dataStore.edit { prefs ->
@@ -398,6 +455,10 @@ class UserPreferences private constructor(
         const val ZOOMED_IN_RIVER = "river"
         const val ZOOMED_IN_MASONRY = "masonry"
 
+        val DEFAULT_VIEWER_QUICK_ACTIONS = listOf("share", "favorite", "delete", "copy")
+        val DEFAULT_VIEWER_OVERFLOW_ACTIONS = listOf("move", "edit", "set_as", "info", "rename")
+        val DEFAULT_VIEWER_INFO_ORDER = listOf("info", "rating", "characters", "general")
+
         private val ZOOMED_IN_LAYOUT = stringPreferencesKey("zoomed_in_layout")
         private val HIDDEN_KEY = stringSetPreferencesKey("hidden_folders")
         private val PINNED_KEY = stringPreferencesKey("pinned_albums")
@@ -417,6 +478,9 @@ class UserPreferences private constructor(
         private val THEME_MODE = stringPreferencesKey("theme_mode")
         private val DYNAMIC_COLOR = booleanPreferencesKey("dynamic_color")
         private val VIEWER_ACTIONS = stringPreferencesKey("viewer_quick_actions")
+        private val VIEWER_OVERFLOW_ACTIONS = stringPreferencesKey("viewer_overflow_actions")
+        private val VIEWER_HIDE_TITLE = booleanPreferencesKey("viewer_hide_title")
+        private val VIEWER_INFO_ORDER = stringPreferencesKey("viewer_info_order")
         private val HIDDEN_SHORTCUTS = stringSetPreferencesKey("hidden_shortcuts")
         private val GRID_CELL_DP = intPreferencesKey("grid_cell_dp")
         private val INDEX_COMPLETE = booleanPreferencesKey("initial_index_complete")

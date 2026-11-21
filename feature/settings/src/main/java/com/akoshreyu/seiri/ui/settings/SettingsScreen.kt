@@ -96,7 +96,16 @@ class SettingsViewModel(private val preferences: UserPreferences) : ViewModel() 
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptySet())
 
     val viewerQuickActions: StateFlow<List<String>> = preferences.viewerQuickActions
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), listOf("share", "favorite", "delete", "copy"))
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), UserPreferences.DEFAULT_VIEWER_QUICK_ACTIONS)
+
+    val viewerOverflowActions: StateFlow<List<String>> = preferences.viewerOverflowActions
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), UserPreferences.DEFAULT_VIEWER_OVERFLOW_ACTIONS)
+
+    val viewerHideTitle: StateFlow<Boolean> = preferences.viewerHideTitle
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), true)
+
+    val viewerInfoOrder: StateFlow<List<String>> = preferences.viewerInfoOrder
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), UserPreferences.DEFAULT_VIEWER_INFO_ORDER)
 
     val zoomedInLayout: StateFlow<String> = preferences.zoomedInLayout
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), UserPreferences.ZOOMED_IN_RIVER)
@@ -167,6 +176,30 @@ class SettingsViewModel(private val preferences: UserPreferences) : ViewModel() 
 
     fun setZoomedInLayout(layout: String) {
         viewModelScope.launch { preferences.setZoomedInLayout(layout) }
+    }
+
+    fun setViewerHideTitle(hide: Boolean) {
+        viewModelScope.launch { preferences.setViewerHideTitle(hide) }
+    }
+
+    fun setViewerQuickActions(actions: List<String>) {
+        viewModelScope.launch { preferences.setViewerQuickActions(actions) }
+    }
+
+    fun setViewerOverflowActions(actions: List<String>) {
+        viewModelScope.launch { preferences.setViewerOverflowActions(actions) }
+    }
+
+    fun resetViewerActions() {
+        viewModelScope.launch { preferences.resetViewerActionsToDefault() }
+    }
+
+    fun setViewerInfoOrder(order: List<String>) {
+        viewModelScope.launch { preferences.setViewerInfoOrder(order) }
+    }
+
+    fun resetViewerInfoOrder() {
+        viewModelScope.launch { preferences.resetViewerInfoOrderToDefault() }
     }
 
     fun toggleViewerQuickAction(action: String) {

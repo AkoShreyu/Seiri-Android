@@ -66,7 +66,13 @@ import androidx.compose.ui.window.DialogProperties
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
-private enum class InfoSheetAnchor { Expanded, Hidden }
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.layout.width
+
+private enum class InfoSheetAnchor { Full, Expanded, Hidden }
 
 private val SheetEasing = CubicBezierEasing(0f, 0f, 0.2f, 1f)
 
@@ -74,9 +80,8 @@ private fun sheetTween(): AnimationSpec<Float> =
     tween(durationMillis = ViewerMotion.SHEET_SETTLE_MS, easing = SheetEasing)
 
 /**
- * Info sheet motion: 225 ms linear-out-slow-in, halfway under 10 px/s, otherwise the sign of Y.
- * The sheet leaves a 16:9 band (portrait) or the top third (landscape), plus the status bar.
- * A 132 dp shadow sits above the sheet. The photo itself is not scaled.
+ * Info sheet motion: fluid expandable bottom sheet with rounded top corners.
+ * Opens at standard peek height and can be pulled up all the way to the top of the screen.
  */
 @Composable
 internal fun InfoSheetHost(
@@ -88,17 +93,20 @@ internal fun InfoSheetHost(
     val scope = rememberCoroutineScope()
     val scrollState = rememberScrollState()
     val sheetState = remember { AnchoredDraggableState(initialValue = InfoSheetAnchor.Hidden) }
-    var sheetPx by remember { mutableIntStateOf(0) }
+    var maxSheetPx by remember { mutableIntStateOf(0) }
+    var peekPx by remember { mutableIntStateOf(0) }
     var leftHidden by remember { mutableStateOf(false) }
     var closeSent by remember { mutableStateOf(false) }
     val fling = remember(sheetState) { InfoSheetFling(sheetState) }
     val spec = remember { sheetTween() }
-    LaunchedEffect(sheetPx) {
-        if (sheetPx <= 0) return@LaunchedEffect
+    LaunchedEffect(maxSheetPx, peekPx) {
+        if (maxSheetPx <= 0) return@LaunchedEffect
+        val expandedOffset = (maxSheetPx - peekPx).coerceAtLeast(0).toFloat()
         sheetState.updateAnchors(
             DraggableAnchors {
-                InfoSheetAnchor.Expanded at 0f
-                InfoSheetAnchor.Hidden at sheetPx.toFloat()
+                InfoSheetAnchor.Full at 0f
+                InfoSheetAnchor.Expanded at expandedOffset
+                InfoSheetAnchor.Hidden at maxSheetPx.toFloat()
             },
             newTarget = if (leftHidden) sheetState.currentValue else InfoSheetAnchor.Hidden,
         )
@@ -110,9 +118,9 @@ internal fun InfoSheetHost(
         snapshotFlow {
             sheetState.isAnimationRunning to sheetState.offset
         }.collect { (running, offset) ->
-            if (offset.isNaN() || sheetPx <= 0) return@collect
-            if (offset < sheetPx - 1f) leftHidden = true
-            if (!closeSent && leftHidden && !running && offset >= sheetPx - 1f) {
+            if (offset.isNaN() || maxSheetPx <= 0) return@collect
+            if (offset < maxSheetPx - 1f) leftHidden = true
+            if (!closeSent && leftHidden && !running && offset >= maxSheetPx - 1f) {
                 closeSent = true
                 onDismiss()
             }
@@ -125,17 +133,17 @@ internal fun InfoSheetHost(
                 val offset = sheetState.offset
                 if (offset.isNaN()) return Offset.Zero
                 val pullingDown = available.y > 0f && scrollState.value == 0
-                val restoring = available.y < 0f && offset > 0.5f
-                if (!pullingDown && !restoring) return Offset.Zero
+                val pullingUp = available.y < 0f && offset > 0.5f
+                if (!pullingDown && !pullingUp) return Offset.Zero
                 return Offset(0f, sheetState.dispatchRawDelta(available.y))
             }
 
             override suspend fun onPreFling(available: Velocity): Velocity {
                 val offset = sheetState.offset
                 if (offset.isNaN()) return Velocity.Zero
-                val dragged = offset > 0.5f
-                val pull = scrollState.value == 0 && available.y > 0f
-                if (!dragged && !pull) return Velocity.Zero
+                val pullingDown = available.y > 0f && scrollState.value == 0
+                val pullingUp = available.y < 0f && offset > 0.5f
+                if (!pullingDown && !pullingUp) return Velocity.Zero
                 settleSheet(sheetState, available.y, spec)
                 return available
             }
@@ -173,8 +181,10 @@ internal fun InfoSheetHost(
                 .onSizeChanged { size ->
                     val portrait = size.height >= size.width
                     val strip = photoStripHeightPx(size.width, size.height, statusTop, portrait)
-                    val next = (size.height - strip).coerceAtLeast(0)
-                    if (next != sheetPx) sheetPx = next
+                    val nextMax = (size.height - statusTop).coerceAtLeast(0)
+                    val nextPeek = (size.height - strip).coerceIn(size.height / 3, nextMax)
+                    if (nextMax != maxSheetPx) maxSheetPx = nextMax
+                    if (nextPeek != peekPx) peekPx = nextPeek
                 },
         ) {
             Box(
@@ -190,10 +200,10 @@ internal fun InfoSheetHost(
                 Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
-                    .height(with(density) { sheetPx.toDp() })
+                    .height(with(density) { maxSheetPx.toDp() })
                     .offset {
                         val y = sheetState.offset
-                        IntOffset(0, if (y.isNaN()) sheetPx else y.roundToInt())
+                        IntOffset(0, if (y.isNaN()) maxSheetPx else y.roundToInt())
                     }
                     .imePadding()
                     .nestedScroll(connection)
@@ -211,18 +221,32 @@ internal fun InfoSheetHost(
                         .offset(y = -ViewerMotion.SHEET_SHADOW_DP.dp)
                         .background(
                             Brush.verticalGradient(
-                                listOf(Color.Transparent, Color(0x0D000000)),
+                                listOf(Color.Transparent, Color(0x1F000000)),
                             ),
                         ),
                 )
-                Surface(Modifier.fillMaxSize()) {
+                Surface(
+                    modifier = Modifier.fillMaxSize(),
+                    shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    tonalElevation = 2.dp,
+                ) {
                     Column(Modifier.fillMaxSize()) {
+                        // Drag handle
                         Box(
-                            Modifier
+                            modifier = Modifier
                                 .fillMaxWidth()
-                                .height(ViewerMotion.SHEET_HEADER_DP.dp)
-                                .padding(horizontal = ViewerMotion.SHEET_HEADER_PADDING_DP.dp),
-                        )
+                                .padding(top = 10.dp, bottom = 4.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .width(36.dp)
+                                    .height(4.dp)
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)),
+                            )
+                        }
                         Box(Modifier.weight(1f).fillMaxWidth()) {
                             content(scrollState)
                         }
@@ -238,13 +262,28 @@ private suspend fun settleSheet(
     velocityY: Float,
     spec: AnimationSpec<Float>,
 ) {
+    val full = state.anchors.positionOf(InfoSheetAnchor.Full)
     val expanded = state.anchors.positionOf(InfoSheetAnchor.Expanded)
     val hidden = state.anchors.positionOf(InfoSheetAnchor.Hidden)
-    val offset = state.offset
-    if (expanded.isNaN() || hidden.isNaN() || offset.isNaN()) return
-    val target = when (sheetSettle(sheetSlideOffset(offset, expanded, hidden), velocityY)) {
-        SheetTarget.Expand -> InfoSheetAnchor.Expanded
-        SheetTarget.Collapse -> InfoSheetAnchor.Hidden
+    val current = state.offset
+    if (full.isNaN() || expanded.isNaN() || hidden.isNaN() || current.isNaN()) return
+    val target = when {
+        velocityY < -600f -> {
+            if (current <= expanded + 40f) InfoSheetAnchor.Full else InfoSheetAnchor.Expanded
+        }
+        velocityY > 600f -> {
+            if (current >= expanded - 40f) InfoSheetAnchor.Hidden else InfoSheetAnchor.Expanded
+        }
+        else -> {
+            val dFull = kotlin.math.abs(current - full)
+            val dExp = kotlin.math.abs(current - expanded)
+            val dHidden = kotlin.math.abs(current - hidden)
+            when {
+                dFull < dExp && dFull < dHidden -> InfoSheetAnchor.Full
+                dExp <= dFull && dExp < dHidden -> InfoSheetAnchor.Expanded
+                else -> InfoSheetAnchor.Hidden
+            }
+        }
     }
     state.animateTo(target, spec)
 }
@@ -256,13 +295,28 @@ private class InfoSheetFling(
         initialVelocity: Float,
         onRemainingDistanceUpdated: (Float) -> Unit,
     ): Float {
+        val full = state.anchors.positionOf(InfoSheetAnchor.Full)
         val expanded = state.anchors.positionOf(InfoSheetAnchor.Expanded)
         val hidden = state.anchors.positionOf(InfoSheetAnchor.Hidden)
         val current = state.offset
-        if (expanded.isNaN() || hidden.isNaN() || current.isNaN()) return initialVelocity
-        val targetAnchor = when (sheetSettle(sheetSlideOffset(current, expanded, hidden), initialVelocity)) {
-            SheetTarget.Expand -> InfoSheetAnchor.Expanded
-            SheetTarget.Collapse -> InfoSheetAnchor.Hidden
+        if (full.isNaN() || expanded.isNaN() || hidden.isNaN() || current.isNaN()) return initialVelocity
+        val targetAnchor = when {
+            initialVelocity < -600f -> {
+                if (current <= expanded + 40f) InfoSheetAnchor.Full else InfoSheetAnchor.Expanded
+            }
+            initialVelocity > 600f -> {
+                if (current >= expanded - 40f) InfoSheetAnchor.Hidden else InfoSheetAnchor.Expanded
+            }
+            else -> {
+                val dFull = kotlin.math.abs(current - full)
+                val dExp = kotlin.math.abs(current - expanded)
+                val dHidden = kotlin.math.abs(current - hidden)
+                when {
+                    dFull < dExp && dFull < dHidden -> InfoSheetAnchor.Full
+                    dExp <= dFull && dExp < dHidden -> InfoSheetAnchor.Expanded
+                    else -> InfoSheetAnchor.Hidden
+                }
+            }
         }
         val target = state.anchors.positionOf(targetAnchor)
         var latest = current

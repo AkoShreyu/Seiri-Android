@@ -259,6 +259,36 @@ val MikuDark = darkColorScheme(
     surfaceContainerLow = Color(0xFF151D1D),
 )
 
+val TetoLight = lightColorScheme(
+    primary = Color(0xFFBA1A33),
+    onPrimary = Color.White,
+    primaryContainer = Color(0xFFFFD8DC),
+    onPrimaryContainer = Color(0xFF40000C),
+    secondary = Color(0xFF765659),
+    onSecondary = Color.White,
+    secondaryContainer = Color(0xFFFFD9DD),
+    onSecondaryContainer = Color(0xFF2C1518),
+    background = Color(0xFFFFF8F7),
+    surface = Color(0xFFFFF8F7),
+    surfaceContainerHigh = Color(0xFFF7ECED),
+    surfaceContainerLow = Color(0xFFFDF0F1),
+)
+
+val TetoDark = darkColorScheme(
+    primary = Color(0xFFFFB2B9),
+    onPrimary = Color(0xFF670017),
+    primaryContainer = Color(0xFF8F0024),
+    onPrimaryContainer = Color(0xFFFFD8DC),
+    secondary = Color(0xFFE5BDC0),
+    onSecondary = Color(0xFF43292C),
+    secondaryContainer = Color(0xFF5C3F42),
+    onSecondaryContainer = Color(0xFFFFD9DD),
+    background = Color(0xFF191112),
+    surface = Color(0xFF191112),
+    surfaceContainerHigh = Color(0xFF2A2022),
+    surfaceContainerLow = Color(0xFF201718),
+)
+
 val AsukaLight = lightColorScheme(
     primary = Color(0xFFB3261E),
     onPrimary = Color.White,
@@ -362,6 +392,7 @@ val ThemePalettes: List<ThemePaletteInfo> = listOf(
     ThemePaletteInfo("system", "Dynamic Monet", Color(0xFF0061A4), Color(0xFF535F70), ExpressiveLight, ExpressiveDark),
     ThemePaletteInfo("expressive", "Expressive", Color(0xFF9C4146), Color(0xFF775656), ExpressiveLight, ExpressiveDark),
     ThemePaletteInfo("miku", "Miku", Color(0xFF00A39B), Color(0xFF4A6361), MikuLight, MikuDark),
+    ThemePaletteInfo("teto", "Teto", Color(0xFFBA1A33), Color(0xFF765659), TetoLight, TetoDark),
     ThemePaletteInfo("asuka", "Asuka", Color(0xFFB3261E), Color(0xFF775652), AsukaLight, AsukaDark),
     ThemePaletteInfo("totoro", "Totoro", Color(0xFF3B6470), Color(0xFF4C616B), TotoroLight, TotoroDark),
     ThemePaletteInfo("ocean", "Ocean", Color(0xFF006590), Color(0xFF4F606E), OceanLight, OceanDark),
@@ -382,6 +413,7 @@ fun SeiriTheme(
     val baseScheme = when (palette) {
         "expressive" -> if (darkTheme) ExpressiveDark else ExpressiveLight
         "miku" -> if (darkTheme) MikuDark else MikuLight
+        "teto" -> if (darkTheme) TetoDark else TetoLight
         "asuka" -> if (darkTheme) AsukaDark else AsukaLight
         "totoro" -> if (darkTheme) TotoroDark else TotoroLight
         "ocean" -> if (darkTheme) OceanDark else OceanLight

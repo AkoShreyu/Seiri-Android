@@ -46,6 +46,7 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.DriveFileMove
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -54,9 +55,14 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.DriveFileRenameOutline
+import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.FavoriteBorder
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material.icons.outlined.Wallpaper
 import androidx.compose.material3.Surface
+import com.akoshreyu.seiri.data.UserPreferences
 import com.akoshreyu.seiri.ui.ClipboardCopy
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -278,7 +284,10 @@ fun ViewerScreen(
     var confirmTrashOpen by remember { mutableStateOf(false) }
     val confirmTrash by graph.preferences.confirmTrash.collectAsStateWithLifecycle(false)
     val videoMuted by graph.preferences.videoMuted.collectAsStateWithLifecycle(false)
-    val quickActions by graph.preferences.viewerQuickActions.collectAsStateWithLifecycle(listOf("share", "favorite", "delete", "copy"))
+    val quickActions by graph.preferences.viewerQuickActions.collectAsStateWithLifecycle(UserPreferences.DEFAULT_VIEWER_QUICK_ACTIONS)
+    val overflowActions by graph.preferences.viewerOverflowActions.collectAsStateWithLifecycle(UserPreferences.DEFAULT_VIEWER_OVERFLOW_ACTIONS)
+    val viewerHideTitle by graph.preferences.viewerHideTitle.collectAsStateWithLifecycle(true)
+    val viewerInfoOrder by graph.preferences.viewerInfoOrder.collectAsStateWithLifecycle(UserPreferences.DEFAULT_VIEWER_INFO_ORDER)
     var restoreGeneration by remember { mutableIntStateOf(0) }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -351,6 +360,8 @@ fun ViewerScreen(
         onBack = onBack,
         isInfoOpen = infoItem != null,
         quickActions = quickActions,
+        overflowActions = overflowActions,
+        hideTitle = viewerHideTitle,
         onPageItem = { page ->
             current = page
             onVisibleItem(page.id)
@@ -373,97 +384,109 @@ fun ViewerScreen(
             ClipboardCopy.copyMedia(context, item)
             scope.launch { snackbarHostState.showSnackbar(copiedMessage) }
         },
+        onMove = { id -> viewModel.requestMove(id) },
+        onEdit = { item ->
+            val edit = editIntent(item)
+            if (edit != null) openExternal(edit, refreshAfter = true)
+        },
+        onSetAs = { item ->
+            val setAs = setAsIntent(item)
+            if (setAs != null) openExternal(setAs, refreshAfter = false)
+        },
+        onRename = { id -> viewModel.requestRename(id) },
         onOpenInfo = { infoItem = current },
         onMore = { menuOpen = true },
         moreMenu = {
             val item = current
             DropdownMenu(expanded = menuOpen && item != null, onDismissRequest = { menuOpen = false }) {
-                if ("share" !in quickActions) {
-                    DropdownMenuItem(
-                        text = { Text(stringResource(UiR.string.action_share)) },
-                        onClick = {
-                            menuOpen = false
-                            item?.let { viewModel.share(it.id) }
-                        },
-                    )
-                }
-                if ("favorite" !in quickActions) {
-                    DropdownMenuItem(
-                        text = { Text(stringResource(UiR.string.action_favourite)) },
-                        onClick = {
-                            menuOpen = false
-                            item?.let { viewModel.favourite(it.id) }
-                        },
-                    )
-                }
-                if ("delete" !in quickActions) {
-                    DropdownMenuItem(
-                        text = { Text(stringResource(UiR.string.action_delete)) },
-                        onClick = {
-                            menuOpen = false
-                            item?.let {
-                                if (trashNeedsConfirm(confirmTrash, restoring = it.isTrashed)) {
-                                    confirmTrashOpen = true
-                                } else {
-                                    viewModel.trash(it.id, trashed = !it.isTrashed)
+                overflowActions.forEach { action ->
+                    when (action) {
+                        "share" -> DropdownMenuItem(
+                            text = { Text(stringResource(UiR.string.action_share)) },
+                            onClick = {
+                                menuOpen = false
+                                item?.let { viewModel.share(it.id) }
+                            },
+                        )
+                        "favorite" -> DropdownMenuItem(
+                            text = { Text(stringResource(UiR.string.action_favourite)) },
+                            onClick = {
+                                menuOpen = false
+                                item?.let { viewModel.favourite(it.id) }
+                            },
+                        )
+                        "delete" -> DropdownMenuItem(
+                            text = { Text(stringResource(UiR.string.action_delete)) },
+                            onClick = {
+                                menuOpen = false
+                                item?.let {
+                                    if (trashNeedsConfirm(confirmTrash, restoring = it.isTrashed)) {
+                                        confirmTrashOpen = true
+                                    } else {
+                                        viewModel.trash(it.id, trashed = !it.isTrashed)
+                                    }
                                 }
+                            },
+                        )
+                        "copy" -> if (item?.isVideo != true) {
+                            DropdownMenuItem(
+                                text = { Text(stringResource(UiR.string.action_copy)) },
+                                onClick = {
+                                    menuOpen = false
+                                    item?.let {
+                                        ClipboardCopy.copyMedia(context, it)
+                                        scope.launch { snackbarHostState.showSnackbar(copiedMessage) }
+                                    }
+                                },
+                            )
+                        }
+                        "move" -> DropdownMenuItem(
+                            text = { Text(stringResource(UiR.string.action_move)) },
+                            onClick = {
+                                menuOpen = false
+                                item?.let { viewModel.requestMove(it.id) }
+                            },
+                        )
+                        "edit" -> {
+                            val edit = item?.let(::editIntent)
+                            if (edit != null) {
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.action_edit)) },
+                                    onClick = {
+                                        menuOpen = false
+                                        openExternal(edit, refreshAfter = true)
+                                    },
+                                )
                             }
-                        },
-                    )
-                }
-                if ("copy" !in quickActions && item?.isVideo != true) {
-                    DropdownMenuItem(
-                        text = { Text(stringResource(UiR.string.action_copy)) },
-                        onClick = {
-                            menuOpen = false
-                            item?.let {
-                                ClipboardCopy.copyMedia(context, it)
-                                scope.launch { snackbarHostState.showSnackbar(copiedMessage) }
+                        }
+                        "set_as" -> {
+                            val setAs = item?.let(::setAsIntent)
+                            if (setAs != null) {
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.action_set_as)) },
+                                    onClick = {
+                                        menuOpen = false
+                                        openExternal(setAs, refreshAfter = false)
+                                    },
+                                )
                             }
-                        },
-                    )
+                        }
+                        "info" -> DropdownMenuItem(
+                            text = { Text(stringResource(UiR.string.action_info_tags)) },
+                            onClick = {
+                                menuOpen = false
+                                infoItem = item
+                            },
+                        )
+                        "rename" -> DropdownMenuItem(
+                            text = { Text(stringResource(UiR.string.action_rename)) },
+                            onClick = {
+                                menuOpen = false
+                                item?.let { viewModel.requestRename(it.id) }
+                            },
+                        )
+                    }
                 }
-                DropdownMenuItem(
-                    text = { Text(stringResource(UiR.string.action_move)) },
-                    onClick = {
-                        menuOpen = false
-                        item?.let { viewModel.requestMove(it.id) }
-                    },
-                )
-                val setAs = item?.let(::setAsIntent)
-                val edit = item?.let(::editIntent)
-                if (edit != null) {
-                    DropdownMenuItem(
-                        text = { Text(stringResource(R.string.action_edit)) },
-                        onClick = {
-                            menuOpen = false
-                            openExternal(edit, refreshAfter = true)
-                        },
-                    )
-                }
-                if (setAs != null) {
-                    DropdownMenuItem(
-                        text = { Text(stringResource(R.string.action_set_as)) },
-                        onClick = {
-                            menuOpen = false
-                            openExternal(setAs, refreshAfter = false)
-                        },
-                    )
-                }
-                DropdownMenuItem(
-                    text = { Text(stringResource(UiR.string.action_info_tags)) },
-                    onClick = {
-                        menuOpen = false
-                        infoItem = item
-                    },
-                )
-                DropdownMenuItem(
-                    text = { Text(stringResource(UiR.string.action_rename)) },
-                    onClick = {
-                        menuOpen = false
-                        item?.let { viewModel.requestRename(it.id) }
-                    },
-                )
             }
         },
     )
@@ -472,6 +495,8 @@ fun ViewerScreen(
             item = item,
             onDismiss = { infoItem = null },
             restoreGeneration = restoreGeneration,
+            viewerInfoOrder = viewerInfoOrder,
+            onRename = { viewModel.requestRename(item.id) },
             onDeleted = { message, actionLabel, previousText ->
                 viewModel.requestTagUndo(message, actionLabel, item.id, item.path, previousText)
             },
@@ -598,6 +623,8 @@ fun ViewerContent(
     modifier: Modifier = Modifier,
     isInfoOpen: Boolean = false,
     quickActions: List<String> = listOf("share", "favorite", "delete", "copy"),
+    overflowActions: List<String> = UserPreferences.DEFAULT_VIEWER_OVERFLOW_ACTIONS,
+    hideTitle: Boolean = false,
     onPageItem: (MediaItem) -> Unit = {},
     videoMuted: Boolean = false,
     onToggleMute: (Boolean) -> Unit = {},
@@ -605,6 +632,10 @@ fun ViewerContent(
     onFavourite: (Long) -> Unit = {},
     onDelete: (MediaItem) -> Unit = {},
     onCopy: (MediaItem) -> Unit = {},
+    onMove: (Long) -> Unit = {},
+    onEdit: (MediaItem) -> Unit = {},
+    onSetAs: (MediaItem) -> Unit = {},
+    onRename: (Long) -> Unit = {},
     onOpenInfo: (() -> Unit)? = null,
     onMore: (() -> Unit)? = null,
     moreMenu: @Composable () -> Unit = {},
@@ -622,6 +653,7 @@ fun ViewerContent(
             snackbarHostState = snackbarHostState,
             onBack = onBack,
             modifier = modifier,
+            hideTitle = hideTitle,
         ) { innerPadding ->
             Box(
                 modifier = Modifier
@@ -837,6 +869,7 @@ fun ViewerContent(
         showChrome = showChrome,
         chromeAlpha = activeChromeAlpha,
         snackbarHostState = snackbarHostState,
+        hideTitle = hideTitle,
         onBack = { performDismiss() },
         modifier = modifier,
     ) { _ ->
@@ -935,10 +968,16 @@ fun ViewerContent(
                     ViewerBottomBar(
                         item = pageItem,
                         quickActions = quickActions,
+                        hasOverflow = overflowActions.isNotEmpty(),
                         onShare = { onShare(pageItem.id) },
                         onFavorite = { onFavourite(pageItem.id) },
                         onDelete = { onDelete(pageItem) },
                         onCopy = { onCopy(pageItem) },
+                        onMove = { onMove(pageItem.id) },
+                        onEdit = { onEdit(pageItem) },
+                        onSetAs = { onSetAs(pageItem) },
+                        onInfo = { onOpenInfo?.invoke() },
+                        onRename = { onRename(pageItem.id) },
                         onMore = { onMore?.invoke() },
                         moreMenu = moreMenu,
                     )
@@ -952,10 +991,16 @@ fun ViewerContent(
 private fun ViewerBottomBar(
     item: MediaItem,
     quickActions: List<String>,
+    hasOverflow: Boolean,
     onShare: () -> Unit,
     onFavorite: () -> Unit,
     onDelete: () -> Unit,
     onCopy: () -> Unit,
+    onMove: () -> Unit,
+    onEdit: () -> Unit,
+    onSetAs: () -> Unit,
+    onInfo: () -> Unit,
+    onRename: () -> Unit,
     onMore: () -> Unit,
     moreMenu: @Composable () -> Unit,
     modifier: Modifier = Modifier,
@@ -971,51 +1016,104 @@ private fun ViewerBottomBar(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            if ("share" in quickActions) {
-                IconButton(onClick = onShare) {
-                    Icon(
-                        Icons.Outlined.Share,
-                        contentDescription = stringResource(UiR.string.action_share),
-                        tint = Color.White,
-                    )
+            quickActions.forEach { action ->
+                when (action) {
+                    "share" -> {
+                        IconButton(onClick = onShare) {
+                            Icon(
+                                Icons.Outlined.Share,
+                                contentDescription = stringResource(UiR.string.action_share),
+                                tint = Color.White,
+                            )
+                        }
+                    }
+                    "favorite" -> {
+                        IconButton(onClick = onFavorite) {
+                            Icon(
+                                if (item.isFavorite) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
+                                contentDescription = stringResource(UiR.string.action_favourite),
+                                tint = if (item.isFavorite) Color(0xFFFF5252) else Color.White,
+                            )
+                        }
+                    }
+                    "delete" -> {
+                        IconButton(onClick = onDelete) {
+                            Icon(
+                                Icons.Outlined.Delete,
+                                contentDescription = stringResource(UiR.string.action_delete),
+                                tint = Color.White,
+                            )
+                        }
+                    }
+                    "copy" -> {
+                        if (!item.isVideo) {
+                            IconButton(onClick = onCopy) {
+                                Icon(
+                                    Icons.Outlined.ContentCopy,
+                                    contentDescription = stringResource(UiR.string.action_copy),
+                                    tint = Color.White,
+                                )
+                            }
+                        }
+                    }
+                    "move" -> {
+                        IconButton(onClick = onMove) {
+                            Icon(
+                                Icons.AutoMirrored.Outlined.DriveFileMove,
+                                contentDescription = stringResource(UiR.string.action_move),
+                                tint = Color.White,
+                            )
+                        }
+                    }
+                    "edit" -> {
+                        IconButton(onClick = onEdit) {
+                            Icon(
+                                Icons.Outlined.Edit,
+                                contentDescription = stringResource(R.string.action_edit),
+                                tint = Color.White,
+                            )
+                        }
+                    }
+                    "set_as" -> {
+                        IconButton(onClick = onSetAs) {
+                            Icon(
+                                Icons.Outlined.Wallpaper,
+                                contentDescription = stringResource(R.string.action_set_as),
+                                tint = Color.White,
+                            )
+                        }
+                    }
+                    "info" -> {
+                        IconButton(onClick = onInfo) {
+                            Icon(
+                                Icons.Outlined.Info,
+                                contentDescription = stringResource(UiR.string.action_info_tags),
+                                tint = Color.White,
+                            )
+                        }
+                    }
+                    "rename" -> {
+                        IconButton(onClick = onRename) {
+                            Icon(
+                                Icons.Outlined.DriveFileRenameOutline,
+                                contentDescription = stringResource(UiR.string.action_rename),
+                                tint = Color.White,
+                            )
+                        }
+                    }
                 }
             }
-            if ("favorite" in quickActions) {
-                IconButton(onClick = onFavorite) {
-                    Icon(
-                        if (item.isFavorite) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
-                        contentDescription = stringResource(UiR.string.action_favourite),
-                        tint = if (item.isFavorite) Color(0xFFFF5252) else Color.White,
-                    )
+            if (hasOverflow) {
+                Box {
+                    IconButton(onClick = onMore) {
+                        Icon(
+                            Icons.Filled.MoreVert,
+                            contentDescription = stringResource(UiR.string.action_more),
+                            tint = Color.White,
+                        )
+                    }
+                    moreMenu()
                 }
-            }
-            if ("delete" in quickActions) {
-                IconButton(onClick = onDelete) {
-                    Icon(
-                        Icons.Outlined.Delete,
-                        contentDescription = stringResource(UiR.string.action_delete),
-                        tint = Color.White,
-                    )
-                }
-            }
-            if ("copy" in quickActions && !item.isVideo) {
-                IconButton(onClick = onCopy) {
-                    Icon(
-                        Icons.Outlined.ContentCopy,
-                        contentDescription = stringResource(UiR.string.action_copy),
-                        tint = Color.White,
-                    )
-                }
-            }
-            Box {
-                IconButton(onClick = onMore) {
-                    Icon(
-                        Icons.Filled.MoreVert,
-                        contentDescription = stringResource(UiR.string.action_more),
-                        tint = Color.White,
-                    )
-                }
-                moreMenu()
             }
         }
     }
@@ -1029,6 +1127,7 @@ private fun ViewerScaffold(
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
     chromeAlpha: Float = 1f,
+    hideTitle: Boolean = false,
     content: @Composable (androidx.compose.foundation.layout.PaddingValues) -> Unit,
 ) {
     Scaffold(
@@ -1051,13 +1150,15 @@ private fun ViewerScaffold(
                             tint = Color.White,
                         )
                     }
-                    Text(
-                        text = title,
-                        color = Color.White,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
-                    )
+                    if (!hideTitle) {
+                        Text(
+                            text = title,
+                            color = Color.White,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
                 }
             }
         },
