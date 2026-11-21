@@ -34,6 +34,16 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.DragHandle
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.material.icons.outlined.VisibilityOff
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.zIndex
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -409,6 +419,7 @@ fun PalettePreviewCard(
 
 /**
  * A draggable/reorderable row item for action customization and section ordering.
+ * Supports direct manipulation dragging via DragHandle.
  */
 @Composable
 fun ReorderableSettingItem(
@@ -422,18 +433,55 @@ fun ReorderableSettingItem(
     transferActionLabel: String? = null,
     transferActionIcon: ImageVector? = null,
     onTransfer: (() -> Unit)? = null,
+    onHide: (() -> Unit)? = null,
 ) {
+    val density = LocalDensity.current
+    val itemHeightPx = with(density) { 48.dp.toPx() }
+    var dragOffsetY by remember { mutableFloatStateOf(0f) }
+    var isDragging by remember { mutableStateOf(false) }
+
     Row(
         modifier = modifier
             .fillMaxWidth()
+            .zIndex(if (isDragging) 10f else 0f)
+            .graphicsLayer {
+                translationY = dragOffsetY
+                shadowElevation = if (isDragging) 8.dp.toPx() else 0f
+            }
             .padding(horizontal = 16.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(
             imageVector = Icons.Filled.DragHandle,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
-            modifier = Modifier.size(20.dp),
+            contentDescription = "Drag to reorder",
+            tint = if (isDragging) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+            modifier = Modifier
+                .size(24.dp)
+                .pointerInput(canMoveUp, canMoveDown) {
+                    detectVerticalDragGestures(
+                        onDragStart = { isDragging = true },
+                        onDragEnd = {
+                            isDragging = false
+                            dragOffsetY = 0f
+                        },
+                        onDragCancel = {
+                            isDragging = false
+                            dragOffsetY = 0f
+                        },
+                        onVerticalDrag = { change, dragAmount ->
+                            change.consume()
+                            dragOffsetY += dragAmount
+                            val threshold = itemHeightPx * 0.65f
+                            if (dragOffsetY > threshold && canMoveDown) {
+                                onMoveDown()
+                                dragOffsetY -= itemHeightPx
+                            } else if (dragOffsetY < -threshold && canMoveUp) {
+                                onMoveUp()
+                                dragOffsetY += itemHeightPx
+                            }
+                        },
+                    )
+                },
         )
         Spacer(Modifier.width(10.dp))
         if (icon != null) {
@@ -476,29 +524,18 @@ fun ReorderableSettingItem(
             }
             Spacer(Modifier.width(4.dp))
         }
-        IconButton(
-            onClick = onMoveUp,
-            enabled = canMoveUp,
-            modifier = Modifier.size(32.dp),
-        ) {
-            Icon(
-                imageVector = Icons.Filled.KeyboardArrowUp,
-                contentDescription = stringResource(com.akoshreyu.seiri.settings.R.string.settings_action_move_up),
-                tint = if (canMoveUp) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
-                modifier = Modifier.size(20.dp),
-            )
-        }
-        IconButton(
-            onClick = onMoveDown,
-            enabled = canMoveDown,
-            modifier = Modifier.size(32.dp),
-        ) {
-            Icon(
-                imageVector = Icons.Filled.KeyboardArrowDown,
-                contentDescription = stringResource(com.akoshreyu.seiri.settings.R.string.settings_action_move_down),
-                tint = if (canMoveDown) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
-                modifier = Modifier.size(20.dp),
-            )
+        if (onHide != null) {
+            IconButton(
+                onClick = onHide,
+                modifier = Modifier.size(32.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.VisibilityOff,
+                    contentDescription = stringResource(com.akoshreyu.seiri.settings.R.string.settings_action_hide),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
         }
     }
 }

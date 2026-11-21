@@ -11,7 +11,9 @@
 
 package com.akoshreyu.seiri.ui.settings
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -22,6 +24,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
@@ -58,6 +63,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.akoshreyu.seiri.data.UserPreferences
 import com.akoshreyu.seiri.settings.R
 import com.akoshreyu.seiri.ui.R as UiR
 
@@ -117,12 +123,14 @@ fun ViewerSettingsScreen(
     videoMuted: Boolean,
     confirmTrash: Boolean,
     viewerHideTitle: Boolean,
+    viewerHideInfoFilename: Boolean,
     viewerQuickActions: List<String>,
     viewerOverflowActions: List<String>,
     viewerInfoOrder: List<String>,
     onVideoMuted: (Boolean) -> Unit,
     onConfirmTrash: (Boolean) -> Unit,
     onViewerHideTitle: (Boolean) -> Unit,
+    onViewerHideInfoFilename: (Boolean) -> Unit,
     onUpdateViewerQuickActions: (List<String>) -> Unit,
     onUpdateViewerOverflowActions: (List<String>) -> Unit,
     onResetViewerActions: () -> Unit,
@@ -131,6 +139,8 @@ fun ViewerSettingsScreen(
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val hiddenActions = UserPreferences.ALL_VIEWER_ACTIONS.filter { it !in viewerQuickActions && it !in viewerOverflowActions }
+
     Scaffold(
         modifier = modifier.fillMaxSize(),
         topBar = {
@@ -170,6 +180,14 @@ fun ViewerSettingsScreen(
                         onCheckedChange = onViewerHideTitle,
                         icon = Icons.Outlined.VisibilityOff,
                     )
+                    SettingsDivider()
+                    SettingsSwitchItem(
+                        title = stringResource(R.string.settings_viewer_hide_info_filename),
+                        summary = stringResource(R.string.settings_viewer_hide_info_filename_detail),
+                        checked = viewerHideInfoFilename,
+                        onCheckedChange = onViewerHideInfoFilename,
+                        icon = Icons.Outlined.VisibilityOff,
+                    )
                 }
             }
 
@@ -183,7 +201,7 @@ fun ViewerSettingsScreen(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        text = "TOOLBAR QUICK ACTIONS",
+                        text = stringResource(R.string.settings_viewer_quick_actions_count, viewerQuickActions.size).uppercase(),
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.primary,
@@ -232,6 +250,9 @@ fun ViewerSettingsScreen(
                                     onUpdateViewerQuickActions(viewerQuickActions - actionKey)
                                     onUpdateViewerOverflowActions(viewerOverflowActions + actionKey)
                                 },
+                                onHide = {
+                                    onUpdateViewerQuickActions(viewerQuickActions - actionKey)
+                                },
                             )
                             if (index < viewerQuickActions.lastIndex) {
                                 SettingsDivider()
@@ -270,6 +291,7 @@ fun ViewerSettingsScreen(
                             modifier = Modifier.padding(16.dp),
                         )
                     } else {
+                        val canTransferToToolbar = viewerQuickActions.size < UserPreferences.MAX_VIEWER_QUICK_ACTIONS
                         viewerOverflowActions.forEachIndexed { index, actionKey ->
                             ReorderableSettingItem(
                                 title = actionLabel(actionKey),
@@ -282,14 +304,111 @@ fun ViewerSettingsScreen(
                                 onMoveDown = {
                                     onUpdateViewerOverflowActions(viewerOverflowActions.swap(index, index + 1))
                                 },
-                                transferActionLabel = stringResource(R.string.settings_action_to_toolbar),
-                                transferActionIcon = Icons.AutoMirrored.Outlined.ArrowBack,
-                                onTransfer = {
+                                transferActionLabel = if (canTransferToToolbar) stringResource(R.string.settings_action_to_toolbar) else null,
+                                transferActionIcon = if (canTransferToToolbar) Icons.AutoMirrored.Outlined.ArrowBack else null,
+                                onTransfer = if (canTransferToToolbar) {
+                                    {
+                                        onUpdateViewerOverflowActions(viewerOverflowActions - actionKey)
+                                        onUpdateViewerQuickActions(viewerQuickActions + actionKey)
+                                    }
+                                } else null,
+                                onHide = {
                                     onUpdateViewerOverflowActions(viewerOverflowActions - actionKey)
-                                    onUpdateViewerQuickActions(viewerQuickActions + actionKey)
                                 },
                             )
                             if (index < viewerOverflowActions.lastIndex) {
+                                SettingsDivider()
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Hidden Actions section
+            if (hiddenActions.isNotEmpty()) {
+                item {
+                    Text(
+                        text = "HIDDEN ACTIONS",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary,
+                        letterSpacing = 0.5.sp,
+                        modifier = Modifier.padding(start = 24.dp, top = 20.dp, bottom = 6.dp),
+                    )
+                }
+
+                item {
+                    SettingsCardGroup {
+                        Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) {
+                            Text(
+                                text = stringResource(R.string.settings_viewer_hidden_actions_desc),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        val canAddToToolbar = viewerQuickActions.size < UserPreferences.MAX_VIEWER_QUICK_ACTIONS
+                        for ((index, actionKey) in hiddenActions.withIndex()) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(32.dp)
+                                        .clip(CircleShape)
+                                        .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        imageVector = actionIcon(actionKey),
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(17.dp),
+                                    )
+                                }
+                                Spacer(Modifier.width(10.dp))
+                                Text(
+                                    text = actionLabel(actionKey),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.Medium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.weight(1f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                if (canAddToToolbar) {
+                                    IconButton(
+                                        onClick = {
+                                            onUpdateViewerQuickActions(viewerQuickActions + actionKey)
+                                        },
+                                        modifier = Modifier.size(32.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
+                                            contentDescription = stringResource(R.string.settings_action_to_toolbar),
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    }
+                                    Spacer(Modifier.width(4.dp))
+                                }
+                                IconButton(
+                                    onClick = {
+                                        onUpdateViewerOverflowActions(viewerOverflowActions + actionKey)
+                                    },
+                                    modifier = Modifier.size(32.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Outlined.ArrowForward,
+                                        contentDescription = stringResource(R.string.settings_action_to_overflow),
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
+                            }
+                            if (index < hiddenActions.lastIndex) {
                                 SettingsDivider()
                             }
                         }

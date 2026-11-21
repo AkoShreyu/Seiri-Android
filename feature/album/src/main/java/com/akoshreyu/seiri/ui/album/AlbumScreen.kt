@@ -83,6 +83,7 @@ import androidx.compose.material3.HorizontalDivider
 import com.akoshreyu.seiri.data.UserPreferences
 import com.akoshreyu.seiri.tags.search.SearchSort
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -640,6 +641,12 @@ private fun AlbumBrowseContent(
     }
     val countLabel = pluralStringResource(UiR.plurals.item_count, header.fileCount.coerceAtLeast(pages.itemCount), header.fileCount.coerceAtLeast(pages.itemCount))
     val summary = stringResource(R.string.album_summary, FileSize.format(header.totalSizeBytes), countLabel)
+    var scrollOffset by remember { mutableFloatStateOf(0f) }
+    var headerHeightPx by remember { mutableFloatStateOf(0f) }
+    val density = LocalDensity.current
+    val collapseDistancePx = if (headerHeightPx > 0f) headerHeightPx else with(density) { 72.dp.toPx() }
+    val collapseFraction = (scrollOffset / collapseDistancePx).coerceIn(0f, 1f)
+
     Scaffold(
         modifier = Modifier.fillMaxSize(),
         topBar = {
@@ -659,9 +666,13 @@ private fun AlbumBrowseContent(
                     onSetBackdrop = onSetBackdrop,
                 )
             } else {
+                val titleAlpha = if (showBack) ((collapseFraction - 0.35f) / 0.65f).coerceIn(0f, 1f) else 1f
+                val titleTranslationY = if (showBack) (1f - collapseFraction) * with(density) { 16.dp.toPx() } else 0f
                 LibraryTopBar(
-                    title = if (!showBack) stringResource(UiR.string.app_display_name) else "",
+                    title = if (!showBack) stringResource(UiR.string.app_display_name) else header.title.text(),
                     onBack = if (showBack) onBack else null,
+                    titleAlpha = titleAlpha,
+                    titleTranslationY = titleTranslationY,
                 ) {
                     SortGroupMenu(currentSort, currentGrouping, onSort, onGrouping)
                     if (!showBack) {
@@ -684,10 +695,29 @@ private fun AlbumBrowseContent(
                 .padding(innerPadding),
         ) {
             if (!selection.active && showBack) {
-                CompactAlbumHeader(
-                    title = header.title.text(),
-                    summary = summary,
-                )
+                val headerAlpha = (1f - collapseFraction * 1.5f).coerceIn(0f, 1f)
+                val headerOffset = -scrollOffset.coerceAtMost(collapseDistancePx)
+                val currentHeaderHeight = with(density) { (collapseDistancePx - scrollOffset.coerceAtMost(collapseDistancePx)).toDp() }
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(currentHeaderHeight)
+                        .graphicsLayer {
+                            translationY = headerOffset
+                            alpha = headerAlpha
+                            clip = true
+                        },
+                ) {
+                    CompactAlbumHeader(
+                        title = header.title.text(),
+                        summary = summary,
+                        modifier = Modifier.onSizeChanged { size ->
+                            if (size.height > 0 && headerHeightPx == 0f) {
+                                headerHeightPx = size.height.toFloat()
+                            }
+                        },
+                    )
+                }
             }
             AlbumPagesGrid(
                 pages = pages,
@@ -710,6 +740,7 @@ private fun AlbumBrowseContent(
                 gridSpacing = gridSpacing,
                 zoomedInLayout = zoomedInLayout,
                 grouping = currentGrouping,
+                onScrollOffsetChange = { scrollOffset = it },
                 modifier = Modifier.fillMaxWidth().weight(1f),
             )
         }
@@ -831,6 +862,7 @@ private fun AlbumPagesGrid(
     gridSpacing: Int = 3,
     zoomedInLayout: String = UserPreferences.ZOOMED_IN_RIVER,
     grouping: AlbumGrouping = AlbumGrouping.Day,
+    onScrollOffsetChange: (Float) -> Unit = {},
 ) {
     val view = LocalView.current
     val config = LocalConfiguration.current
@@ -1018,6 +1050,12 @@ private fun AlbumPagesGrid(
         } ?: return 0f
         val top = currentGeometry.slotTops.getOrNull(first.first) ?: return 0f
         return top - first.second
+    }
+
+    LaunchedEffect(Unit) {
+        snapshotFlow { contentScrollY() }
+            .distinctUntilChanged()
+            .collect { onScrollOffsetChange(it) }
     }
 
     fun anchorIndex(): Int? = cellAt(
@@ -1869,6 +1907,8 @@ fun AlbumContent(
 private fun LibraryTopBar(
     title: String,
     onBack: (() -> Unit)?,
+    titleAlpha: Float = 1f,
+    titleTranslationY: Float = 0f,
     actions: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit,
 ) {
     TopAppBar(
@@ -1887,6 +1927,10 @@ private fun LibraryTopBar(
                     lineHeight = 28.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.graphicsLayer {
+                        alpha = titleAlpha
+                        translationY = titleTranslationY
+                    },
                 )
             }
         },

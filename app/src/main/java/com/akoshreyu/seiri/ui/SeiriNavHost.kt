@@ -155,6 +155,7 @@ fun SeiriNavHost(
     val viewerQuickActions by settingsViewModel.viewerQuickActions.collectAsStateWithLifecycle()
     val viewerOverflowActions by settingsViewModel.viewerOverflowActions.collectAsStateWithLifecycle()
     val viewerHideTitle by settingsViewModel.viewerHideTitle.collectAsStateWithLifecycle()
+    val viewerHideInfoFilename by settingsViewModel.viewerHideInfoFilename.collectAsStateWithLifecycle()
     val viewerInfoOrder by settingsViewModel.viewerInfoOrder.collectAsStateWithLifecycle()
     val browseCatalog by graph.repository.browse.collectAsStateWithLifecycle()
 
@@ -465,12 +466,14 @@ fun SeiriNavHost(
                                 videoMuted = videoMuted,
                                 confirmTrash = confirmTrash,
                                 viewerHideTitle = viewerHideTitle,
+                                viewerHideInfoFilename = viewerHideInfoFilename,
                                 viewerQuickActions = viewerQuickActions,
                                 viewerOverflowActions = viewerOverflowActions,
                                 viewerInfoOrder = viewerInfoOrder,
                                 onVideoMuted = { settingsViewModel.setVideoMuted(it) },
                                 onConfirmTrash = { settingsViewModel.setConfirmTrash(it) },
                                 onViewerHideTitle = { settingsViewModel.setViewerHideTitle(it) },
+                                onViewerHideInfoFilename = { settingsViewModel.setViewerHideInfoFilename(it) },
                                 onUpdateViewerQuickActions = { settingsViewModel.setViewerQuickActions(it) },
                                 onUpdateViewerOverflowActions = { settingsViewModel.setViewerOverflowActions(it) },
                                 onResetViewerActions = { settingsViewModel.resetViewerActions() },

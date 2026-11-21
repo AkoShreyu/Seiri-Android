@@ -53,4 +53,5 @@
     <string name="edit_rating">Edit rating</string>
     <string name="tags_to_add">Tags to add (%1$d):</string>
     <string name="add_tags_title">Add tags</string>
+    <string name="add_character_tags_title">Add characters</string>
 </resources>

@@ -68,6 +68,8 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
@@ -287,6 +289,7 @@ fun ViewerScreen(
     val quickActions by graph.preferences.viewerQuickActions.collectAsStateWithLifecycle(UserPreferences.DEFAULT_VIEWER_QUICK_ACTIONS)
     val overflowActions by graph.preferences.viewerOverflowActions.collectAsStateWithLifecycle(UserPreferences.DEFAULT_VIEWER_OVERFLOW_ACTIONS)
     val viewerHideTitle by graph.preferences.viewerHideTitle.collectAsStateWithLifecycle(true)
+    val viewerHideInfoFilename by graph.preferences.viewerHideInfoFilename.collectAsStateWithLifecycle(false)
     val viewerInfoOrder by graph.preferences.viewerInfoOrder.collectAsStateWithLifecycle(UserPreferences.DEFAULT_VIEWER_INFO_ORDER)
     var restoreGeneration by remember { mutableIntStateOf(0) }
     val context = LocalContext.current
@@ -403,6 +406,9 @@ fun ViewerScreen(
                     when (action) {
                         "share" -> DropdownMenuItem(
                             text = { Text(stringResource(UiR.string.action_share)) },
+                            leadingIcon = {
+                                Icon(Icons.Outlined.Share, contentDescription = null)
+                            },
                             onClick = {
                                 menuOpen = false
                                 item?.let { viewModel.share(it.id) }
@@ -410,6 +416,14 @@ fun ViewerScreen(
                         )
                         "favorite" -> DropdownMenuItem(
                             text = { Text(stringResource(UiR.string.action_favourite)) },
+                            leadingIcon = {
+                                val isFav = item?.isFavorite == true
+                                Icon(
+                                    imageVector = if (isFav) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
+                                    contentDescription = null,
+                                    tint = if (isFav) MaterialTheme.colorScheme.error else LocalContentColor.current,
+                                )
+                            },
                             onClick = {
                                 menuOpen = false
                                 item?.let { viewModel.favourite(it.id) }
@@ -417,6 +431,9 @@ fun ViewerScreen(
                         )
                         "delete" -> DropdownMenuItem(
                             text = { Text(stringResource(UiR.string.action_delete)) },
+                            leadingIcon = {
+                                Icon(Icons.Outlined.Delete, contentDescription = null)
+                            },
                             onClick = {
                                 menuOpen = false
                                 item?.let {
@@ -431,6 +448,9 @@ fun ViewerScreen(
                         "copy" -> if (item?.isVideo != true) {
                             DropdownMenuItem(
                                 text = { Text(stringResource(UiR.string.action_copy)) },
+                                leadingIcon = {
+                                    Icon(Icons.Outlined.ContentCopy, contentDescription = null)
+                                },
                                 onClick = {
                                     menuOpen = false
                                     item?.let {
@@ -442,6 +462,9 @@ fun ViewerScreen(
                         }
                         "move" -> DropdownMenuItem(
                             text = { Text(stringResource(UiR.string.action_move)) },
+                            leadingIcon = {
+                                Icon(Icons.AutoMirrored.Outlined.DriveFileMove, contentDescription = null)
+                            },
                             onClick = {
                                 menuOpen = false
                                 item?.let { viewModel.requestMove(it.id) }
@@ -452,6 +475,9 @@ fun ViewerScreen(
                             if (edit != null) {
                                 DropdownMenuItem(
                                     text = { Text(stringResource(R.string.action_edit)) },
+                                    leadingIcon = {
+                                        Icon(Icons.Outlined.Edit, contentDescription = null)
+                                    },
                                     onClick = {
                                         menuOpen = false
                                         openExternal(edit, refreshAfter = true)
@@ -464,6 +490,9 @@ fun ViewerScreen(
                             if (setAs != null) {
                                 DropdownMenuItem(
                                     text = { Text(stringResource(R.string.action_set_as)) },
+                                    leadingIcon = {
+                                        Icon(Icons.Outlined.Wallpaper, contentDescription = null)
+                                    },
                                     onClick = {
                                         menuOpen = false
                                         openExternal(setAs, refreshAfter = false)
@@ -473,6 +502,9 @@ fun ViewerScreen(
                         }
                         "info" -> DropdownMenuItem(
                             text = { Text(stringResource(UiR.string.action_info_tags)) },
+                            leadingIcon = {
+                                Icon(Icons.Outlined.Info, contentDescription = null)
+                            },
                             onClick = {
                                 menuOpen = false
                                 infoItem = item
@@ -480,6 +512,9 @@ fun ViewerScreen(
                         )
                         "rename" -> DropdownMenuItem(
                             text = { Text(stringResource(UiR.string.action_rename)) },
+                            leadingIcon = {
+                                Icon(Icons.Outlined.DriveFileRenameOutline, contentDescription = null)
+                            },
                             onClick = {
                                 menuOpen = false
                                 item?.let { viewModel.requestRename(it.id) }
@@ -496,6 +531,7 @@ fun ViewerScreen(
             onDismiss = { infoItem = null },
             restoreGeneration = restoreGeneration,
             viewerInfoOrder = viewerInfoOrder,
+            hideFilename = viewerHideInfoFilename,
             onRename = { viewModel.requestRename(item.id) },
             onDeleted = { message, actionLabel, previousText ->
                 viewModel.requestTagUndo(message, actionLabel, item.id, item.path, previousText)

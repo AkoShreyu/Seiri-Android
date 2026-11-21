@@ -170,6 +170,12 @@ class UserPreferencesTest {
             assertEquals(customOrder, preferences.viewerInfoOrder.first())
             preferences.resetViewerInfoOrderToDefault()
             assertEquals(UserPreferences.DEFAULT_VIEWER_INFO_ORDER, preferences.viewerInfoOrder.first())
+
+            assertEquals(false, preferences.viewerHideInfoFilename.first())
+            preferences.setViewerHideInfoFilename(true)
+            assertEquals(true, preferences.viewerHideInfoFilename.first())
+            preferences.setViewerHideInfoFilename(false)
+            assertEquals(false, preferences.viewerHideInfoFilename.first())
         } finally {
             directory.toFile().deleteRecursively()
         }

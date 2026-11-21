@@ -103,6 +103,7 @@ import com.akoshreyu.seiri.tags.SidecarSerializer
 import com.akoshreyu.seiri.tags.TagCategory
 import com.akoshreyu.seiri.tags.TagEntry
 import com.akoshreyu.seiri.tags.TagInput
+import com.akoshreyu.seiri.tags.TagPrefix
 import com.akoshreyu.seiri.ui.LocalSeiriGraph
 import com.akoshreyu.seiri.viewer.R
 import kotlinx.coroutines.channels.Channel
@@ -149,6 +150,7 @@ class TagInfoViewModel(
 ) : ViewModel() {
     private val writes = Mutex()
     private val draft = MutableStateFlow("")
+    private val targetCategory = MutableStateFlow<String?>(null)
     private val eventsChannel = Channel<TagSheetEvent>(capacity = Channel.BUFFERED)
     val events = eventsChannel.receiveAsFlow()
 
@@ -161,8 +163,12 @@ class TagInfoViewModel(
     init {
         viewModelScope.launch {
             // Re-query when the sidecar loads or changes, so owned tags drop out of the list.
-            draft.debounce(SUGGEST_DEBOUNCE_MS).combine(documentKeys) { raw, _ -> raw }.mapLatest { raw ->
-                raw to suggestionsFor(raw)
+            combine(
+                draft.debounce(SUGGEST_DEBOUNCE_MS),
+                targetCategory,
+                documentKeys,
+            ) { raw, category, _ -> raw to category }.mapLatest { (raw, category) ->
+                raw to suggestionsFor(raw, category)
             }.collect { (raw, suggestions) ->
                 _state.update { current ->
                     if (current.query != raw) current else current.copy(suggestions = suggestions)
@@ -180,8 +186,9 @@ class TagInfoViewModel(
         }
     }
 
-    fun onQueryChange(value: String) {
+    fun onQueryChange(value: String, category: String? = null) {
         _state.update { it.copy(query = value) }
+        targetCategory.value = category
         draft.value = value
     }
 
@@ -281,8 +288,14 @@ class TagInfoViewModel(
         }
     }
 
-    private suspend fun suggestionsFor(raw: String): List<TagSuggestion> {
-        val query = TagInput.suggestionQuery(raw) ?: return emptyList()
+    private suspend fun suggestionsFor(raw: String, forcedCategory: String? = null): List<TagSuggestion> {
+        val query = if (forcedCategory != null) {
+            val prefix = TagNormalizer.normalize(raw.substringAfterLast(','))
+            if (prefix.isEmpty() && raw.isBlank()) return emptyList()
+            TagPrefix(forcedCategory, prefix)
+        } else {
+            TagInput.suggestionQuery(raw) ?: return emptyList()
+        }
         val owned = ownedNames(query.category)
         // Room fills from the top of the index. Ask for the owned names as well so filtering
         // them out still leaves a full page.
@@ -343,6 +356,7 @@ fun TagInfoSheet(
     onSearchTag: (category: String, name: String, everywhere: Boolean) -> Unit,
     onRename: () -> Unit = {},
     viewerInfoOrder: List<String> = listOf("info", "rating", "characters", "general"),
+    hideFilename: Boolean = false,
 ) {
     val repository = LocalSeiriGraph.current.repository
     // One model per media id, so reopening info after a swipe cannot show the previous photo's tags.
@@ -400,6 +414,7 @@ fun TagInfoSheet(
                 onSearchTag = onSearchTag,
                 onRename = onRename,
                 viewerInfoOrder = viewerInfoOrder,
+                hideFilename = hideFilename,
                 onNotify = { msg ->
                     scope.launch { snackbarHostState.showSnackbar(msg) }
                 },
@@ -420,7 +435,7 @@ private fun TagInfoContent(
     item: MediaItem,
     state: TagSheetUiState,
     scrollState: ScrollState,
-    onQueryChange: (String) -> Unit,
+    onQueryChange: (String, String?) -> Unit,
     onCommit: () -> Unit,
     onSuggestion: (String, String) -> Unit,
     onAddBatch: (List<TagEntry>) -> Unit,
@@ -431,6 +446,7 @@ private fun TagInfoContent(
     onSearchTag: (category: String, name: String, everywhere: Boolean) -> Unit,
     onRename: () -> Unit,
     viewerInfoOrder: List<String>,
+    hideFilename: Boolean,
     onNotify: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -438,6 +454,7 @@ private fun TagInfoContent(
     var pendingDelete by remember { mutableStateOf<Pair<String, String>?>(null) }
     var pickingRating by remember { mutableStateOf(false) }
     var showAddTagModal by remember { mutableStateOf(false) }
+    var showAddCharacterModal by remember { mutableStateOf(false) }
     var showRelativeTime by remember { mutableStateOf(false) }
 
     val nameCopiedMsg = stringResource(R.string.name_copied)
@@ -469,47 +486,49 @@ private fun TagInfoContent(
                     "info" -> {
                         // Section: File Name & Meta
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            // Name row: clicking name copies name to clipboard; rename & copy path buttons on right
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .clickable {
-                                        copyToClipboard(context, item.displayName)
-                                        onNotify(nameCopiedMsg)
-                                    }
-                                    .padding(start = 4.dp, top = 2.dp, bottom = 2.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                            ) {
-                                Text(
-                                    text = item.displayName,
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f),
-                                )
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    IconButton(onClick = onRename) {
-                                        Icon(
-                                            imageVector = Icons.Outlined.Edit,
-                                            contentDescription = stringResource(UiR.string.action_rename),
-                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.size(20.dp),
-                                        )
-                                    }
-                                    IconButton(onClick = {
-                                        copyToClipboard(context, item.path)
-                                        onNotify(pathCopiedMsg)
-                                    }) {
-                                        Icon(
-                                            imageVector = Icons.Outlined.ContentCopy,
-                                            contentDescription = stringResource(R.string.tag_path),
-                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.size(20.dp),
-                                        )
+                            if (!hideFilename) {
+                                // Name row: clicking name copies name to clipboard; rename & copy path buttons on right
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .clickable {
+                                            copyToClipboard(context, item.displayName)
+                                            onNotify(nameCopiedMsg)
+                                        }
+                                        .padding(start = 4.dp, top = 2.dp, bottom = 2.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                ) {
+                                    Text(
+                                        text = item.displayName,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        IconButton(onClick = onRename) {
+                                            Icon(
+                                                imageVector = Icons.Outlined.Edit,
+                                                contentDescription = stringResource(UiR.string.action_rename),
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(20.dp),
+                                            )
+                                        }
+                                        IconButton(onClick = {
+                                            copyToClipboard(context, item.path)
+                                            onNotify(pathCopiedMsg)
+                                        }) {
+                                            Icon(
+                                                imageVector = Icons.Outlined.ContentCopy,
+                                                contentDescription = stringResource(R.string.tag_path),
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(20.dp),
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -656,15 +675,39 @@ private fun TagInfoContent(
 
                     "characters" -> {
                         if (state.hasSidecar) {
-                            TagGroup(
-                                title = stringResource(R.string.tag_characters),
-                                category = TagCategory.CHARACTER,
-                                names = state.characters,
-                                enabled = !state.saving,
-                                onCopy = onCopy,
-                                onAskDelete = { pendingDelete = TagCategory.CHARACTER to it },
-                                onSearchTag = onSearchTag,
-                            )
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.tag_characters),
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                    )
+                                    IconButton(
+                                        onClick = { showAddCharacterModal = true },
+                                        enabled = !state.saving,
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Add,
+                                            contentDescription = stringResource(R.string.add_character_tags_title),
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(20.dp),
+                                        )
+                                    }
+                                }
+                                TagChipsFlow(
+                                    category = TagCategory.CHARACTER,
+                                    names = state.characters,
+                                    enabled = !state.saving,
+                                    onCopy = onCopy,
+                                    onAskDelete = { pendingDelete = TagCategory.CHARACTER to it },
+                                    onSearchTag = onSearchTag,
+                                )
+                            }
                         }
                     }
 
@@ -710,15 +753,40 @@ private fun TagInfoContent(
         }
     }
 
-    // Modal: Add Tags with instant suggestions and multi-chip selection
+    // Modal: Add Characters
+    if (showAddCharacterModal) {
+        AddTagModal(
+            title = stringResource(R.string.add_character_tags_title),
+            query = state.query,
+            onQueryChange = { q -> onQueryChange(q, TagCategory.CHARACTER) },
+            suggestions = state.suggestions,
+            onDismiss = {
+                showAddCharacterModal = false
+                onQueryChange("", null)
+            },
+            onSave = { selectedTagNames ->
+                showAddCharacterModal = false
+                onQueryChange("", null)
+                val entries = selectedTagNames.map { TagEntry(TagCategory.CHARACTER, it) }
+                onAddBatch(entries)
+            },
+        )
+    }
+
+    // Modal: Add General Tags
     if (showAddTagModal) {
         AddTagModal(
+            title = stringResource(R.string.add_tags_title),
             query = state.query,
-            onQueryChange = onQueryChange,
+            onQueryChange = { q -> onQueryChange(q, null) },
             suggestions = state.suggestions,
-            onDismiss = { showAddTagModal = false },
+            onDismiss = {
+                showAddTagModal = false
+                onQueryChange("", null)
+            },
             onSave = { selectedTagNames ->
                 showAddTagModal = false
+                onQueryChange("", null)
                 val entries = selectedTagNames.map { TagEntry(TagCategory.GENERAL, it) }
                 onAddBatch(entries)
             },
@@ -820,6 +888,7 @@ private fun NoTagsCreateCard(
 
 @Composable
 private fun AddTagModal(
+    title: String = stringResource(R.string.add_tags_title),
     query: String,
     onQueryChange: (String) -> Unit,
     suggestions: List<TagSuggestion>,
@@ -830,7 +899,7 @@ private fun AddTagModal(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.add_tags_title)) },
+        title = { Text(title) },
         text = {
             Column(
                 modifier = Modifier.fillMaxWidth(),

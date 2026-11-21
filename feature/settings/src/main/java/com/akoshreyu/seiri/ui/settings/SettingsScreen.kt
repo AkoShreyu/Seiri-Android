@@ -104,6 +104,9 @@ class SettingsViewModel(private val preferences: UserPreferences) : ViewModel() 
     val viewerHideTitle: StateFlow<Boolean> = preferences.viewerHideTitle
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), true)
 
+    val viewerHideInfoFilename: StateFlow<Boolean> = preferences.viewerHideInfoFilename
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
+
     val viewerInfoOrder: StateFlow<List<String>> = preferences.viewerInfoOrder
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), UserPreferences.DEFAULT_VIEWER_INFO_ORDER)
 
@@ -180,6 +183,10 @@ class SettingsViewModel(private val preferences: UserPreferences) : ViewModel() 
 
     fun setViewerHideTitle(hide: Boolean) {
         viewModelScope.launch { preferences.setViewerHideTitle(hide) }
+    }
+
+    fun setViewerHideInfoFilename(hide: Boolean) {
+        viewModelScope.launch { preferences.setViewerHideInfoFilename(hide) }
     }
 
     fun setViewerQuickActions(actions: List<String>) {

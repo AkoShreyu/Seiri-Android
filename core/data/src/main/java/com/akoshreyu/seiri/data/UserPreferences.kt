@@ -155,6 +155,10 @@ class UserPreferences private constructor(
         }.distinctUntilChanged()
     }
 
+    val viewerHideInfoFilename: Flow<Boolean> by lazy {
+        dataStore.data.map { it[VIEWER_HIDE_INFO_FILENAME] == true }.distinctUntilChanged()
+    }
+
     /** Media-cell minimum in dp. Missing means [GRID_CELL_DEFAULT_DP]. */
     val gridCellDp: Flow<Int> by lazy {
         dataStore.data
@@ -327,6 +331,12 @@ class UserPreferences private constructor(
         }
     }
 
+    suspend fun setViewerHideInfoFilename(hide: Boolean) {
+        dataStore.edit { prefs ->
+            if (hide) prefs[VIEWER_HIDE_INFO_FILENAME] = true else prefs.remove(VIEWER_HIDE_INFO_FILENAME)
+        }
+    }
+
     suspend fun setGridCellDp(dp: Int) {
         val clamped = dp.coerceIn(GRID_CELL_MIN_DP, GRID_CELL_MAX_DP)
         dataStore.edit { prefs ->
@@ -455,6 +465,8 @@ class UserPreferences private constructor(
         const val ZOOMED_IN_RIVER = "river"
         const val ZOOMED_IN_MASONRY = "masonry"
 
+        const val MAX_VIEWER_QUICK_ACTIONS = 5
+        val ALL_VIEWER_ACTIONS = listOf("share", "favorite", "delete", "copy", "move", "edit", "set_as", "info", "rename")
         val DEFAULT_VIEWER_QUICK_ACTIONS = listOf("share", "favorite", "delete", "copy")
         val DEFAULT_VIEWER_OVERFLOW_ACTIONS = listOf("move", "edit", "set_as", "info", "rename")
         val DEFAULT_VIEWER_INFO_ORDER = listOf("info", "rating", "characters", "general")
@@ -480,6 +492,7 @@ class UserPreferences private constructor(
         private val VIEWER_ACTIONS = stringPreferencesKey("viewer_quick_actions")
         private val VIEWER_OVERFLOW_ACTIONS = stringPreferencesKey("viewer_overflow_actions")
         private val VIEWER_HIDE_TITLE = booleanPreferencesKey("viewer_hide_title")
+        private val VIEWER_HIDE_INFO_FILENAME = booleanPreferencesKey("viewer_hide_info_filename")
         private val VIEWER_INFO_ORDER = stringPreferencesKey("viewer_info_order")
         private val HIDDEN_SHORTCUTS = stringSetPreferencesKey("hidden_shortcuts")
         private val GRID_CELL_DP = intPreferencesKey("grid_cell_dp")
