@@ -69,14 +69,33 @@ class GridZoomTest {
         val dest = squareCellRect(4, columns = 4, cellPx = 70f, gapPx = 3f)
         val neighbourSource = squareCellRect(5, columns = 3, cellPx = 100f, gapPx = 3f)
         val neighbourDest = squareCellRect(5, columns = 4, cellPx = 70f, gapPx = 3f)
-        val placed = anchoredCellRect(source, dest, source, dest, progress = 0.5f, scrollY = 40f)
-        assertEquals(source.left, placed.left, 1e-3f)
+        val placed = anchoredCellRect(source, dest, source, dest, progress = 0.5f, anchorViewportY = source.top - 40f)
+        val expectedLeft = source.left + (dest.left - source.left) * 0.5f
+        assertEquals(expectedLeft, placed.left, 1e-3f)
         assertEquals(source.top - 40f, placed.top, 1e-3f)
-        val moved = anchoredCellRect(neighbourSource, neighbourDest, source, dest, progress = 1f, scrollY = 0f)
-        val shiftX = source.left - dest.left
+        val moved = anchoredCellRect(neighbourSource, neighbourDest, source, dest, progress = 1f, anchorViewportY = source.top)
         val shiftY = source.top - dest.top
-        assertEquals(neighbourDest.left + shiftX, moved.left, 1e-3f)
+        assertEquals(neighbourDest.left, moved.left, 1e-3f)
         assertEquals(neighbourDest.top + shiftY, moved.top, 1e-3f)
+    }
+
+    @Test
+    fun anchoredCellRectWithViewportYInterpolatesCleanly() {
+        val sAnchor = GridRect(0f, 1000f, 300f, 300f)
+        val dAnchor = GridRect(0f, 800f, 500f, 500f)
+        val sItem = GridRect(310f, 1000f, 300f, 300f)
+        val dItem = GridRect(0f, 1310f, 500f, 500f)
+        val vpY = 250f
+
+        val at0 = anchoredCellRect(sItem, dItem, sAnchor, dAnchor, progress = 0f, anchorViewportY = vpY)
+        assertEquals(310f, at0.left, 1e-3f)
+        assertEquals(250f, at0.top, 1e-3f)
+        assertEquals(300f, at0.width, 1e-3f)
+
+        val at1 = anchoredCellRect(sItem, dItem, sAnchor, dAnchor, progress = 1f, anchorViewportY = vpY)
+        assertEquals(0f, at1.left, 1e-3f)
+        assertEquals(250f + 510f, at1.top, 1e-3f)
+        assertEquals(500f, at1.width, 1e-3f)
     }
 
     @Test

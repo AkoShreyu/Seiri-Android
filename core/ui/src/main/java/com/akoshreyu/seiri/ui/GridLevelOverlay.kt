@@ -40,7 +40,9 @@ fun GridMorphOverlay(
     sourceGeometry: SectionGeometry,
     destGeometry: SectionGeometry?,
     anchorIndex: Int,
-    sourceScrollY: Float,
+    anchorViewportY: Float,
+    visibleIndices: List<Int> = emptyList(),
+    sourceScrollY: Float = 0f,
     progress: () -> Float,
     panOffset: () -> Offset,
     rubberScale: () -> Float,
@@ -60,51 +62,50 @@ fun GridMorphOverlay(
     val anchorSource = sourceGeometry.cellRects.getOrNull(anchor) ?: sourceGeometry.cellRects.firstOrNull() ?: return
     val anchorDest = destGeometry?.cellRects?.getOrNull(anchor) ?: destGeometry?.cellRects?.firstOrNull() ?: anchorSource
 
-    val visibleItems = remember(sourceGeometry, destGeometry, anchor, sourceScrollY, viewportHeightPx) {
-        val list = ArrayList<Int>()
-        val dy = anchorSource.top - anchorDest.top
+    val visibleItems = remember(sourceGeometry, destGeometry, anchor, anchorViewportY, visibleIndices, viewportHeightPx) {
+        val set = LinkedHashSet<Int>()
+        set.addAll(visibleIndices)
         val start = (anchor - 60).coerceAtLeast(0)
         val end = (anchor + 60).coerceAtMost(count - 1)
         for (i in start..end) {
             val sRect = sourceGeometry.cellRects.getOrNull(i) ?: continue
-            val top0 = sRect.top - sourceScrollY
-            val bottom0 = sRect.bottom - sourceScrollY
+            val top0 = (sRect.top - anchorSource.top) + anchorViewportY
+            val bottom0 = top0 + sRect.height
             if (destGeometry != null) {
                 val dRect = destGeometry.cellRects.getOrNull(i) ?: sRect
-                val top1 = dRect.top + dy - sourceScrollY
-                val bottom1 = dRect.bottom + dy - sourceScrollY
+                val top1 = (dRect.top - anchorDest.top) + anchorViewportY
+                val bottom1 = top1 + dRect.height
                 val topMin = minOf(top0, top1)
                 val bottomMax = maxOf(bottom0, bottom1)
                 if (bottomMax >= -200f && topMin <= viewportHeightPx + 200f) {
-                    list.add(i)
+                    set.add(i)
                 }
             } else {
                 if (bottom0 >= -200f && top0 <= viewportHeightPx + 200f) {
-                    list.add(i)
+                    set.add(i)
                 }
             }
         }
-        if (list.isEmpty() && sourceGeometry.cellRects.isNotEmpty()) {
+        if (set.isEmpty() && sourceGeometry.cellRects.isNotEmpty()) {
             val fallbackStart = (anchor - 20).coerceAtLeast(0)
             val fallbackEnd = (anchor + 20).coerceAtMost(count - 1)
             for (i in fallbackStart..fallbackEnd) {
-                if (i in sourceGeometry.cellRects.indices) list.add(i)
+                if (i in sourceGeometry.cellRects.indices) set.add(i)
             }
         }
-        list
+        set.sorted()
     }
 
-    val visibleSections = remember(sourceGeometry, destGeometry, anchor, sourceScrollY, viewportHeightPx, spans) {
+    val visibleSections = remember(sourceGeometry, destGeometry, anchor, anchorViewportY, viewportHeightPx, spans) {
         val list = ArrayList<Int>()
-        val dy = anchorSource.top - anchorDest.top
         for (s in spans.indices) {
             val sTop = sourceGeometry.headerTops.getOrNull(s) ?: Float.NaN
             if (sTop.isNaN()) continue
-            val top0 = sTop - sourceScrollY
+            val top0 = (sTop - anchorSource.top) + anchorViewportY
             val bottom0 = top0 + headerPx
             if (destGeometry != null) {
                 val dTop = destGeometry.headerTops.getOrNull(s) ?: sTop
-                val top1 = if (!dTop.isNaN()) dTop + dy - sourceScrollY else top0
+                val top1 = if (!dTop.isNaN()) (dTop - anchorDest.top) + anchorViewportY else top0
                 val bottom1 = top1 + headerPx
                 val topMin = minOf(top0, top1)
                 val bottomMax = maxOf(bottom0, bottom1)
@@ -123,8 +124,10 @@ fun GridMorphOverlay(
     Box(Modifier.fillMaxSize()) {
         // Section headers
         for (s in visibleSections) {
-            val sTop = sourceGeometry.headerTops[s]
+            val sTop = sourceGeometry.headerTops.getOrNull(s) ?: continue
             val dTop = destGeometry?.headerTops?.getOrNull(s)?.takeUnless { it.isNaN() } ?: sTop
+            val topSrc = (sTop - anchorSource.top) + anchorViewportY
+            val topDst = (dTop - anchorDest.top) + anchorViewportY
             Box(
                 Modifier
                     .offset {
@@ -132,11 +135,9 @@ fun GridMorphOverlay(
                         val pan = panOffset()
                         val rubber = rubberScale()
                         val y = if (destGeometry == null) {
-                            (sTop - sourceScrollY) * rubber + pan.y
+                            (topSrc - anchorViewportY) * rubber + anchorViewportY + pan.y
                         } else {
-                            val anchorInterp = lerpGridRect(anchorSource, anchorDest, p)
-                            val dy = anchorSource.top - anchorInterp.top
-                            (sTop + (dTop - sTop) * p) + dy - sourceScrollY + pan.y
+                            topSrc + (topDst - topSrc) * p + pan.y
                         }
                         IntOffset(0, y.roundToInt())
                     }
@@ -149,7 +150,7 @@ fun GridMorphOverlay(
 
         // Gallery tiles
         for (index in visibleItems) {
-            val source = sourceGeometry.cellRects[index]
+            val source = sourceGeometry.cellRects.getOrNull(index) ?: continue
             val dest = destGeometry?.cellRects?.getOrNull(index) ?: source
             val baseWidth = (destGeometry?.let { dest.width } ?: source.width).coerceAtLeast(1f)
             val baseHeight = (destGeometry?.let { dest.height } ?: source.height).coerceAtLeast(1f)
@@ -161,9 +162,9 @@ fun GridMorphOverlay(
                         val pan = panOffset()
                         val rubber = rubberScale()
                         val shown = if (destGeometry == null) {
+                            val topSrc = (source.top - anchorSource.top) + anchorViewportY
                             val sLeft = (source.left - anchorSource.left) * rubber + anchorSource.left + pan.x
-                            val sTop = (source.top - sourceScrollY - (anchorSource.top - sourceScrollY)) * rubber +
-                                (anchorSource.top - sourceScrollY) + pan.y
+                            val sTop = (topSrc - anchorViewportY) * rubber + anchorViewportY + pan.y
                             IntOffset(sLeft.roundToInt(), sTop.roundToInt())
                         } else {
                             val r = anchoredCellRect(
@@ -172,7 +173,7 @@ fun GridMorphOverlay(
                                 anchorSource = anchorSource,
                                 anchorDest = anchorDest,
                                 progress = p,
-                                scrollY = sourceScrollY,
+                                anchorViewportY = anchorViewportY,
                             )
                             IntOffset((r.left + pan.x).roundToInt(), (r.top + pan.y).roundToInt())
                         }
@@ -196,7 +197,7 @@ fun GridMorphOverlay(
                                 anchorSource = anchorSource,
                                 anchorDest = anchorDest,
                                 progress = p,
-                                scrollY = sourceScrollY,
+                                anchorViewportY = anchorViewportY,
                             )
                             scaleX = r.width / baseWidth
                             scaleY = r.height / baseHeight

@@ -267,8 +267,10 @@ fun lerpGridRect(from: GridRect, to: GridRect, progress: Float): GridRect {
 }
 
 /**
- * Lerps every cell, then shifts so the anchor cell stays on its source rect.
- * [scrollY] is subtracted after the shift, so positions are in the viewport.
+ * Smoothly interpolates cell coordinates between source and destination layouts.
+ * The anchor cell is pinned to [anchorViewportY] in the viewport, while all other cells
+ * reflow relative to the anchor cell.
+ * Horizontal position interpolates directly between source and dest columns without artificial shifts.
  */
 fun anchoredCellRect(
     source: GridRect,
@@ -276,13 +278,15 @@ fun anchoredCellRect(
     anchorSource: GridRect,
     anchorDest: GridRect,
     progress: Float,
-    scrollY: Float,
+    anchorViewportY: Float,
 ): GridRect {
-    val cell = lerpGridRect(source, dest, progress)
-    val anchor = lerpGridRect(anchorSource, anchorDest, progress)
-    val dx = anchorSource.left - anchor.left
-    val dy = anchorSource.top - anchor.top
-    return cell.copy(left = cell.left + dx, top = cell.top + dy - scrollY)
+    val topSrc = (source.top - anchorSource.top) + anchorViewportY
+    val topDst = (dest.top - anchorDest.top) + anchorViewportY
+    val top = topSrc + (topDst - topSrc) * progress
+    val left = source.left + (dest.left - source.left) * progress
+    val width = source.width + (dest.width - source.width) * progress
+    val height = source.height + (dest.height - source.height) * progress
+    return GridRect(left = left, top = top, width = width, height = height)
 }
 
 /** Twice the mean distance from the centroid. */
