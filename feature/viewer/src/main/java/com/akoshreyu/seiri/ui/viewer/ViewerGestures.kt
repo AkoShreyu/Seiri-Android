@@ -427,9 +427,19 @@ internal fun thumbnailDismissPose(
     val imgW = if (imageWidth > 0f) imageWidth else thumb.width
     val imgH = if (imageHeight > 0f) imageHeight else thumb.height
     val fitted = visibleImageRect(viewportWidth, viewportHeight, imgW, imgH)
-    val scale = if (fitted.width > 0f) (thumb.width / fitted.width).coerceIn(0.02f, 2f) else 0.25f
+    val thumbAspect = thumb.width / thumb.height.coerceAtLeast(1f)
+    val imgAspect = imgW / imgH.coerceAtLeast(1f)
+    val isSquareCropped = abs(thumb.width - thumb.height) < 2f && abs(thumbAspect - imgAspect) > 0.05f
+
+    val scale = if (isSquareCropped) {
+        maxOf(thumb.width / fitted.width, thumb.height / fitted.height).coerceIn(0.02f, 2f)
+    } else {
+        if (fitted.width > 0f) (thumb.width / fitted.width).coerceIn(0.02f, 2f) else 0.25f
+    }
     val transX = (thumb.left + thumb.width / 2f) - (viewportWidth / 2f)
     val transY = (thumb.top + thumb.height / 2f) - (viewportHeight / 2f)
+    val cropW = if (isSquareCropped) thumb.width / scale else viewportWidth
+    val cropH = if (isSquareCropped) thumb.height / scale else viewportHeight
     return DismissPose(
         translationX = transX,
         translationY = transY,
@@ -438,6 +448,8 @@ internal fun thumbnailDismissPose(
         chrome = 0f,
         pivotFractionX = 0.5f,
         pivotFractionY = 0.5f,
+        cropWidth = cropW,
+        cropHeight = cropH,
     )
 }
 
@@ -452,6 +464,8 @@ internal fun lerpPose(start: DismissPose, end: DismissPose, fraction: Float): Di
         chrome = start.chrome + (end.chrome - start.chrome) * f,
         pivotFractionX = start.pivotFractionX + (end.pivotFractionX - start.pivotFractionX) * f,
         pivotFractionY = start.pivotFractionY + (end.pivotFractionY - start.pivotFractionY) * f,
+        cropWidth = start.cropWidth + (end.cropWidth - start.cropWidth) * f,
+        cropHeight = start.cropHeight + (end.cropHeight - start.cropHeight) * f,
     )
 }
 

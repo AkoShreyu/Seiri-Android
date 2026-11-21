@@ -282,7 +282,7 @@ internal fun FittedVideoThumb(
     modifier: Modifier,
     shareKey: String?,
 ) {
-    MediaThumbnail(item, modifier, ContentScale.Fit, backgroundColor = Color.Black)
+    MediaThumbnail(item, modifier, ContentScale.Fit, backgroundColor = Color.Transparent)
 }
 
 @Composable

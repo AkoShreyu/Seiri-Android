@@ -45,6 +45,8 @@ internal data class DismissPose(
     val chrome: Float = 1f,
     val pivotFractionX: Float = 0.5f,
     val pivotFractionY: Float = 0.5f,
+    val cropWidth: Float = 0f,
+    val cropHeight: Float = 0f,
 )
 
 internal val DismissPoseRest = DismissPose()
@@ -148,19 +150,20 @@ internal fun Modifier.filmstripGesture(
                             if (mode == MODE_PINCH && initialPinchDistance > 0f) {
                                 pressedList.forEach { it.consume() }
                                 currentPinchScale = (dist / initialPinchDistance).coerceIn(0.5f, 1f)
-                                val pinchDx = center.x - initialPinchCenter.x
-                                val pinchDy = center.y - initialPinchCenter.y
-                                val chromeAlpha = ((currentPinchScale - 0.7f) / 0.3f).coerceIn(0f, 1f)
                                 val screenW = view.width.toFloat().coerceAtLeast(1f)
                                 val screenH = screenHeightPx.coerceAtLeast(1f)
+                                val pinchDx = (center.x - initialPinchCenter.x) + (1f - currentPinchScale) * (initialPinchCenter.x - screenW / 2f)
+                                val pinchDy = (center.y - initialPinchCenter.y) + (1f - currentPinchScale) * (initialPinchCenter.y - screenH / 2f)
+                                val chromeAlpha = ((currentPinchScale - 0.7f) / 0.3f).coerceIn(0f, 1f)
+                                val bgAlpha = ((currentPinchScale - 0.6f) / 0.4f).coerceIn(0f, 1f)
                                 pose = DismissPose(
                                     translationX = pinchDx,
                                     translationY = pinchDy,
                                     scale = currentPinchScale,
-                                    alpha = 1f,
+                                    alpha = bgAlpha,
                                     chrome = chromeAlpha,
-                                    pivotFractionX = (initialPinchCenter.x / screenW).coerceIn(0f, 1f),
-                                    pivotFractionY = (initialPinchCenter.y / screenH).coerceIn(0f, 1f),
+                                    pivotFractionX = 0.5f,
+                                    pivotFractionY = 0.5f,
                                 )
                                 poseSink.value(pose)
                             }
@@ -190,12 +193,15 @@ internal fun Modifier.filmstripGesture(
                     if (mode == MODE_DISMISS || mode == MODE_INFO) change.consume()
                     if (mode == MODE_DISMISS) {
                         val travel = dismissTravel(hypot(dx, dy), distancePx)
+                        val bgAlpha = (1f - travel * 1.5f).coerceIn(0f, 1f)
                         pose = DismissPose(
                             translationX = dx,
                             translationY = dy,
                             scale = dismissScale(travel),
-                            alpha = 1f,
+                            alpha = bgAlpha,
                             chrome = dismissChrome(travel),
+                            pivotFractionX = 0.5f,
+                            pivotFractionY = 0.5f,
                         )
                         poseSink.value(pose)
                     }
@@ -221,7 +227,7 @@ internal fun Modifier.filmstripGesture(
                         }
                     }
                     MODE_PINCH -> {
-                        if (currentPinchScale < 0.88f) {
+                        if (currentPinchScale < 0.92f) {
                             closing = true
                             closeSink.value()
                         } else {
@@ -285,6 +291,8 @@ private suspend fun settleDismiss(
                 chrome = dismissLinear(progress, start.chrome, settle.chrome),
                 pivotFractionX = start.pivotFractionX,
                 pivotFractionY = start.pivotFractionY,
+                cropWidth = start.cropWidth,
+                cropHeight = start.cropHeight,
             ),
         )
     }

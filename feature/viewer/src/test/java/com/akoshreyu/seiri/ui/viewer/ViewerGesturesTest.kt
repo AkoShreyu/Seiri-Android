@@ -9,6 +9,7 @@
 
 package com.akoshreyu.seiri.ui.viewer
 
+import androidx.compose.ui.geometry.Rect
 import com.akoshreyu.seiri.ui.VisibleImageRect
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -202,5 +203,71 @@ class ViewerGesturesTest {
         val landscape = photoStripHeightPx(2400, 1080, statusBarPx = 40, portrait = false)
         assertEquals((1080f * 0.33333334f).let { kotlin.math.round(it).toInt() } + 40, landscape)
         assertTrue(abs(portrait - (608 + 80)) <= 1)
+    }
+
+    @Test
+    fun thumbnailDismissPoseCalculatesCropForSquareGrid() {
+        // Square thumb (360x360), portrait image (1080x1920) in viewport (1080x2400)
+        val squareThumb = Rect(left = 0f, top = 200f, right = 360f, bottom = 560f)
+        val pose = thumbnailDismissPose(
+            thumb = squareThumb,
+            viewportWidth = 1080f,
+            viewportHeight = 2400f,
+            imageWidth = 1080f,
+            imageHeight = 1920f,
+        )
+        // fitted is 1080x1920. scale = maxOf(360/1080, 360/1920) = 360/1080 = 0.33333334
+        assertEquals(360f / 1080f, pose.scale, 1e-4f)
+        assertEquals(1080f, pose.cropWidth, 1e-4f)
+        assertEquals(1080f, pose.cropHeight, 1e-4f)
+        assertEquals(0.5f, pose.pivotFractionX, 0f)
+        assertEquals(0.5f, pose.pivotFractionY, 0f)
+    }
+
+    @Test
+    fun thumbnailDismissPosePreservesNaturalAspectForMasonryAndRiver() {
+        // Masonry thumb with same aspect ratio as portrait image (500 x 888.88)
+        val masonryThumb = Rect(left = 0f, top = 200f, right = 500f, bottom = 1088.8889f)
+        val pose = thumbnailDismissPose(
+            thumb = masonryThumb,
+            viewportWidth = 1080f,
+            viewportHeight = 2400f,
+            imageWidth = 1080f,
+            imageHeight = 1920f,
+        )
+        // No square crop: cropWidth and cropHeight are viewportWidth and viewportHeight
+        assertEquals(500f / 1080f, pose.scale, 1e-4f)
+        assertEquals(1080f, pose.cropWidth, 0f)
+        assertEquals(2400f, pose.cropHeight, 0f)
+    }
+
+    @Test
+    fun lerpPoseInterpolatesAllFieldsIncludingCrop() {
+        val start = DismissPose(
+            translationX = 0f,
+            translationY = 100f,
+            scale = 0.8f,
+            alpha = 0.5f,
+            chrome = 0.2f,
+            cropWidth = 1080f,
+            cropHeight = 2400f,
+        )
+        val end = DismissPose(
+            translationX = 200f,
+            translationY = 500f,
+            scale = 0.4f,
+            alpha = 1f,
+            chrome = 0f,
+            cropWidth = 600f,
+            cropHeight = 600f,
+        )
+        val mid = lerpPose(start, end, 0.5f)
+        assertEquals(100f, mid.translationX, 1e-4f)
+        assertEquals(300f, mid.translationY, 1e-4f)
+        assertEquals(0.6f, mid.scale, 1e-4f)
+        assertEquals(0.75f, mid.alpha, 1e-4f)
+        assertEquals(0.1f, mid.chrome, 1e-4f)
+        assertEquals(840f, mid.cropWidth, 1e-4f)
+        assertEquals(1500f, mid.cropHeight, 1e-4f)
     }
 }

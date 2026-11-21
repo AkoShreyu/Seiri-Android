@@ -322,7 +322,7 @@ internal fun VideoPage(
         ?.transition
         ?.targetState == EnterExitState.PostExit
     val bakePose = LocalBakeDismissPose.current
-    Box(modifier.background(Color.Black)) {
+    Box(modifier) {
         thumbnail(item, Modifier.fillMaxSize(), shareKey)
         if (!popping && !bakePose) {
             // Stays composed for the settled video page, shutter included. Removing it

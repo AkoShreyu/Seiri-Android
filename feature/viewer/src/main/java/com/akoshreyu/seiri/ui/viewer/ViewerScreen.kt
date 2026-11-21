@@ -24,7 +24,15 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import com.akoshreyu.seiri.ui.LocalGalleryViewerBridge
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Outline
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -544,6 +552,38 @@ private fun ViewerSystemBars() {
     }
 }
 
+private class MorphCropShape(
+    private val fraction: Float,
+    private val targetCropWidth: Float,
+    private val targetCropHeight: Float,
+    private val cornerRadiusPx: Float,
+) : Shape {
+    override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline {
+        if (size.width <= 0f || size.height <= 0f || fraction <= 0.001f || targetCropWidth <= 0f || targetCropHeight <= 0f) {
+            return Outline.Rectangle(Rect(0f, 0f, size.width, size.height))
+        }
+        val f = fraction.coerceIn(0f, 1f)
+        val w = size.width + (targetCropWidth - size.width) * f
+        val h = size.height + (targetCropHeight - size.height) * f
+        val left = (size.width - w) / 2f
+        val top = (size.height - h) / 2f
+        val r = cornerRadiusPx * f
+        return if (r > 0.5f) {
+            Outline.Rounded(
+                RoundRect(
+                    left = left,
+                    top = top,
+                    right = left + w,
+                    bottom = top + h,
+                    cornerRadius = CornerRadius(r, r),
+                ),
+            )
+        } else {
+            Outline.Rectangle(Rect(left, top, left + w, top + h))
+        }
+    }
+}
+
 @Composable
 fun ViewerContent(
     items: List<MediaItem>,
@@ -732,6 +772,9 @@ fun ViewerContent(
     val activePose: DismissPose
     val activeBgAlpha: Float
     val activeChromeAlpha: Float
+    val activeClipFraction: Float
+    val activeTargetCropW: Float
+    val activeTargetCropH: Float
 
     if (isExiting && exitTargetPose != null) {
         val p = exitProgress.value
@@ -739,18 +782,27 @@ fun ViewerContent(
         activePose = lerpPose(startPose, exitTargetPose!!, p)
         activeBgAlpha = (1f - p) * dismissPose.alpha
         activeChromeAlpha = (1f - p) * dismissPose.chrome
+        activeClipFraction = p
+        activeTargetCropW = if (exitTargetPose!!.cropWidth > 0f) exitTargetPose!!.cropWidth else screenWidthPx
+        activeTargetCropH = if (exitTargetPose!!.cropHeight > 0f) exitTargetPose!!.cropHeight else screenHeightPx
     } else if (isPredictiveActive && exitTargetPose != null) {
         val p = predictiveProgress
         val startPose = dismissLayerPose(dismissPose, placeAtDragPose = false)
         activePose = lerpPose(startPose, exitTargetPose!!, p)
         activeBgAlpha = (1f - p) * dismissPose.alpha
         activeChromeAlpha = (1f - (p * 3f)).coerceIn(0f, 1f) * dismissPose.chrome
+        activeClipFraction = p
+        activeTargetCropW = if (exitTargetPose!!.cropWidth > 0f) exitTargetPose!!.cropWidth else screenWidthPx
+        activeTargetCropH = if (exitTargetPose!!.cropHeight > 0f) exitTargetPose!!.cropHeight else screenHeightPx
     } else if (predictiveProgress > 0f && exitTargetPose != null) {
         val p = predictiveProgress
         val startPose = dismissLayerPose(dismissPose, placeAtDragPose = false)
         activePose = lerpPose(startPose, exitTargetPose!!, p)
         activeBgAlpha = (1f - p) * dismissPose.alpha
         activeChromeAlpha = (1f - (p * 3f)).coerceIn(0f, 1f) * dismissPose.chrome
+        activeClipFraction = p
+        activeTargetCropW = if (exitTargetPose!!.cropWidth > 0f) exitTargetPose!!.cropWidth else screenWidthPx
+        activeTargetCropH = if (exitTargetPose!!.cropHeight > 0f) exitTargetPose!!.cropHeight else screenHeightPx
     } else if (enterProgress.value < 1f && originRect != null && screenWidthPx > 0f && screenHeightPx > 0f) {
         val p = enterProgress.value
         val startPose = thumbnailDismissPose(
@@ -763,10 +815,16 @@ fun ViewerContent(
         activePose = lerpPose(startPose, DismissPoseRest, p)
         activeBgAlpha = p
         activeChromeAlpha = if (p > 0.7f) (p - 0.7f) / 0.3f else 0f
+        activeClipFraction = 1f - p
+        activeTargetCropW = if (startPose.cropWidth > 0f) startPose.cropWidth else screenWidthPx
+        activeTargetCropH = if (startPose.cropHeight > 0f) startPose.cropHeight else screenHeightPx
     } else {
         activePose = dismissLayerPose(dismissPose, placeAtDragPose = false)
         activeBgAlpha = dismissPose.alpha
         activeChromeAlpha = dismissPose.chrome
+        activeClipFraction = 0f
+        activeTargetCropW = screenWidthPx
+        activeTargetCropH = screenHeightPx
     }
 
     ViewerScaffold(
@@ -795,13 +853,14 @@ fun ViewerContent(
                     onClose = ::performDismiss,
                 ),
         ) {
-            val bakePose = isExiting
+            val bakePose = isExiting || isPredictiveActive
             CompositionLocalProvider(
                 LocalViewerUserZoom provides { reported -> userZoom = reported },
                 LocalDismissPose provides activePose,
                 LocalBakeDismissPose provides bakePose,
             ) {
-                val hasTransform = activePose != DismissPoseRest || kotlin.math.abs(infoOffsetY) > 0.5f
+                val hasCrop = (activeTargetCropW < screenWidthPx - 1f || activeTargetCropH < screenHeightPx - 1f) && activeClipFraction > 0.001f
+                val hasTransform = activePose != DismissPoseRest || kotlin.math.abs(infoOffsetY) > 0.5f || hasCrop
                 HorizontalPager(
                     state = pagerState,
                     pageSpacing = ViewerMotion.PAGE_GAP_DP.dp,
@@ -820,6 +879,15 @@ fun ViewerContent(
                                     translationY = activePose.translationY + infoOffsetY
                                     alpha = activePose.alpha
                                     transformOrigin = TransformOrigin(activePose.pivotFractionX, activePose.pivotFractionY)
+                                    if (hasCrop) {
+                                        clip = true
+                                        shape = MorphCropShape(
+                                            fraction = activeClipFraction,
+                                            targetCropWidth = activeTargetCropW,
+                                            targetCropHeight = activeTargetCropH,
+                                            cornerRadiusPx = 0f,
+                                        )
+                                    }
                                 }
                             },
                         ),
@@ -846,7 +914,8 @@ fun ViewerContent(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .navigationBarsPadding()
-                        .padding(bottom = 16.dp),
+                        .padding(bottom = 16.dp)
+                        .graphicsLayer { alpha = activeChromeAlpha.coerceIn(0f, 1f) },
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
