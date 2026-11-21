@@ -27,8 +27,9 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.outlined.FolderSpecial
 import androidx.compose.material.icons.outlined.Numbers
-import androidx.compose.material.icons.outlined.Sort
+import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -43,7 +44,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.akoshreyu.seiri.settings.R
 import com.akoshreyu.seiri.ui.R as UiR
 
@@ -51,8 +54,12 @@ import com.akoshreyu.seiri.ui.R as UiR
 fun TagsSettingsScreen(
     tagDefaultSort: String,
     tagShowCounts: Boolean,
+    tagAutoCollapseCharacters: Boolean,
+    tagGroupByCategory: Boolean,
     onTagDefaultSort: (String) -> Unit,
     onTagShowCounts: (Boolean) -> Unit,
+    onTagAutoCollapseCharacters: (Boolean) -> Unit,
+    onTagGroupByCategory: (Boolean) -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -76,15 +83,27 @@ fun TagsSettingsScreen(
         ) {
             // Tag Sorting
             item {
-                SettingsCardGroup(title = "SORTING") {
+                Text(
+                    text = "SORTING",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.primary,
+                    letterSpacing = 0.5.sp,
+                    modifier = Modifier.padding(start = 24.dp, top = 16.dp, bottom = 6.dp),
+                )
+            }
+
+            item {
+                SettingsCardGroup {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
                     ) {
                         Text(
                             text = stringResource(R.string.settings_tags_default_sort),
                             style = MaterialTheme.typography.bodyLarge,
+                            fontWeight = FontWeight.Medium,
                             color = MaterialTheme.colorScheme.onSurface,
                         )
                         Spacer(Modifier.height(8.dp))
@@ -110,7 +129,18 @@ fun TagsSettingsScreen(
 
             // Tag Display Options
             item {
-                SettingsCardGroup(title = "DISPLAY") {
+                Text(
+                    text = "DISPLAY & BEHAVIOR",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.primary,
+                    letterSpacing = 0.5.sp,
+                    modifier = Modifier.padding(start = 24.dp, top = 20.dp, bottom = 6.dp),
+                )
+            }
+
+            item {
+                SettingsCardGroup {
                     SettingsSwitchItem(
                         title = stringResource(R.string.settings_tags_show_counts),
                         summary = stringResource(R.string.settings_tags_show_counts_detail),
@@ -118,12 +148,46 @@ fun TagsSettingsScreen(
                         onCheckedChange = onTagShowCounts,
                         icon = Icons.Outlined.Numbers,
                     )
+                    SettingsDivider()
+                    SettingsSwitchItem(
+                        title = stringResource(R.string.settings_tags_group_by_category),
+                        summary = stringResource(R.string.settings_tags_group_by_category_detail),
+                        checked = tagGroupByCategory,
+                        onCheckedChange = onTagGroupByCategory,
+                        icon = Icons.Outlined.FolderSpecial,
+                    )
+                    SettingsDivider()
+                    SettingsSwitchItem(
+                        title = stringResource(R.string.settings_tags_auto_collapse_characters),
+                        summary = stringResource(R.string.settings_tags_auto_collapse_characters_detail),
+                        checked = tagAutoCollapseCharacters,
+                        onCheckedChange = onTagAutoCollapseCharacters,
+                        icon = Icons.Outlined.Person,
+                    )
                 }
             }
 
             // Danbooru Tag Categories Legend
             item {
-                SettingsCardGroup(title = "DANBOORU TAG CATEGORIES") {
+                Text(
+                    text = "DANBOORU TAG CATEGORIES",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.primary,
+                    letterSpacing = 0.5.sp,
+                    modifier = Modifier.padding(start = 24.dp, top = 20.dp, bottom = 6.dp),
+                )
+            }
+
+            item {
+                SettingsCardGroup {
+                    Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) {
+                        Text(
+                            text = stringResource(R.string.settings_tags_danbooru_legend_detail),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                     val categories = listOf(
                         "General" to Color(0xFF0073FF),
                         "Artist" to Color(0xFFFF2A2A),
@@ -148,6 +212,7 @@ fun TagsSettingsScreen(
                             Text(
                                 text = catName,
                                 style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.Medium,
                                 color = MaterialTheme.colorScheme.onSurface,
                             )
                         }

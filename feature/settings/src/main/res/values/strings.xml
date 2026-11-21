@@ -35,6 +35,11 @@
     <string name="settings_tags_sort_name">Alphabetical (A–Z)</string>
     <string name="settings_tags_show_counts">Show Tag Counts</string>
     <string name="settings_tags_show_counts_detail">Display usage count on tag chips.</string>
+    <string name="settings_tags_group_by_category">Group tags by category</string>
+    <string name="settings_tags_group_by_category_detail">Display tags organized into Rating, Characters, and General sections.</string>
+    <string name="settings_tags_auto_collapse_characters">Auto-collapse characters</string>
+    <string name="settings_tags_auto_collapse_characters_detail">Keep the characters category collapsed by default when opening the Tags tab.</string>
+    <string name="settings_tags_danbooru_legend_detail">Danbooru-standard tag classification system used for ordering and metadata.</string>
     <string name="settings_section_search">Search Tab</string>
     <string name="settings_search_save_history">Save Search History</string>
     <string name="settings_search_save_history_detail">Remember recent queries for suggestions.</string>

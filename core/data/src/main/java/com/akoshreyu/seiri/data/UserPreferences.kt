@@ -89,6 +89,14 @@ class UserPreferences private constructor(
         dataStore.data.map { it[TAG_SHOW_COUNTS] ?: true }.distinctUntilChanged()
     }
 
+    val tagAutoCollapseCharacters: Flow<Boolean> by lazy {
+        dataStore.data.map { it[TAG_AUTO_COLLAPSE_CHARACTERS] ?: false }.distinctUntilChanged()
+    }
+
+    val tagGroupByCategory: Flow<Boolean> by lazy {
+        dataStore.data.map { it[TAG_GROUP_BY_CATEGORY] ?: true }.distinctUntilChanged()
+    }
+
     val searchSaveHistory: Flow<Boolean> by lazy {
         dataStore.data.map { it[SEARCH_SAVE_HISTORY] ?: true }.distinctUntilChanged()
     }
@@ -240,6 +248,18 @@ class UserPreferences private constructor(
     suspend fun setTagShowCounts(show: Boolean) {
         dataStore.edit { prefs ->
             if (show) prefs.remove(TAG_SHOW_COUNTS) else prefs[TAG_SHOW_COUNTS] = false
+        }
+    }
+
+    suspend fun setTagAutoCollapseCharacters(collapse: Boolean) {
+        dataStore.edit { prefs ->
+            if (!collapse) prefs.remove(TAG_AUTO_COLLAPSE_CHARACTERS) else prefs[TAG_AUTO_COLLAPSE_CHARACTERS] = true
+        }
+    }
+
+    suspend fun setTagGroupByCategory(group: Boolean) {
+        dataStore.edit { prefs ->
+            if (group) prefs.remove(TAG_GROUP_BY_CATEGORY) else prefs[TAG_GROUP_BY_CATEGORY] = false
         }
     }
 
@@ -483,6 +503,8 @@ class UserPreferences private constructor(
         private val ALBUM_GROUPING = stringPreferencesKey("album_grouping")
         private val TAG_DEFAULT_SORT = stringPreferencesKey("tag_default_sort")
         private val TAG_SHOW_COUNTS = booleanPreferencesKey("tag_show_counts")
+        private val TAG_AUTO_COLLAPSE_CHARACTERS = booleanPreferencesKey("tag_auto_collapse_characters")
+        private val TAG_GROUP_BY_CATEGORY = booleanPreferencesKey("tag_group_by_category")
         private val SEARCH_SAVE_HISTORY = booleanPreferencesKey("search_save_history")
         private val SEARCH_HISTORY = stringPreferencesKey("search_history")
         private val THEME_PALETTE = stringPreferencesKey("theme_palette")

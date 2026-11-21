@@ -39,6 +39,7 @@ import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
@@ -430,15 +431,22 @@ fun ReorderableSettingItem(
     onMoveUp: () -> Unit,
     onMoveDown: () -> Unit,
     modifier: Modifier = Modifier,
+    onDragEnd: (() -> Unit)? = null,
     transferActionLabel: String? = null,
     transferActionIcon: ImageVector? = null,
     onTransfer: (() -> Unit)? = null,
     onHide: (() -> Unit)? = null,
 ) {
     val density = LocalDensity.current
-    val itemHeightPx = with(density) { 48.dp.toPx() }
+    val itemHeightPx = with(density) { 52.dp.toPx() }
     var dragOffsetY by remember { mutableFloatStateOf(0f) }
     var isDragging by remember { mutableStateOf(false) }
+
+    val currentCanMoveUp by rememberUpdatedState(canMoveUp)
+    val currentCanMoveDown by rememberUpdatedState(canMoveDown)
+    val currentOnMoveUp by rememberUpdatedState(onMoveUp)
+    val currentOnMoveDown by rememberUpdatedState(onMoveDown)
+    val currentOnDragEnd by rememberUpdatedState(onDragEnd)
 
     Row(
         modifier = modifier
@@ -447,7 +455,10 @@ fun ReorderableSettingItem(
             .graphicsLayer {
                 translationY = dragOffsetY
                 shadowElevation = if (isDragging) 8.dp.toPx() else 0f
+                scaleX = if (isDragging) 1.01f else 1f
+                scaleY = if (isDragging) 1.01f else 1f
             }
+            .background(if (isDragging) MaterialTheme.colorScheme.surfaceContainerHigh else Color.Transparent)
             .padding(horizontal = 16.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -456,27 +467,30 @@ fun ReorderableSettingItem(
             contentDescription = "Drag to reorder",
             tint = if (isDragging) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
             modifier = Modifier
-                .size(24.dp)
-                .pointerInput(canMoveUp, canMoveDown) {
+                .size(28.dp)
+                .padding(2.dp)
+                .pointerInput(Unit) {
                     detectVerticalDragGestures(
                         onDragStart = { isDragging = true },
                         onDragEnd = {
                             isDragging = false
                             dragOffsetY = 0f
+                            currentOnDragEnd?.invoke()
                         },
                         onDragCancel = {
                             isDragging = false
                             dragOffsetY = 0f
+                            currentOnDragEnd?.invoke()
                         },
                         onVerticalDrag = { change, dragAmount ->
                             change.consume()
                             dragOffsetY += dragAmount
-                            val threshold = itemHeightPx * 0.65f
-                            if (dragOffsetY > threshold && canMoveDown) {
-                                onMoveDown()
+                            val threshold = itemHeightPx * 0.7f
+                            if (dragOffsetY > threshold && currentCanMoveDown) {
+                                currentOnMoveDown()
                                 dragOffsetY -= itemHeightPx
-                            } else if (dragOffsetY < -threshold && canMoveUp) {
-                                onMoveUp()
+                            } else if (dragOffsetY < -threshold && currentCanMoveUp) {
+                                currentOnMoveUp()
                                 dragOffsetY += itemHeightPx
                             }
                         },

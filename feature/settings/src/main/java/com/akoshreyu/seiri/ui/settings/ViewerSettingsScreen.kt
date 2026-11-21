@@ -56,6 +56,12 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -139,7 +145,17 @@ fun ViewerSettingsScreen(
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val hiddenActions = UserPreferences.ALL_VIEWER_ACTIONS.filter { it !in viewerQuickActions && it !in viewerOverflowActions }
+    var localQuickActions by remember(viewerQuickActions) { mutableStateOf(viewerQuickActions) }
+    var localOverflowActions by remember(viewerOverflowActions) { mutableStateOf(viewerOverflowActions) }
+    var localInfoOrder by remember(viewerInfoOrder) { mutableStateOf(viewerInfoOrder) }
+
+    LaunchedEffect(viewerQuickActions) { localQuickActions = viewerQuickActions }
+    LaunchedEffect(viewerOverflowActions) { localOverflowActions = viewerOverflowActions }
+    LaunchedEffect(viewerInfoOrder) { localInfoOrder = viewerInfoOrder }
+
+    val hiddenActions = remember(localQuickActions, localOverflowActions) {
+        UserPreferences.ALL_VIEWER_ACTIONS.filter { it !in localQuickActions && it !in localOverflowActions }
+    }
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
@@ -201,13 +217,17 @@ fun ViewerSettingsScreen(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        text = stringResource(R.string.settings_viewer_quick_actions_count, viewerQuickActions.size).uppercase(),
+                        text = stringResource(R.string.settings_viewer_quick_actions_count, localQuickActions.size).uppercase(),
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.primary,
                         letterSpacing = 0.5.sp,
                     )
-                    TextButton(onClick = onResetViewerActions) {
+                    TextButton(onClick = {
+                        localQuickActions = UserPreferences.DEFAULT_VIEWER_QUICK_ACTIONS
+                        localOverflowActions = UserPreferences.DEFAULT_VIEWER_OVERFLOW_ACTIONS
+                        onResetViewerActions()
+                    }) {
                         Icon(Icons.Outlined.RestartAlt, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
                         Text(stringResource(R.string.settings_reset_to_default), style = MaterialTheme.typography.labelMedium)
@@ -224,7 +244,7 @@ fun ViewerSettingsScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                    if (viewerQuickActions.isEmpty()) {
+                    if (localQuickActions.isEmpty()) {
                         Text(
                             text = "No quick actions. Move actions here from the overflow menu below.",
                             style = MaterialTheme.typography.bodyMedium,
@@ -232,30 +252,41 @@ fun ViewerSettingsScreen(
                             modifier = Modifier.padding(16.dp),
                         )
                     } else {
-                        viewerQuickActions.forEachIndexed { index, actionKey ->
-                            ReorderableSettingItem(
-                                title = actionLabel(actionKey),
-                                icon = actionIcon(actionKey),
-                                canMoveUp = index > 0,
-                                canMoveDown = index < viewerQuickActions.lastIndex,
-                                onMoveUp = {
-                                    onUpdateViewerQuickActions(viewerQuickActions.swap(index, index - 1))
-                                },
-                                onMoveDown = {
-                                    onUpdateViewerQuickActions(viewerQuickActions.swap(index, index + 1))
-                                },
-                                transferActionLabel = stringResource(R.string.settings_action_to_overflow),
-                                transferActionIcon = Icons.AutoMirrored.Outlined.ArrowForward,
-                                onTransfer = {
-                                    onUpdateViewerQuickActions(viewerQuickActions - actionKey)
-                                    onUpdateViewerOverflowActions(viewerOverflowActions + actionKey)
-                                },
-                                onHide = {
-                                    onUpdateViewerQuickActions(viewerQuickActions - actionKey)
-                                },
-                            )
-                            if (index < viewerQuickActions.lastIndex) {
-                                SettingsDivider()
+                        localQuickActions.forEachIndexed { index, actionKey ->
+                            key(actionKey) {
+                                ReorderableSettingItem(
+                                    title = actionLabel(actionKey),
+                                    icon = actionIcon(actionKey),
+                                    canMoveUp = index > 0,
+                                    canMoveDown = index < localQuickActions.lastIndex,
+                                    onMoveUp = {
+                                        localQuickActions = localQuickActions.swap(index, index - 1)
+                                    },
+                                    onMoveDown = {
+                                        localQuickActions = localQuickActions.swap(index, index + 1)
+                                    },
+                                    onDragEnd = {
+                                        onUpdateViewerQuickActions(localQuickActions)
+                                    },
+                                    transferActionLabel = stringResource(R.string.settings_action_to_overflow),
+                                    transferActionIcon = Icons.AutoMirrored.Outlined.ArrowForward,
+                                    onTransfer = {
+                                        val updatedQuick = localQuickActions - actionKey
+                                        val updatedOverflow = localOverflowActions + actionKey
+                                        localQuickActions = updatedQuick
+                                        localOverflowActions = updatedOverflow
+                                        onUpdateViewerQuickActions(updatedQuick)
+                                        onUpdateViewerOverflowActions(updatedOverflow)
+                                    },
+                                    onHide = {
+                                        val updatedQuick = localQuickActions - actionKey
+                                        localQuickActions = updatedQuick
+                                        onUpdateViewerQuickActions(updatedQuick)
+                                    },
+                                )
+                                if (index < localQuickActions.lastIndex) {
+                                    SettingsDivider()
+                                }
                             }
                         }
                     }
@@ -283,7 +314,7 @@ fun ViewerSettingsScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                    if (viewerOverflowActions.isEmpty()) {
+                    if (localOverflowActions.isEmpty()) {
                         Text(
                             text = "No overflow actions. Move actions here from the toolbar above.",
                             style = MaterialTheme.typography.bodyMedium,
@@ -291,33 +322,44 @@ fun ViewerSettingsScreen(
                             modifier = Modifier.padding(16.dp),
                         )
                     } else {
-                        val canTransferToToolbar = viewerQuickActions.size < UserPreferences.MAX_VIEWER_QUICK_ACTIONS
-                        viewerOverflowActions.forEachIndexed { index, actionKey ->
-                            ReorderableSettingItem(
-                                title = actionLabel(actionKey),
-                                icon = actionIcon(actionKey),
-                                canMoveUp = index > 0,
-                                canMoveDown = index < viewerOverflowActions.lastIndex,
-                                onMoveUp = {
-                                    onUpdateViewerOverflowActions(viewerOverflowActions.swap(index, index - 1))
-                                },
-                                onMoveDown = {
-                                    onUpdateViewerOverflowActions(viewerOverflowActions.swap(index, index + 1))
-                                },
-                                transferActionLabel = if (canTransferToToolbar) stringResource(R.string.settings_action_to_toolbar) else null,
-                                transferActionIcon = if (canTransferToToolbar) Icons.AutoMirrored.Outlined.ArrowBack else null,
-                                onTransfer = if (canTransferToToolbar) {
-                                    {
-                                        onUpdateViewerOverflowActions(viewerOverflowActions - actionKey)
-                                        onUpdateViewerQuickActions(viewerQuickActions + actionKey)
-                                    }
-                                } else null,
-                                onHide = {
-                                    onUpdateViewerOverflowActions(viewerOverflowActions - actionKey)
-                                },
-                            )
-                            if (index < viewerOverflowActions.lastIndex) {
-                                SettingsDivider()
+                        val canTransferToToolbar = localQuickActions.size < UserPreferences.MAX_VIEWER_QUICK_ACTIONS
+                        localOverflowActions.forEachIndexed { index, actionKey ->
+                            key(actionKey) {
+                                ReorderableSettingItem(
+                                    title = actionLabel(actionKey),
+                                    icon = actionIcon(actionKey),
+                                    canMoveUp = index > 0,
+                                    canMoveDown = index < localOverflowActions.lastIndex,
+                                    onMoveUp = {
+                                        localOverflowActions = localOverflowActions.swap(index, index - 1)
+                                    },
+                                    onMoveDown = {
+                                        localOverflowActions = localOverflowActions.swap(index, index + 1)
+                                    },
+                                    onDragEnd = {
+                                        onUpdateViewerOverflowActions(localOverflowActions)
+                                    },
+                                    transferActionLabel = if (canTransferToToolbar) stringResource(R.string.settings_action_to_toolbar) else null,
+                                    transferActionIcon = if (canTransferToToolbar) Icons.AutoMirrored.Outlined.ArrowBack else null,
+                                    onTransfer = if (canTransferToToolbar) {
+                                        {
+                                            val updatedOverflow = localOverflowActions - actionKey
+                                            val updatedQuick = localQuickActions + actionKey
+                                            localOverflowActions = updatedOverflow
+                                            localQuickActions = updatedQuick
+                                            onUpdateViewerOverflowActions(updatedOverflow)
+                                            onUpdateViewerQuickActions(updatedQuick)
+                                        }
+                                    } else null,
+                                    onHide = {
+                                        val updatedOverflow = localOverflowActions - actionKey
+                                        localOverflowActions = updatedOverflow
+                                        onUpdateViewerOverflowActions(updatedOverflow)
+                                    },
+                                )
+                                if (index < localOverflowActions.lastIndex) {
+                                    SettingsDivider()
+                                }
                             }
                         }
                     }
@@ -346,70 +388,76 @@ fun ViewerSettingsScreen(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
-                        val canAddToToolbar = viewerQuickActions.size < UserPreferences.MAX_VIEWER_QUICK_ACTIONS
+                        val canAddToToolbar = localQuickActions.size < UserPreferences.MAX_VIEWER_QUICK_ACTIONS
                         for ((index, actionKey) in hiddenActions.withIndex()) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 16.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Box(
+                            key(actionKey) {
+                                Row(
                                     modifier = Modifier
-                                        .size(32.dp)
-                                        .clip(CircleShape)
-                                        .background(MaterialTheme.colorScheme.surfaceContainerHigh),
-                                    contentAlignment = Alignment.Center,
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
                                 ) {
-                                    Icon(
-                                        imageVector = actionIcon(actionKey),
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(17.dp),
+                                    Box(
+                                        modifier = Modifier
+                                            .size(32.dp)
+                                            .clip(CircleShape)
+                                            .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Icon(
+                                            imageVector = actionIcon(actionKey),
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(17.dp),
+                                        )
+                                    }
+                                    Spacer(Modifier.width(10.dp))
+                                    Text(
+                                        text = actionLabel(actionKey),
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.Medium,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.weight(1f),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
                                     )
-                                }
-                                Spacer(Modifier.width(10.dp))
-                                Text(
-                                    text = actionLabel(actionKey),
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    fontWeight = FontWeight.Medium,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    modifier = Modifier.weight(1f),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                if (canAddToToolbar) {
+                                    if (canAddToToolbar) {
+                                        IconButton(
+                                            onClick = {
+                                                val updatedQuick = localQuickActions + actionKey
+                                                localQuickActions = updatedQuick
+                                                onUpdateViewerQuickActions(updatedQuick)
+                                            },
+                                            modifier = Modifier.size(32.dp),
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
+                                                contentDescription = stringResource(R.string.settings_action_to_toolbar),
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(18.dp),
+                                            )
+                                        }
+                                        Spacer(Modifier.width(4.dp))
+                                    }
                                     IconButton(
                                         onClick = {
-                                            onUpdateViewerQuickActions(viewerQuickActions + actionKey)
+                                            val updatedOverflow = localOverflowActions + actionKey
+                                            localOverflowActions = updatedOverflow
+                                            onUpdateViewerOverflowActions(updatedOverflow)
                                         },
                                         modifier = Modifier.size(32.dp),
                                     ) {
                                         Icon(
-                                            imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
-                                            contentDescription = stringResource(R.string.settings_action_to_toolbar),
+                                            imageVector = Icons.AutoMirrored.Outlined.ArrowForward,
+                                            contentDescription = stringResource(R.string.settings_action_to_overflow),
                                             tint = MaterialTheme.colorScheme.primary,
                                             modifier = Modifier.size(18.dp),
                                         )
                                     }
-                                    Spacer(Modifier.width(4.dp))
                                 }
-                                IconButton(
-                                    onClick = {
-                                        onUpdateViewerOverflowActions(viewerOverflowActions + actionKey)
-                                    },
-                                    modifier = Modifier.size(32.dp),
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.AutoMirrored.Outlined.ArrowForward,
-                                        contentDescription = stringResource(R.string.settings_action_to_overflow),
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(18.dp),
-                                    )
+                                if (index < hiddenActions.lastIndex) {
+                                    SettingsDivider()
                                 }
-                            }
-                            if (index < hiddenActions.lastIndex) {
-                                SettingsDivider()
                             }
                         }
                     }
@@ -432,7 +480,10 @@ fun ViewerSettingsScreen(
                         color = MaterialTheme.colorScheme.primary,
                         letterSpacing = 0.5.sp,
                     )
-                    TextButton(onClick = onResetViewerInfoOrder) {
+                    TextButton(onClick = {
+                        localInfoOrder = UserPreferences.DEFAULT_VIEWER_INFO_ORDER
+                        onResetViewerInfoOrder()
+                    }) {
                         Icon(Icons.Outlined.RestartAlt, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
                         Text(stringResource(R.string.settings_reset_to_default), style = MaterialTheme.typography.labelMedium)
@@ -449,21 +500,26 @@ fun ViewerSettingsScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                    viewerInfoOrder.forEachIndexed { index, sectionKey ->
-                        ReorderableSettingItem(
-                            title = infoSectionLabel(sectionKey),
-                            icon = infoSectionIcon(sectionKey),
-                            canMoveUp = index > 0,
-                            canMoveDown = index < viewerInfoOrder.lastIndex,
-                            onMoveUp = {
-                                onUpdateViewerInfoOrder(viewerInfoOrder.swap(index, index - 1))
-                            },
-                            onMoveDown = {
-                                onUpdateViewerInfoOrder(viewerInfoOrder.swap(index, index + 1))
-                            },
-                        )
-                        if (index < viewerInfoOrder.lastIndex) {
-                            SettingsDivider()
+                    localInfoOrder.forEachIndexed { index, sectionKey ->
+                        key(sectionKey) {
+                            ReorderableSettingItem(
+                                title = infoSectionLabel(sectionKey),
+                                icon = infoSectionIcon(sectionKey),
+                                canMoveUp = index > 0,
+                                canMoveDown = index < localInfoOrder.lastIndex,
+                                onMoveUp = {
+                                    localInfoOrder = localInfoOrder.swap(index, index - 1)
+                                },
+                                onMoveDown = {
+                                    localInfoOrder = localInfoOrder.swap(index, index + 1)
+                                },
+                                onDragEnd = {
+                                    onUpdateViewerInfoOrder(localInfoOrder)
+                                },
+                            )
+                            if (index < localInfoOrder.lastIndex) {
+                                SettingsDivider()
+                            }
                         }
                     }
                 }

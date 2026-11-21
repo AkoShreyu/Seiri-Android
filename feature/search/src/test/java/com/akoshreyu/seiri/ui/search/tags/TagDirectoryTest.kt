@@ -9,6 +9,7 @@
 
 package com.akoshreyu.seiri.ui.search.tags
 
+import com.akoshreyu.seiri.tags.search.ChipPolarity
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -78,6 +79,17 @@ class TagDirectoryTest {
             "character:miku blue_hair solo",
             TagDirectory.andQuery(listOf(solo, hair, miku)),
         )
+    }
+
+    @Test
+    fun buildQueryAppliesPolarities() {
+        assertEquals("", TagDirectory.buildQuery(emptyMap()))
+        val map = mapOf(
+            miku to ChipPolarity.Include,
+            solo to ChipPolarity.Exclude,
+            hair to ChipPolarity.AnyOf,
+        )
+        assertEquals("character:miku ~blue_hair -solo", TagDirectory.buildQuery(map))
     }
 
     @Test

@@ -176,6 +176,18 @@ class UserPreferencesTest {
             assertEquals(true, preferences.viewerHideInfoFilename.first())
             preferences.setViewerHideInfoFilename(false)
             assertEquals(false, preferences.viewerHideInfoFilename.first())
+
+            assertEquals(false, preferences.tagAutoCollapseCharacters.first())
+            preferences.setTagAutoCollapseCharacters(true)
+            assertEquals(true, preferences.tagAutoCollapseCharacters.first())
+            preferences.setTagAutoCollapseCharacters(false)
+            assertEquals(false, preferences.tagAutoCollapseCharacters.first())
+
+            assertEquals(true, preferences.tagGroupByCategory.first())
+            preferences.setTagGroupByCategory(false)
+            assertEquals(false, preferences.tagGroupByCategory.first())
+            preferences.setTagGroupByCategory(true)
+            assertEquals(true, preferences.tagGroupByCategory.first())
         } finally {
             directory.toFile().deleteRecursively()
         }

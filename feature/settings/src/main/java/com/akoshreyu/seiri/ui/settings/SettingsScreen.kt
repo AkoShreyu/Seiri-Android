@@ -83,6 +83,12 @@ class SettingsViewModel(private val preferences: UserPreferences) : ViewModel() 
     val tagShowCounts: StateFlow<Boolean> = preferences.tagShowCounts
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), true)
 
+    val tagAutoCollapseCharacters: StateFlow<Boolean> = preferences.tagAutoCollapseCharacters
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
+
+    val tagGroupByCategory: StateFlow<Boolean> = preferences.tagGroupByCategory
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), true)
+
     val searchSaveHistory: StateFlow<Boolean> = preferences.searchSaveHistory
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), true)
 
@@ -155,6 +161,14 @@ class SettingsViewModel(private val preferences: UserPreferences) : ViewModel() 
 
     fun setTagShowCounts(show: Boolean) {
         viewModelScope.launch { preferences.setTagShowCounts(show) }
+    }
+
+    fun setTagAutoCollapseCharacters(collapse: Boolean) {
+        viewModelScope.launch { preferences.setTagAutoCollapseCharacters(collapse) }
+    }
+
+    fun setTagGroupByCategory(group: Boolean) {
+        viewModelScope.launch { preferences.setTagGroupByCategory(group) }
     }
 
     fun setSearchSaveHistory(save: Boolean) {

@@ -148,6 +148,8 @@ fun SeiriNavHost(
     val showTagBadges by settingsViewModel.showTagCountBadges.collectAsStateWithLifecycle()
     val tagDefaultSort by settingsViewModel.tagDefaultSort.collectAsStateWithLifecycle()
     val tagShowCounts by settingsViewModel.tagShowCounts.collectAsStateWithLifecycle()
+    val tagAutoCollapseCharacters by settingsViewModel.tagAutoCollapseCharacters.collectAsStateWithLifecycle()
+    val tagGroupByCategory by settingsViewModel.tagGroupByCategory.collectAsStateWithLifecycle()
     val searchSaveHistory by settingsViewModel.searchSaveHistory.collectAsStateWithLifecycle()
     val videoMuted by settingsViewModel.videoMuted.collectAsStateWithLifecycle()
     val confirmTrash by settingsViewModel.confirmTrash.collectAsStateWithLifecycle()
@@ -444,8 +446,12 @@ fun SeiriNavHost(
                             TagsSettingsScreen(
                                 tagDefaultSort = tagDefaultSort,
                                 tagShowCounts = tagShowCounts,
+                                tagAutoCollapseCharacters = tagAutoCollapseCharacters,
+                                tagGroupByCategory = tagGroupByCategory,
                                 onTagDefaultSort = { settingsViewModel.setTagDefaultSort(it) },
                                 onTagShowCounts = { settingsViewModel.setTagShowCounts(it) },
+                                onTagAutoCollapseCharacters = { settingsViewModel.setTagAutoCollapseCharacters(it) },
+                                onTagGroupByCategory = { settingsViewModel.setTagGroupByCategory(it) },
                                 onBack = { navController.popBackStack() },
                             )
                         }

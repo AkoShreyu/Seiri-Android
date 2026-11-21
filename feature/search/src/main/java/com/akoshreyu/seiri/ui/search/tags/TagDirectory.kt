@@ -9,6 +9,7 @@
 
 package com.akoshreyu.seiri.ui.search.tags
 
+import com.akoshreyu.seiri.tags.search.ChipPolarity
 import com.akoshreyu.seiri.tags.search.SearchGrammar
 
 /** A tag the directory can filter, sort, and turn into a search token. */
@@ -73,6 +74,21 @@ object TagDirectory {
     fun andQuery(tags: Collection<TagRef>): String =
         tags.sortedWith(compareBy<TagRef> { it.category }.thenBy { it.name })
             .joinToString(" ") { SearchGrammar.tagToken(it.category, it.name) }
+
+    /** Builds query honoring [ChipPolarity] for each selected tag: Include (""), Exclude ("-"), AnyOf ("~"). */
+    fun buildQuery(selected: Map<TagRef, ChipPolarity>): String {
+        if (selected.isEmpty()) return ""
+        return selected.entries
+            .sortedWith(compareBy<Map.Entry<TagRef, ChipPolarity>> { it.key.category }.thenBy { it.key.name })
+            .joinToString(" ") { (ref, polarity) ->
+                val token = SearchGrammar.tagToken(ref.category, ref.name)
+                when (polarity) {
+                    ChipPolarity.Include -> token
+                    ChipPolarity.Exclude -> "-$token"
+                    ChipPolarity.AnyOf -> "~$token"
+                }
+            }
+    }
 
     private fun label(tag: TagRef): String = tag.displayName.ifBlank { tag.name }
 

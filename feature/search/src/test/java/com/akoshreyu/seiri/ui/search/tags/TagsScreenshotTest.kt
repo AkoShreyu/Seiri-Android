@@ -42,8 +42,11 @@ class TagsScreenshotTest {
                     state = sampleState(),
                     onQuery = {},
                     onToggleSort = {},
-                    onToggle = {},
+                    onCycle = {},
+                    onSetPolarity = { _, _ -> },
+                    onRemoveSelection = {},
                     onClear = {},
+                    onToggleCharactersCollapsed = {},
                     onOpen = {},
                     onSearchSelection = {},
                     modifier = Modifier.fillMaxSize(),
@@ -58,7 +61,6 @@ class TagsScreenshotTest {
         loading = false,
         query = "",
         sort = TagSort.Count,
-        chips = listOf(miku, hair, solo),
         tiles = listOf(miku, hair, solo, longName, sky),
     )
 

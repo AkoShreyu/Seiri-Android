@@ -17,6 +17,8 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.akoshreyu.seiri.data.MediaItem
 import com.akoshreyu.seiri.data.MediaRepository
 import com.akoshreyu.seiri.data.TagCatalogEntry
+import com.akoshreyu.seiri.data.UserPreferences
+import com.akoshreyu.seiri.tags.search.ChipPolarity
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -43,31 +45,50 @@ data class TagsUiState(
     val loading: Boolean = true,
     val query: String = "",
     val sort: TagSort = TagSort.Count,
-    val chips: List<TagTile> = emptyList(),
     val tiles: List<TagTile> = emptyList(),
-    val selected: Set<TagKey> = emptySet(),
+    val selected: Map<TagKey, ChipPolarity> = emptyMap(),
+    val charactersCollapsed: Boolean = false,
+    val showCounts: Boolean = true,
+    val groupByCategory: Boolean = true,
+)
+
+private data class TagDisplayConfig(
+    val sort: TagSort,
+    val charactersCollapsed: Boolean,
+    val showCounts: Boolean,
+    val groupByCategory: Boolean,
 )
 
 class TagsViewModel(
     private val repository: MediaRepository,
+    private val preferences: UserPreferences? = null,
 ) : ViewModel() {
     private val catalog = MutableStateFlow<List<TagTile>>(emptyList())
     private val query = MutableStateFlow("")
     private val sort = MutableStateFlow(TagSort.Count)
-    private val selected = MutableStateFlow<Set<TagKey>>(emptySet())
+    private val selected = MutableStateFlow<Map<TagKey, ChipPolarity>>(emptyMap())
+    private val charactersCollapsed = MutableStateFlow(false)
+    private val showCounts = MutableStateFlow(true)
+    private val groupByCategory = MutableStateFlow(true)
     private val loading = MutableStateFlow(true)
     private var loadedOnce = false
 
-    val ui: StateFlow<TagsUiState> = combine(catalog, query, sort, selected, loading) { tags, text, order, chosen, busy ->
-        val view = TagDirectory.present(tags.map { it.toRef() }, text, order)
+    private val displayConfig = combine(sort, charactersCollapsed, showCounts, groupByCategory) { s, c, sc, g ->
+        TagDisplayConfig(s, c, sc, g)
+    }
+
+    val ui: StateFlow<TagsUiState> = combine(catalog, query, selected, displayConfig, loading) { tags, text, chosen, config, busy ->
+        val view = TagDirectory.present(tags.map { it.toRef() }, text, config.sort)
         val byKey = tags.associateBy { it.key }
         TagsUiState(
             loading = busy && !loadedOnce,
             query = text,
-            sort = order,
-            chips = view.chips.mapNotNull { byKey[TagKey(it.name, it.category)] },
+            sort = config.sort,
             tiles = view.tiles.mapNotNull { byKey[TagKey(it.name, it.category)] },
             selected = chosen,
+            charactersCollapsed = config.charactersCollapsed,
+            showCounts = config.showCounts,
+            groupByCategory = config.groupByCategory,
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), TagsUiState())
 
@@ -75,6 +96,28 @@ class TagsViewModel(
         viewModelScope.launch {
             // Viewer saves publish a new badge map. Reload without flashing the spinner.
             repository.tagBadges.drop(1).collect { refresh() }
+        }
+        if (preferences != null) {
+            viewModelScope.launch {
+                preferences.tagDefaultSort.collect { defaultSort ->
+                    if (!loadedOnce) {
+                        sort.value = if (defaultSort == "name") TagSort.Name else TagSort.Count
+                    }
+                }
+            }
+            viewModelScope.launch {
+                preferences.tagShowCounts.collect { showCounts.value = it }
+            }
+            viewModelScope.launch {
+                preferences.tagAutoCollapseCharacters.collect { autoCollapse ->
+                    if (!loadedOnce) {
+                        charactersCollapsed.value = autoCollapse
+                    }
+                }
+            }
+            viewModelScope.launch {
+                preferences.tagGroupByCategory.collect { groupByCategory.value = it }
+            }
         }
         refresh()
     }
@@ -96,22 +139,54 @@ class TagsViewModel(
         sort.value = if (sort.value == TagSort.Count) TagSort.Name else TagSort.Count
     }
 
+    fun toggleCharactersCollapsed() {
+        charactersCollapsed.value = !charactersCollapsed.value
+    }
+
+    /** Cycles polarity: Unselected -> Include (AND) -> Exclude (NOT) -> AnyOf (OR) -> Unselected. */
+    fun cycle(key: TagKey) {
+        val current = selected.value[key]
+        val updated = selected.value.toMutableMap()
+        when (current) {
+            null -> updated[key] = ChipPolarity.Include
+            ChipPolarity.Include -> updated[key] = ChipPolarity.Exclude
+            ChipPolarity.Exclude -> updated[key] = ChipPolarity.AnyOf
+            ChipPolarity.AnyOf -> updated.remove(key)
+        }
+        selected.value = updated
+    }
+
+    fun setPolarity(key: TagKey, polarity: ChipPolarity) {
+        val updated = selected.value.toMutableMap()
+        updated[key] = polarity
+        selected.value = updated
+    }
+
+    fun removeSelection(key: TagKey) {
+        val updated = selected.value.toMutableMap()
+        updated.remove(key)
+        selected.value = updated
+    }
+
     fun toggle(key: TagKey) {
-        selected.value = if (key in selected.value) selected.value - key else selected.value + key
+        cycle(key)
     }
 
     fun clearSelection() {
-        selected.value = emptySet()
+        selected.value = emptyMap()
     }
 
-    /** AND query for the current selection. Empty when nothing is selected. */
-    fun selectedQuery(): String = TagDirectory.andQuery(chosenRefs())
+    /** Query string for the current selection honoring polarities. Empty when nothing is selected. */
+    fun selectedQuery(): String {
+        val byKey = catalog.value.associateBy { it.key }
+        val mapped = selected.value.mapNotNull { (key, polarity) ->
+            byKey[key]?.toRef()?.let { it to polarity }
+        }.toMap()
+        return TagDirectory.buildQuery(mapped)
+    }
 
     fun queryFor(key: TagKey): String =
         catalog.value.firstOrNull { it.key == key }?.let { TagDirectory.andQuery(listOf(it.toRef())) }.orEmpty()
-
-    private fun chosenRefs(): List<TagRef> =
-        catalog.value.filter { it.key in selected.value }.map { it.toRef() }
 
     private fun TagCatalogEntry.toTile() = TagTile(
         name = name,
@@ -122,8 +197,8 @@ class TagsViewModel(
     )
 
     companion object {
-        fun factory(repository: MediaRepository): ViewModelProvider.Factory = viewModelFactory {
-            initializer { TagsViewModel(repository) }
+        fun factory(repository: MediaRepository, preferences: UserPreferences? = null): ViewModelProvider.Factory = viewModelFactory {
+            initializer { TagsViewModel(repository, preferences) }
         }
     }
 }

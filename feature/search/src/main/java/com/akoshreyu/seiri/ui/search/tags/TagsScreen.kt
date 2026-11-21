@@ -10,12 +10,8 @@
 package com.akoshreyu.seiri.ui.search.tags
 
 import android.view.HapticFeedbackConstants
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -23,12 +19,13 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
@@ -37,14 +34,19 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Numbers
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.SortByAlpha
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -57,6 +59,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -77,17 +82,12 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.akoshreyu.seiri.search.R
 import com.akoshreyu.seiri.tags.TagCategory
+import com.akoshreyu.seiri.tags.search.ChipPolarity
 import com.akoshreyu.seiri.ui.Lora
 import com.akoshreyu.seiri.ui.LocalSeiriGraph
-import com.akoshreyu.seiri.ui.MediaThumbnail
 import com.akoshreyu.seiri.ui.R as UiR
-import com.akoshreyu.seiri.ui.SeiriMotion
-import com.akoshreyu.seiri.ui.gridPlaceholderColor
 
-private val TileShape = RoundedCornerShape(16.dp)
 private val FieldShape = RoundedCornerShape(8.dp)
-private val ChipShape = RoundedCornerShape(8.dp)
-private val Short2 = tween<Float>(durationMillis = SeiriMotion.Short2, easing = SeiriMotion.Standard)
 
 private val TitleSmall = TextStyle(
     fontSize = 14.sp,
@@ -115,8 +115,8 @@ fun TagsScreen(
     onSelectionActiveChange: (Boolean) -> Unit = {},
     onOpenSettings: () -> Unit = {},
 ) {
-    val repository = LocalSeiriGraph.current.repository
-    val viewModel: TagsViewModel = viewModel(factory = TagsViewModel.factory(repository))
+    val graph = LocalSeiriGraph.current
+    val viewModel: TagsViewModel = viewModel(factory = TagsViewModel.factory(graph.repository, graph.preferences))
     val state by viewModel.ui.collectAsStateWithLifecycle()
     val selecting = state.selected.isNotEmpty()
     LaunchedEffect(selecting) { onSelectionActiveChange(selecting) }
@@ -131,8 +131,11 @@ fun TagsScreen(
         state = state,
         onQuery = viewModel::setQuery,
         onToggleSort = viewModel::toggleSort,
-        onToggle = viewModel::toggle,
+        onCycle = viewModel::cycle,
+        onSetPolarity = viewModel::setPolarity,
+        onRemoveSelection = viewModel::removeSelection,
         onClear = viewModel::clearSelection,
+        onToggleCharactersCollapsed = viewModel::toggleCharactersCollapsed,
         onOpen = { key ->
             val query = viewModel.queryFor(key)
             if (query.isNotEmpty()) onOpenSearch(query)
@@ -140,7 +143,7 @@ fun TagsScreen(
         onSearchSelection = {
             val query = viewModel.selectedQuery()
             if (query.isNotEmpty()) {
-                viewModel.clearSelection()
+                // Keep selections so returning back preserves terms!
                 onOpenSearch(query)
             }
         },
@@ -156,8 +159,11 @@ internal fun TagsContent(
     state: TagsUiState,
     onQuery: (String) -> Unit,
     onToggleSort: () -> Unit,
-    onToggle: (TagKey) -> Unit,
+    onCycle: (TagKey) -> Unit,
+    onSetPolarity: (TagKey, ChipPolarity) -> Unit,
+    onRemoveSelection: (TagKey) -> Unit,
     onClear: () -> Unit,
+    onToggleCharactersCollapsed: () -> Unit,
     onOpen: (TagKey) -> Unit,
     onSearchSelection: () -> Unit,
     modifier: Modifier = Modifier,
@@ -200,9 +206,13 @@ internal fun TagsContent(
                 onQuery = onQuery,
                 onToggleSort = onToggleSort,
             )
+            // Sticky Active Selection Bar: shown only when tags are selected, stays at top during scrolling
             if (selecting) {
-                SelectionRow(
-                    count = state.selected.size,
+                StickySelectionBar(
+                    selected = state.selected,
+                    tiles = state.tiles,
+                    onSetPolarity = onSetPolarity,
+                    onRemove = onRemoveSelection,
                     onSearch = onSearchSelection,
                     onClear = onClear,
                 )
@@ -219,11 +229,14 @@ internal fun TagsContent(
                     )
                 }
                 else -> TagGrid(
-                    chips = state.chips,
                     tiles = state.tiles,
                     selected = state.selected,
                     selecting = selecting,
-                    onToggle = onToggle,
+                    charactersCollapsed = state.charactersCollapsed,
+                    showCounts = state.showCounts,
+                    groupByCategory = state.groupByCategory,
+                    onToggleCharactersCollapsed = onToggleCharactersCollapsed,
+                    onCycle = onCycle,
                     onOpen = onOpen,
                     bottomContentPadding = bottomContentPadding,
                 )
@@ -288,52 +301,259 @@ private fun FilterRow(
         }
         IconButton(onClick = onToggleSort) {
             Icon(
-                imageVector = Icons.AutoMirrored.Filled.Sort,
+                imageVector = if (sort == TagSort.Count) Icons.Outlined.Numbers else Icons.Outlined.SortByAlpha,
                 contentDescription = stringResource(
                     if (sort == TagSort.Count) R.string.tags_sort_count else R.string.tags_sort_name,
                 ),
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                tint = MaterialTheme.colorScheme.primary,
             )
         }
     }
 }
 
 @Composable
-private fun SelectionRow(
-    count: Int,
+private fun StickySelectionBar(
+    selected: Map<TagKey, ChipPolarity>,
+    tiles: List<TagTile>,
+    onSetPolarity: (TagKey, ChipPolarity) -> Unit,
+    onRemove: (TagKey) -> Unit,
     onSearch: () -> Unit,
     onClear: () -> Unit,
+) {
+    val byKey = remember(tiles) { tiles.associateBy { it.key } }
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 4.dp),
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        tonalElevation = 2.dp,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 8.dp),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    text = pluralStringResource(UiR.plurals.selection_count, selected.size, selected.size),
+                    style = TitleSmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(onClick = onClear) {
+                        Text(stringResource(UiR.string.selection_clear), style = LabelMedium)
+                    }
+                    Spacer(Modifier.width(4.dp))
+                    TextButton(onClick = onSearch) {
+                        Icon(
+                            imageVector = Icons.Filled.Search,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text(stringResource(R.string.tags_search_selected), style = LabelMedium)
+                    }
+                }
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(start = 12.dp, end = 12.dp, top = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                selected.forEach { (key, polarity) ->
+                    val displayName = byKey[key]?.displayName ?: key.name
+                    SelectedChipWithMenu(
+                        key = key,
+                        displayName = displayName,
+                        polarity = polarity,
+                        onSetPolarity = { p -> onSetPolarity(key, p) },
+                        onRemove = { onRemove(key) },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SelectedChipWithMenu(
+    key: TagKey,
+    displayName: String,
+    polarity: ChipPolarity,
+    onSetPolarity: (ChipPolarity) -> Unit,
+    onRemove: () -> Unit,
+) {
+    var menuExpanded by remember { mutableStateOf(false) }
+
+    val (containerColor, contentColor, icon) = when (polarity) {
+        ChipPolarity.Include -> Triple(
+            MaterialTheme.colorScheme.secondaryContainer,
+            MaterialTheme.colorScheme.onSecondaryContainer,
+            Icons.Filled.Check,
+        )
+        ChipPolarity.Exclude -> Triple(
+            MaterialTheme.colorScheme.errorContainer,
+            MaterialTheme.colorScheme.onErrorContainer,
+            Icons.Filled.Close,
+        )
+        ChipPolarity.AnyOf -> Triple(
+            MaterialTheme.colorScheme.tertiaryContainer,
+            MaterialTheme.colorScheme.onTertiaryContainer,
+            null,
+        )
+    }
+
+    Box {
+        Surface(
+            shape = RoundedCornerShape(8.dp),
+            color = containerColor,
+            modifier = Modifier
+                .clip(RoundedCornerShape(8.dp))
+                .clickable { menuExpanded = true },
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                if (icon != null) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        modifier = Modifier.size(14.dp),
+                        tint = contentColor,
+                    )
+                } else {
+                    Text(
+                        text = "~",
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 14.sp,
+                        color = contentColor,
+                    )
+                }
+                Text(
+                    text = displayName,
+                    style = LabelMedium.copy(fontWeight = FontWeight.Medium),
+                    color = contentColor,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.widthIn(max = 140.dp),
+                )
+            }
+        }
+
+        DropdownMenu(
+            expanded = menuExpanded,
+            onDismissRequest = { menuExpanded = false },
+        ) {
+            DropdownMenuItem(
+                text = { Text("Include (AND)") },
+                leadingIcon = {
+                    Icon(Icons.Filled.Check, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                },
+                onClick = {
+                    onSetPolarity(ChipPolarity.Include)
+                    menuExpanded = false
+                },
+            )
+            DropdownMenuItem(
+                text = { Text("Exclude (NOT)") },
+                leadingIcon = {
+                    Icon(Icons.Filled.Close, contentDescription = null, tint = MaterialTheme.colorScheme.error)
+                },
+                onClick = {
+                    onSetPolarity(ChipPolarity.Exclude)
+                    menuExpanded = false
+                },
+            )
+            DropdownMenuItem(
+                text = { Text("Any of (OR)") },
+                leadingIcon = {
+                    Text("~", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = MaterialTheme.colorScheme.tertiary)
+                },
+                onClick = {
+                    onSetPolarity(ChipPolarity.AnyOf)
+                    menuExpanded = false
+                },
+            )
+            DropdownMenuItem(
+                text = { Text("Remove") },
+                leadingIcon = {
+                    Icon(Icons.Outlined.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                },
+                onClick = {
+                    onRemove()
+                    menuExpanded = false
+                },
+            )
+        }
+    }
+}
+
+@Composable
+private fun CategoryHeader(
+    title: String,
+    count: Int,
+    collapsible: Boolean = false,
+    collapsed: Boolean = false,
+    onToggleCollapse: () -> Unit = {},
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp),
+            .padding(top = 12.dp, bottom = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
     ) {
         Text(
-            text = pluralStringResource(UiR.plurals.selection_count, count, count),
-            style = TitleSmall,
-            modifier = Modifier.weight(1f),
+            text = "$title ($count)",
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.primary,
+            letterSpacing = 0.5.sp,
         )
-        TextButton(onClick = onClear) {
-            Text(stringResource(UiR.string.selection_clear), style = LabelMedium)
-        }
-        TextButton(onClick = onSearch) {
-            Text(stringResource(R.string.tags_search_selected), style = LabelMedium)
+        if (collapsible) {
+            IconButton(
+                onClick = onToggleCollapse,
+                modifier = Modifier.size(28.dp),
+            ) {
+                Icon(
+                    imageVector = if (collapsed) Icons.Filled.KeyboardArrowDown else Icons.Filled.KeyboardArrowUp,
+                    contentDescription = if (collapsed) "Expand" else "Collapse",
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
         }
     }
 }
 
 @Composable
 private fun TagGrid(
-    chips: List<TagTile>,
     tiles: List<TagTile>,
-    selected: Set<TagKey>,
+    selected: Map<TagKey, ChipPolarity>,
     selecting: Boolean,
-    onToggle: (TagKey) -> Unit,
+    charactersCollapsed: Boolean,
+    showCounts: Boolean,
+    groupByCategory: Boolean,
+    onToggleCharactersCollapsed: () -> Unit,
+    onCycle: (TagKey) -> Unit,
     onOpen: (TagKey) -> Unit,
     bottomContentPadding: Dp,
 ) {
+    val ratingTags = remember(tiles) { tiles.filter { it.category == TagCategory.RATING } }
+    val characterTags = remember(tiles) { tiles.filter { it.category == TagCategory.CHARACTER } }
+    val generalTags = remember(tiles) { tiles.filter { it.category != TagCategory.RATING && it.category != TagCategory.CHARACTER } }
+
     LazyVerticalGrid(
         columns = GridCells.Adaptive(minSize = 130.dp),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 16.dp + bottomContentPadding),
@@ -341,54 +561,100 @@ private fun TagGrid(
         verticalArrangement = Arrangement.spacedBy(8.dp),
         modifier = Modifier.fillMaxSize(),
     ) {
-        if (chips.isNotEmpty()) {
-            item(span = { GridItemSpan(maxLineSpan) }, contentType = "chips") {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState())
-                        .padding(bottom = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    chips.forEach { tag ->
-                        FilterChip(
-                            selected = tag.key in selected,
-                            onClick = { onToggle(tag.key) },
-                            label = {
-                                Text(
-                                    tag.displayName,
-                                    style = LabelMedium,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.widthIn(max = 160.dp),
-                                )
+        if (!groupByCategory) {
+            items(
+                count = tiles.size,
+                key = { tiles[it].key.let { k -> "${k.category}:${k.name}" } },
+                contentType = { "chip" },
+            ) { index ->
+                val tag = tiles[index]
+                TagChipItem(
+                    tag = tag,
+                    polarity = selected[tag.key],
+                    showCount = showCounts,
+                    onClick = {
+                        if (selecting) onCycle(tag.key) else onOpen(tag.key)
+                    },
+                    onLongClick = { onCycle(tag.key) },
+                )
+            }
+        } else {
+            // 1. Rating Category
+            if (ratingTags.isNotEmpty()) {
+                item(span = { GridItemSpan(maxLineSpan) }, key = "header_rating") {
+                    CategoryHeader(title = "RATING", count = ratingTags.size)
+                }
+                items(
+                    count = ratingTags.size,
+                    key = { ratingTags[it].key.let { k -> "${k.category}:${k.name}" } },
+                    contentType = { "chip" },
+                ) { index ->
+                    val tag = ratingTags[index]
+                    TagChipItem(
+                        tag = tag,
+                        polarity = selected[tag.key],
+                        showCount = showCounts,
+                        onClick = {
+                            if (selecting) onCycle(tag.key) else onOpen(tag.key)
+                        },
+                        onLongClick = { onCycle(tag.key) },
+                    )
+                }
+            }
+
+            // 2. Characters Category (Collapsible)
+            if (characterTags.isNotEmpty()) {
+                item(span = { GridItemSpan(maxLineSpan) }, key = "header_characters") {
+                    CategoryHeader(
+                        title = "CHARACTERS",
+                        count = characterTags.size,
+                        collapsible = true,
+                        collapsed = charactersCollapsed,
+                        onToggleCollapse = onToggleCharactersCollapsed,
+                    )
+                }
+                if (!charactersCollapsed) {
+                    items(
+                        count = characterTags.size,
+                        key = { characterTags[it].key.let { k -> "${k.category}:${k.name}" } },
+                        contentType = { "chip" },
+                    ) { index ->
+                        val tag = characterTags[index]
+                        TagChipItem(
+                            tag = tag,
+                            polarity = selected[tag.key],
+                            showCount = showCounts,
+                            onClick = {
+                                if (selecting) onCycle(tag.key) else onOpen(tag.key)
                             },
-                            shape = ChipShape,
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
-                                selectedLabelColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                                containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                                labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                            ),
+                            onLongClick = { onCycle(tag.key) },
                         )
                     }
                 }
             }
-        }
-        items(
-            count = tiles.size,
-            key = { tiles[it].key.let { key -> "${key.category}:${key.name}" } },
-            contentType = { "chip" },
-        ) { index ->
-            val tag = tiles[index]
-            TagChipItem(
-                tag = tag,
-                selected = tag.key in selected,
-                onClick = {
-                    if (selecting) onToggle(tag.key) else onOpen(tag.key)
-                },
-                onLongClick = { onToggle(tag.key) },
-            )
+
+            // 3. General Tags Category
+            if (generalTags.isNotEmpty()) {
+                item(span = { GridItemSpan(maxLineSpan) }, key = "header_general") {
+                    CategoryHeader(title = "TAGS", count = generalTags.size)
+                }
+                items(
+                    count = generalTags.size,
+                    key = { generalTags[it].key.let { k -> "${k.category}:${k.name}" } },
+                    contentType = { "chip" },
+                ) { index ->
+                    val tag = generalTags[index]
+                    TagChipItem(
+                        tag = tag,
+                        polarity = selected[tag.key],
+                        showCount = showCounts,
+                        onClick = {
+                            if (selecting) onCycle(tag.key) else onOpen(tag.key)
+                        },
+                        onLongClick = { onCycle(tag.key) },
+                    )
+                }
+            }
         }
     }
 }
@@ -396,17 +662,42 @@ private fun TagGrid(
 @Composable
 private fun TagChipItem(
     tag: TagTile,
-    selected: Boolean,
+    polarity: ChipPolarity?,
+    showCount: Boolean,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val view = LocalView.current
+    val isSelected = polarity != null
+    val (containerColor, contentColor, icon) = when (polarity) {
+        ChipPolarity.Include -> Triple(
+            MaterialTheme.colorScheme.secondaryContainer,
+            MaterialTheme.colorScheme.onSecondaryContainer,
+            Icons.Filled.Check,
+        )
+        ChipPolarity.Exclude -> Triple(
+            MaterialTheme.colorScheme.errorContainer,
+            MaterialTheme.colorScheme.onErrorContainer,
+            Icons.Filled.Close,
+        )
+        ChipPolarity.AnyOf -> Triple(
+            MaterialTheme.colorScheme.tertiaryContainer,
+            MaterialTheme.colorScheme.onTertiaryContainer,
+            null,
+        )
+        null -> Triple(
+            MaterialTheme.colorScheme.surfaceContainerLow,
+            MaterialTheme.colorScheme.onSurface,
+            null,
+        )
+    }
+
     Surface(
         modifier = modifier
             .fillMaxWidth()
             .height(38.dp)
-            .semantics { this.selected = selected }
+            .semantics { this.selected = isSelected }
             .combinedClickable(
                 onClick = onClick,
                 onLongClick = {
@@ -415,11 +706,7 @@ private fun TagChipItem(
                 },
             ),
         shape = RoundedCornerShape(10.dp),
-        color = if (selected) {
-            MaterialTheme.colorScheme.secondaryContainer
-        } else {
-            MaterialTheme.colorScheme.surfaceContainerLow
-        },
+        color = containerColor,
     ) {
         Row(
             modifier = Modifier
@@ -428,38 +715,43 @@ private fun TagChipItem(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            if (selected) {
-                Icon(
-                    imageVector = Icons.Filled.Check,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                    modifier = Modifier
-                        .size(16.dp)
-                        .padding(end = 4.dp),
+            Row(
+                modifier = Modifier.weight(1f, fill = false),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (icon != null) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = contentColor,
+                        modifier = Modifier
+                            .size(16.dp)
+                            .padding(end = 4.dp),
+                    )
+                } else if (polarity == ChipPolarity.AnyOf) {
+                    Text(
+                        text = "~ ",
+                        fontWeight = FontWeight.Bold,
+                        color = contentColor,
+                        fontSize = 14.sp,
+                    )
+                }
+                Text(
+                    text = tag.displayName,
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
+                    color = contentColor,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
-            Text(
-                text = tag.displayName,
-                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
-                color = if (selected) {
-                    MaterialTheme.colorScheme.onSecondaryContainer
-                } else {
-                    MaterialTheme.colorScheme.onSurface
-                },
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f, fill = false),
-            )
-            androidx.compose.foundation.layout.Spacer(Modifier.size(4.dp))
-            Text(
-                text = tag.count.toString(),
-                style = MaterialTheme.typography.labelSmall,
-                color = if (selected) {
-                    MaterialTheme.colorScheme.onSecondaryContainer
-                } else {
-                    MaterialTheme.colorScheme.onSurfaceVariant
-                },
-            )
+            if (showCount) {
+                Spacer(Modifier.size(4.dp))
+                Text(
+                    text = tag.count.toString(),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (isSelected) contentColor else MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
         }
     }
 }
