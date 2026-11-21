@@ -684,6 +684,7 @@ fun ViewerContent(
         }
     }
 
+    var exitStartPose by remember { mutableStateOf<DismissPose?>(null) }
     var exitTargetPose by remember { mutableStateOf<DismissPose?>(null) }
     var isExiting by remember { mutableStateOf(false) }
     val exitProgress = remember { Animatable(0f) }
@@ -707,11 +708,12 @@ fun ViewerContent(
         }
     }
 
-    fun performDismiss() {
+    fun performDismiss(fromPose: DismissPose? = null) {
         if (isExiting) return
-        isExiting = true
         val currentItem = items.getOrNull(pagerState.currentPage) ?: pageItem
         exitTargetPose = calculateTargetPose(currentItem)
+        exitStartPose = (fromPose ?: dismissPose).copy(alpha = 1f)
+        isExiting = true
         scope.launch {
             exitProgress.animateTo(
                 targetValue = 1f,
@@ -725,6 +727,7 @@ fun ViewerContent(
         try {
             val currentItem = items.getOrNull(pagerState.currentPage) ?: pageItem
             exitTargetPose = calculateTargetPose(currentItem)
+            exitStartPose = DismissPoseRest
             isPredictiveActive = true
             progressFlow.collect { backEvent ->
                 predictiveProgress = backEvent.progress
@@ -778,28 +781,30 @@ fun ViewerContent(
 
     if (isExiting && exitTargetPose != null) {
         val p = exitProgress.value
-        val startPose = dismissLayerPose(dismissPose, placeAtDragPose = false)
+        val startPose = exitStartPose ?: dismissLayerPose(dismissPose, placeAtDragPose = false)
         activePose = lerpPose(startPose, exitTargetPose!!, p)
-        activeBgAlpha = (1f - p) * dismissPose.alpha
-        activeChromeAlpha = (1f - p) * dismissPose.chrome
+        val initialBgAlpha = exitStartPose?.alpha ?: dismissPose.alpha
+        activeBgAlpha = (1f - p) * initialBgAlpha
+        val initialChrome = exitStartPose?.chrome ?: dismissPose.chrome
+        activeChromeAlpha = (1f - p) * initialChrome
         activeClipFraction = p
         activeTargetCropW = if (exitTargetPose!!.cropWidth > 0f) exitTargetPose!!.cropWidth else screenWidthPx
         activeTargetCropH = if (exitTargetPose!!.cropHeight > 0f) exitTargetPose!!.cropHeight else screenHeightPx
     } else if (isPredictiveActive && exitTargetPose != null) {
         val p = predictiveProgress
-        val startPose = dismissLayerPose(dismissPose, placeAtDragPose = false)
+        val startPose = DismissPoseRest
         activePose = lerpPose(startPose, exitTargetPose!!, p)
-        activeBgAlpha = (1f - p) * dismissPose.alpha
-        activeChromeAlpha = (1f - (p * 3f)).coerceIn(0f, 1f) * dismissPose.chrome
+        activeBgAlpha = (1f - p)
+        activeChromeAlpha = (1f - (p * 3f)).coerceIn(0f, 1f)
         activeClipFraction = p
         activeTargetCropW = if (exitTargetPose!!.cropWidth > 0f) exitTargetPose!!.cropWidth else screenWidthPx
         activeTargetCropH = if (exitTargetPose!!.cropHeight > 0f) exitTargetPose!!.cropHeight else screenHeightPx
     } else if (predictiveProgress > 0f && exitTargetPose != null) {
         val p = predictiveProgress
-        val startPose = dismissLayerPose(dismissPose, placeAtDragPose = false)
+        val startPose = DismissPoseRest
         activePose = lerpPose(startPose, exitTargetPose!!, p)
-        activeBgAlpha = (1f - p) * dismissPose.alpha
-        activeChromeAlpha = (1f - (p * 3f)).coerceIn(0f, 1f) * dismissPose.chrome
+        activeBgAlpha = (1f - p)
+        activeChromeAlpha = (1f - (p * 3f)).coerceIn(0f, 1f)
         activeClipFraction = p
         activeTargetCropW = if (exitTargetPose!!.cropWidth > 0f) exitTargetPose!!.cropWidth else screenWidthPx
         activeTargetCropH = if (exitTargetPose!!.cropHeight > 0f) exitTargetPose!!.cropHeight else screenHeightPx
@@ -832,7 +837,7 @@ fun ViewerContent(
         showChrome = showChrome,
         chromeAlpha = activeChromeAlpha,
         snackbarHostState = snackbarHostState,
-        onBack = ::performDismiss,
+        onBack = { performDismiss() },
         modifier = modifier,
     ) { _ ->
         Box(
@@ -850,10 +855,10 @@ fun ViewerContent(
                     openInfo = onOpenInfo,
                     onPose = { dismissPose = it },
                     onDragActive = { dismissing = it },
-                    onClose = ::performDismiss,
+                    onClose = { finalPose -> performDismiss(finalPose) },
                 ),
         ) {
-            val bakePose = isExiting || isPredictiveActive
+            val bakePose = isExiting || isPredictiveActive || dismissing
             CompositionLocalProvider(
                 LocalViewerUserZoom provides { reported -> userZoom = reported },
                 LocalDismissPose provides activePose,
@@ -877,7 +882,8 @@ fun ViewerContent(
                                     scaleY = activePose.scale
                                     translationX = activePose.translationX
                                     translationY = activePose.translationY + infoOffsetY
-                                    alpha = activePose.alpha
+                                    rotationZ = activePose.rotationZ
+                                    alpha = 1f
                                     transformOrigin = TransformOrigin(activePose.pivotFractionX, activePose.pivotFractionY)
                                     if (hasCrop) {
                                         clip = true

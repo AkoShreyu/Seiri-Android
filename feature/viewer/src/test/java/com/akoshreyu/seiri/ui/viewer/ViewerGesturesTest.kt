@@ -249,6 +249,7 @@ class ViewerGesturesTest {
             scale = 0.8f,
             alpha = 0.5f,
             chrome = 0.2f,
+            rotationZ = 30f,
             cropWidth = 1080f,
             cropHeight = 2400f,
         )
@@ -258,6 +259,7 @@ class ViewerGesturesTest {
             scale = 0.4f,
             alpha = 1f,
             chrome = 0f,
+            rotationZ = 0f,
             cropWidth = 600f,
             cropHeight = 600f,
         )
@@ -267,6 +269,7 @@ class ViewerGesturesTest {
         assertEquals(0.6f, mid.scale, 1e-4f)
         assertEquals(0.75f, mid.alpha, 1e-4f)
         assertEquals(0.1f, mid.chrome, 1e-4f)
+        assertEquals(15f, mid.rotationZ, 1e-4f)
         assertEquals(840f, mid.cropWidth, 1e-4f)
         assertEquals(1500f, mid.cropHeight, 1e-4f)
     }

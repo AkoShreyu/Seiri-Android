@@ -43,6 +43,7 @@ internal data class DismissPose(
     val scale: Float = 1f,
     val alpha: Float = 1f,
     val chrome: Float = 1f,
+    val rotationZ: Float = 0f,
     val pivotFractionX: Float = 0.5f,
     val pivotFractionY: Float = 0.5f,
     val cropWidth: Float = 0f,
@@ -74,7 +75,7 @@ internal fun Modifier.filmstripGesture(
     openInfo: (() -> Unit)?,
     onPose: (DismissPose) -> Unit,
     onDragActive: (Boolean) -> Unit,
-    onClose: () -> Unit,
+    onClose: (DismissPose) -> Unit,
 ): Modifier {
     val enabledSink = rememberUpdatedState(enabled)
     val view = LocalView.current
@@ -107,7 +108,9 @@ internal fun Modifier.filmstripGesture(
             var dy = 0f
             var initialPinchDistance = 0f
             var initialPinchCenter = Offset.Zero
+            var initialPinchAngle = 0f
             var currentPinchScale = 1f
+            var currentPinchRotation = 0f
             var pose = DismissPoseRest
             var closing = false
             try {
@@ -128,10 +131,12 @@ internal fun Modifier.filmstripGesture(
                             val p2 = pressedList[1].position
                             val dist = hypot(p1.x - p2.x, p1.y - p2.y)
                             val center = Offset((p1.x + p2.x) / 2f, (p1.y + p2.y) / 2f)
+                            val angle = Math.toDegrees(kotlin.math.atan2((p2.y - p1.y).toDouble(), (p2.x - p1.x).toDouble())).toFloat()
                             if (mode == MODE_NONE) {
                                 if (initialPinchDistance <= 0f) {
                                     initialPinchDistance = dist
                                     initialPinchCenter = center
+                                    initialPinchAngle = angle
                                 } else {
                                     val ratio = dist / initialPinchDistance
                                     if (ratio < 0.96f) {
@@ -150,6 +155,11 @@ internal fun Modifier.filmstripGesture(
                             if (mode == MODE_PINCH && initialPinchDistance > 0f) {
                                 pressedList.forEach { it.consume() }
                                 currentPinchScale = (dist / initialPinchDistance).coerceIn(0.5f, 1f)
+                                var deltaAngle = angle - initialPinchAngle
+                                while (deltaAngle > 180f) deltaAngle -= 360f
+                                while (deltaAngle < -180f) deltaAngle += 360f
+                                currentPinchRotation = deltaAngle
+
                                 val screenW = view.width.toFloat().coerceAtLeast(1f)
                                 val screenH = screenHeightPx.coerceAtLeast(1f)
                                 val pinchDx = (center.x - initialPinchCenter.x) + (1f - currentPinchScale) * (initialPinchCenter.x - screenW / 2f)
@@ -162,6 +172,7 @@ internal fun Modifier.filmstripGesture(
                                     scale = currentPinchScale,
                                     alpha = bgAlpha,
                                     chrome = chromeAlpha,
+                                    rotationZ = currentPinchRotation,
                                     pivotFractionX = 0.5f,
                                     pivotFractionY = 0.5f,
                                 )
@@ -218,7 +229,7 @@ internal fun Modifier.filmstripGesture(
                             // Shared shrink starts here. Restoring fit first flashes the full photo,
                             // and throwing it off screen plays a second exit before that shrink.
                             closing = true
-                            closeSink.value()
+                            closeSink.value(start)
                         } else {
                             scope.launch {
                                 settleDismiss(start, settle, poseSink.value)
@@ -227,9 +238,9 @@ internal fun Modifier.filmstripGesture(
                         }
                     }
                     MODE_PINCH -> {
-                        if (currentPinchScale < 0.92f) {
+                        if (currentPinchScale < 0.90f) {
                             closing = true
-                            closeSink.value()
+                            closeSink.value(pose)
                         } else {
                             val start = pose
                             scope.launch {
@@ -289,6 +300,7 @@ private suspend fun settleDismiss(
                 scale = dismissSpatial(progress, start.scale, settle.scale, easing),
                 alpha = dismissLinear(progress, start.alpha, settle.alpha),
                 chrome = dismissLinear(progress, start.chrome, settle.chrome),
+                rotationZ = dismissLinear(progress, start.rotationZ, 0f),
                 pivotFractionX = start.pivotFractionX,
                 pivotFractionY = start.pivotFractionY,
                 cropWidth = start.cropWidth,
