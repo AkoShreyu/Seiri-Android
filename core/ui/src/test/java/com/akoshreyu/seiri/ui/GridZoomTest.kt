@@ -122,4 +122,30 @@ class GridZoomTest {
         val span = pointerSpan(listOf(0f to 0f, 10f to 0f))
         assertEquals(10f, span, 1e-3f)
     }
+
+    @Test
+    fun anchoredCellRectPinsAnchorAndTransitionsFluidly() {
+        val sAnchor = GridRect(left = 0f, top = 200f, width = 350f, height = 350f)
+        val dAnchor = GridRect(left = 0f, top = 100f, width = 210f, height = 210f)
+        val vpY = 150f
+
+        // Progress 0: anchor matches anchorViewportY and source width/height
+        val at0 = anchoredCellRect(sAnchor, dAnchor, sAnchor, dAnchor, progress = 0f, anchorViewportY = vpY)
+        assertEquals(0f, at0.left, 1e-3f)
+        assertEquals(vpY, at0.top, 1e-3f)
+        assertEquals(350f, at0.width, 1e-3f)
+        assertEquals(350f, at0.height, 1e-3f)
+
+        // Progress 1: anchor still pinned at anchorViewportY and dest width/height
+        val at1 = anchoredCellRect(sAnchor, dAnchor, sAnchor, dAnchor, progress = 1f, anchorViewportY = vpY)
+        assertEquals(0f, at1.left, 1e-3f)
+        assertEquals(vpY, at1.top, 1e-3f)
+        assertEquals(210f, at1.width, 1e-3f)
+        assertEquals(210f, at1.height, 1e-3f)
+
+        // Midpoint
+        val atMid = anchoredCellRect(sAnchor, dAnchor, sAnchor, dAnchor, progress = 0.5f, anchorViewportY = vpY)
+        assertEquals(vpY, atMid.top, 1e-3f)
+        assertEquals(280f, atMid.width, 1e-3f)
+    }
 }

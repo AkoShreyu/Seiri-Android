@@ -9,6 +9,7 @@
 
 package com.akoshreyu.seiri.ui
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -22,9 +23,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import com.akoshreyu.seiri.data.MediaItem
 import kotlin.math.roundToInt
 
 /**
@@ -215,3 +218,29 @@ fun GridMorphOverlay(
         }
     }
 }
+
+/**
+ * Lightweight, zero-side-effect thumbnail cell specifically designed for [GridMorphOverlay].
+ * Reuses Coil's memory-cached image without creating duplicate shared transitions
+ * or viewer bridge coordinates.
+ */
+@Composable
+fun MorphThumbnailCell(
+    item: MediaItem?,
+    modifier: Modifier = Modifier,
+) {
+    if (item == null) {
+        Box(
+            modifier = modifier
+                .fillMaxSize()
+                .background(gridPlaceholderColor()),
+        )
+        return
+    }
+    MediaThumbnail(
+        item = item,
+        modifier = modifier.fillMaxSize(),
+        contentScale = ContentScale.Crop,
+    )
+}
+

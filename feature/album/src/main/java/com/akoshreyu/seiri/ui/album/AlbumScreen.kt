@@ -77,6 +77,7 @@ import androidx.compose.ui.text.font.FontWeight
 import com.akoshreyu.seiri.ui.ClipboardCopy
 import com.akoshreyu.seiri.ui.GalleryLayoutMode
 import com.akoshreyu.seiri.ui.GridMorphOverlay
+import com.akoshreyu.seiri.ui.MorphThumbnailCell
 import com.akoshreyu.seiri.ui.LocalGalleryViewerBridge
 import com.akoshreyu.seiri.ui.Lora
 import com.akoshreyu.seiri.ui.gridLevelNeighbour
@@ -1025,6 +1026,12 @@ private fun AlbumPagesGrid(
     val currentOnLevel by rememberUpdatedState(onLevel)
     val currentOnOpenItem by rememberUpdatedState(onOpenItem)
     val currentGeometry by rememberUpdatedState(geometry)
+    val currentActiveGridMode by rememberUpdatedState(activeGridMode)
+    val currentGeometryFor by rememberUpdatedState(::geometryFor)
+    val currentZoomedInLayout by rememberUpdatedState(zoomedInLayout)
+    val currentItemCount by rememberUpdatedState(pages.itemCount)
+    val currentItemSnapshot by rememberUpdatedState(pages.itemSnapshotList)
+    val currentSpansFor by rememberUpdatedState(::spansFor)
     val gridState5 = rememberPagingRevealState(
         revealItemId = if (currentMode == GalleryLayoutMode.COMPACT_GRID) revealItemId else null,
         pages = pages,
@@ -1211,6 +1218,8 @@ private fun AlbumPagesGrid(
             }
         }
     }
+
+    val currentSnapshotActiveGrid by rememberUpdatedState(::snapshotActiveGrid)
 
     fun contentScrollY(): Float {
         val mode = activeGridMode
@@ -1449,20 +1458,44 @@ private fun AlbumPagesGrid(
                             isMorphing = true
                             indicatorVisible = true
                             lastSpan = span
-                            currentZoom = 1f
+                            currentZoom = if (startSpan > 0f) span / startSpan else 1f
                             startCentroid = gestureCentroid
                             morphPanOffset = Offset.Zero
-                            morphRubberScale = 1f
 
-                            currentSourceMode = activeGridMode
+                            currentSourceMode = currentActiveGridMode
                             morphSourceMode = currentSourceMode
-                            val snapshot = snapshotActiveGrid(currentSourceMode, gestureCentroid)
+
+                            val towardLarger = span >= startSpan
+                            val targetLevel = gridLevelNeighbour(currentSourceMode.toZoomLevel(), towardLarger)
+                            val targetLayout = targetLevel?.toLayoutMode(currentZoomedInLayout)
+                            currentTargetMode = targetLayout
+                            morphDestMode = targetLayout
+
+                            val snapshot = currentSnapshotActiveGrid(currentSourceMode, gestureCentroid)
                             morphAnchorIndex = snapshot.anchorMediaIndex
                             morphAnchorViewportY = snapshot.anchorViewportY
                             morphVisibleIndices = snapshot.visibleMediaIndices
                             morphSourceScrollY = snapshot.scrollY
-                            activeSourceGeom = geometryFor(currentSourceMode)
+
+                            activeSourceGeom = currentGeometryFor(currentSourceMode)
                             morphSourceGeometry = activeSourceGeom
+
+                            if (targetLayout != null) {
+                                activeDestGeom = currentGeometryFor(targetLayout)
+                                morphDestGeometry = activeDestGeom
+                                val p = if (towardLarger) {
+                                    ((currentZoom - 1f) / 0.5f).coerceIn(0f, 1f)
+                                } else {
+                                    ((1f - currentZoom) / 0.4f).coerceIn(0f, 1f)
+                                }
+                                morphGestureProgress = p
+                                morphRubberScale = 1f
+                            } else {
+                                activeDestGeom = null
+                                morphDestGeometry = null
+                                morphGestureProgress = 0f
+                                morphRubberScale = gridRubberBand(currentZoom)
+                            }
                         }
                     } else if (lastSpan > 0f && span > 0f) {
                         currentZoom *= span / lastSpan
@@ -1471,13 +1504,13 @@ private fun AlbumPagesGrid(
 
                         val towardLarger = currentZoom >= 1f
                         val targetLevel = gridLevelNeighbour(currentSourceMode.toZoomLevel(), towardLarger)
-                        val targetLayout = targetLevel?.toLayoutMode(zoomedInLayout)
+                        val targetLayout = targetLevel?.toLayoutMode(currentZoomedInLayout)
 
                         if (targetLayout != currentTargetMode) {
                             currentTargetMode = targetLayout
                             morphDestMode = targetLayout
                             if (targetLayout != null) {
-                                activeDestGeom = geometryFor(targetLayout)
+                                activeDestGeom = currentGeometryFor(targetLayout)
                                 morphDestGeometry = activeDestGeom
                             } else {
                                 activeDestGeom = null
@@ -1557,7 +1590,7 @@ private fun AlbumPagesGrid(
                             )
                             view.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
 
-                            val destGeom = activeDestGeom ?: geometryFor(targetMode)
+                            val destGeom = activeDestGeom ?: currentGeometryFor(targetMode)
                             val anchorSlot = destGeom.mediaSlot.getOrElse(morphAnchorIndex) { morphAnchorIndex }
                             val targetScrollOffset = scrollOffsetForViewportTop(morphAnchorViewportY + morphPanOffset.y)
 
@@ -1850,17 +1883,17 @@ private fun AlbumPagesGrid(
                 rubberScale = { morphRubberScale },
                 viewportWidthPx = viewportWidth,
                 viewportHeightPx = viewportHeight,
-                count = pages.itemCount,
-                spans = spansFor(morphSourceMode),
+                count = currentItemCount,
+                spans = currentSpansFor(morphSourceMode),
                 sourceCornerDp = if (morphSourceMode == GalleryLayoutMode.MASONRY_GRID) 12f else 0f,
                 destCornerDp = if (morphDestMode == GalleryLayoutMode.MASONRY_GRID) 12f else 0f,
                 headerPx = headerPx,
                 headerContent = { secIndex ->
-                    val morphSpans = spansFor(morphSourceMode)
+                    val morphSpans = currentSpansFor(morphSourceMode)
                     if (secIndex in morphSpans.indices) {
                         SectionHeaderSlot(
                             span = morphSpans[secIndex],
-                            snapshot = snapshot,
+                            snapshot = currentItemSnapshot,
                             today = today,
                             grain = headerGrain,
                             selection = selection,
@@ -1869,18 +1902,9 @@ private fun AlbumPagesGrid(
                     }
                 },
                 cell = { mediaIndex ->
-                    val item = snapshot.getOrNull(mediaIndex) ?: pages.peek(mediaIndex)
-                    PagingCell(
+                    val item = currentItemSnapshot.getOrNull(mediaIndex) ?: pages.peek(mediaIndex)
+                    MorphThumbnailCell(
                         item = item,
-                        index = mediaIndex,
-                        badges = badges,
-                        selection = selection,
-                        onOpenItem = onOpenItem,
-                        onToggleItem = onToggleItem,
-                        onLongPressItem = null,
-                        square = false,
-                        showUntagged = showUntagged,
-                        showCountBadges = showCountBadges,
                     )
                 },
             )
