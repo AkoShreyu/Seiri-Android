@@ -147,6 +147,7 @@ import com.akoshreyu.seiri.album.R
 import com.akoshreyu.seiri.data.AlbumSources
 import com.akoshreyu.seiri.data.AlbumTitle
 import com.akoshreyu.seiri.data.FileSize
+import com.akoshreyu.seiri.data.FolderRules
 import com.akoshreyu.seiri.data.ItemActionController
 import com.akoshreyu.seiri.data.ItemSelection
 import com.akoshreyu.seiri.data.LibraryBrowse
@@ -166,6 +167,7 @@ import com.akoshreyu.seiri.ui.GridSlot
 import com.akoshreyu.seiri.ui.SectionGeometry
 import com.akoshreyu.seiri.ui.SectionGrain
 import com.akoshreyu.seiri.ui.SectionSpan
+import com.akoshreyu.seiri.ui.sectionSpansFromTimes
 import com.akoshreyu.seiri.ui.activeSectionIndex
 import com.akoshreyu.seiri.ui.cellAt
 import com.akoshreyu.seiri.ui.cellMediaAt
@@ -241,8 +243,8 @@ data class AlbumHeaderState(
 )
 
 internal fun albumHeader(key: String, browse: LibraryBrowse): AlbumHeaderState {
-    val path = AlbumSources.folderPath(key)
-    val album = path?.let { folder -> browse.albums.find { it.path == folder } }
+    val path = AlbumSources.folderPath(key) ?: FolderRules.normalizeFolderPath(key).takeIf { it.startsWith("/") }
+    val album = browse.albums.find { it.path == path || it.path == key }
     val title = when {
         key == AlbumSources.ALL -> AlbumTitle.All
         key == AlbumSources.FAVORITES -> AlbumTitle.Favorites
@@ -597,9 +599,10 @@ private fun AlbumBrowseContent(
 ) {
     ClearSelectionOnBack(selection.active, onClearSelection)
     val cover = header.cover
-    val waiting = header.loading && header.fileCount == 0 && pages.itemCount == 0
-    val empty = !waiting && header.fileCount == 0 && pages.itemCount == 0 && pages.loadState.refresh !is LoadState.Loading
-    if (!selection.active && cover == null && pages.itemCount == 0 && (waiting || empty || pages.loadState.refresh is LoadState.Loading)) {
+    val hasContent = header.fileCount > 0 || pages.itemCount > 0 || cover != null
+    val waiting = header.loading && !hasContent
+    val empty = !waiting && !hasContent && pages.loadState.refresh !is LoadState.Loading
+    if (!selection.active && !hasContent && (waiting || empty || pages.loadState.refresh is LoadState.Loading)) {
         val loadingDescription = stringResource(UiR.string.loading)
         Scaffold(
             modifier = Modifier.fillMaxSize(),
@@ -867,11 +870,19 @@ private fun AlbumPagesGrid(
     }
     val hasScrubTimes = scrubTimes.size == pageCount && pageCount > 0
     val daySpans = remember(if (hasScrubTimes) Unit else snapshot, scrubTimes, zone, pageCount) {
-        sectionSpans(buckets(SectionGrain.Day))
+        if (hasScrubTimes) {
+            sectionSpansFromTimes(scrubTimes, SectionGrain.Day, zone)
+        } else {
+            sectionSpans(buckets(SectionGrain.Day))
+        }
     }
     val monthSpans = if (shown == GridZoomLevel.Month || isPinching || grouping == AlbumGrouping.Month) {
         remember(if (hasScrubTimes) Unit else snapshot, scrubTimes, zone, pageCount) {
-            sectionSpans(buckets(SectionGrain.Month))
+            if (hasScrubTimes) {
+                sectionSpansFromTimes(scrubTimes, SectionGrain.Month, zone)
+            } else {
+                sectionSpans(buckets(SectionGrain.Month))
+            }
         }
     } else {
         emptyList()

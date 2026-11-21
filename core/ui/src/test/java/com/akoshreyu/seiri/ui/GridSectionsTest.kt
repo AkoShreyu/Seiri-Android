@@ -158,4 +158,22 @@ class GridSectionsTest {
         assertEquals(6, geo3.mediaSlot[5])
         assertEquals(6, geo2.mediaSlot[5])
     }
+
+    @Test
+    fun sectionSpansFromTimesMatchesSectionSpansAndHandlesEmpty() {
+        assertEquals(emptyList<SectionSpan>(), sectionSpansFromTimes(LongArray(0), SectionGrain.Day, utc))
+
+        val day1 = LocalDate.of(2026, 11, 15).atStartOfDay(utc).toInstant().toEpochMilli()
+        val day2 = LocalDate.of(2026, 11, 16).atStartOfDay(utc).toInstant().toEpochMilli()
+        val times = longArrayOf(day2 + 1000, day2 + 500, day1 + 200, day1 + 100, day1)
+        val directSpans = sectionSpansFromTimes(times, SectionGrain.Day, utc)
+        val bucketSpans = sectionSpans(times.map { timeBucket(it, SectionGrain.Day, utc) })
+
+        assertEquals(bucketSpans, directSpans)
+        assertEquals(2, directSpans.size)
+        assertEquals(0, directSpans[0].start)
+        assertEquals(2, directSpans[0].endExclusive)
+        assertEquals(2, directSpans[1].start)
+        assertEquals(5, directSpans[1].endExclusive)
+    }
 }

@@ -134,15 +134,18 @@ class MediaStoreReader(context: Context) {
             projection = TIME_PROJECTION,
         ) ?: return LongArray(0)
         cursor.use { rows ->
+            val count = rows.count
+            if (count <= 0) return LongArray(0)
             val taken = rows.getColumnIndexOrThrow(MediaStore.MediaColumns.DATE_TAKEN)
             val modified = rows.getColumnIndexOrThrow(MediaStore.MediaColumns.DATE_MODIFIED)
-            val times = ArrayList<Long>(rows.count.coerceAtLeast(0))
-            while (rows.moveToNext()) {
+            val times = LongArray(count)
+            var index = 0
+            while (rows.moveToNext() && index < count) {
                 val shot = if (rows.isNull(taken)) 0L else rows.getLong(taken)
                 val changed = if (rows.isNull(modified)) 0L else rows.getLong(modified) * 1000L
-                times += if (shot > 0L) shot else changed
+                times[index++] = if (shot > 0L) shot else changed
             }
-            return times.toLongArray()
+            return if (index == count) times else times.copyOf(index)
         }
     }
 

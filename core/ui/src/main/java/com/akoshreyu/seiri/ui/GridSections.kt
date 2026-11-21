@@ -14,6 +14,7 @@ import com.akoshreyu.seiri.ui.justified.packJustifiedRows
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
+import java.time.ZoneOffset
 import kotlin.math.roundToInt
 
 /** Day and Comfortable group by calendar day. Month groups by calendar month. */
@@ -50,14 +51,21 @@ object GridHeaderMotion {
     const val LIGHT_TITLE = 0xFF3C4043
 }
 
-/** Epoch day, or `year * 12 + monthIndex`, in [zone]. */
+/** Epoch day, or `year * 12 + monthIndex`, in [zone]. Optimized for zero object allocations on Day grain. */
 fun timeBucket(epochMillis: Long, grain: SectionGrain, zone: ZoneId): Long {
     val millis = epochMillis.coerceIn(-100_000_000_000_000L, 100_000_000_000_000L)
-    val date = Instant.ofEpochMilli(millis).atZone(zone).toLocalDate()
+    val offsetSeconds = if (zone is ZoneOffset) {
+        zone.totalSeconds
+    } else {
+        zone.rules.getOffset(Instant.ofEpochMilli(millis)).totalSeconds
+    }
+    val localEpochSeconds = (millis / 1000L) + offsetSeconds
+    val epochDay = Math.floorDiv(localEpochSeconds, 86400L)
     return if (grain == SectionGrain.Month) {
+        val date = LocalDate.ofEpochDay(epochDay)
         date.year * 12L + (date.monthValue - 1)
     } else {
-        date.toEpochDay()
+        epochDay
     }
 }
 
@@ -102,6 +110,24 @@ fun sectionSpans(buckets: List<Long?>): List<SectionSpan> {
         }
     }
     out.add(SectionSpan(current, start, buckets.size))
+    return out
+}
+
+/** Fast primitive span calculation directly from sorted timestamps, with zero intermediate list/Long object allocations. */
+fun sectionSpansFromTimes(scrubTimes: LongArray, grain: SectionGrain, zone: ZoneId): List<SectionSpan> {
+    if (scrubTimes.isEmpty()) return emptyList()
+    val out = ArrayList<SectionSpan>()
+    var start = 0
+    var current = timeBucket(scrubTimes[0], grain, zone)
+    for (index in 1 until scrubTimes.size) {
+        val bucket = timeBucket(scrubTimes[index], grain, zone)
+        if (bucket != current) {
+            out.add(SectionSpan(current, start, index))
+            start = index
+            current = bucket
+        }
+    }
+    out.add(SectionSpan(current, start, scrubTimes.size))
     return out
 }
 
