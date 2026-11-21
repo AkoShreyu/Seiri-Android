@@ -23,21 +23,30 @@ class GalleryViewerBridge {
     /** The window bounding box of the thumbnail that was tapped to open the viewer. */
     var originBounds by mutableStateOf<Rect?>(null)
 
-    /** Map of active thumbnail IDs to their window coordinate evaluators. */
-    private val thumbnailBoundsProviders = mutableMapOf<Long, () -> Rect?>()
+    /** Map of active thumbnail IDs to their window coordinates. */
+    private val thumbnailBounds = mutableMapOf<Long, Rect>()
 
-    /** Registers a thumbnail's dynamic window bounds provider. */
-    fun registerThumbnail(id: Long, boundsProvider: () -> Rect?) {
-        thumbnailBoundsProviders[id] = boundsProvider
+    /** Updates a thumbnail's window bounds. */
+    fun setThumbnailBounds(id: Long, bounds: Rect) {
+        thumbnailBounds[id] = bounds
     }
 
-    /** Unregisters a thumbnail when unmounted or recycled. */
-    fun unregisterThumbnail(id: Long) {
-        thumbnailBoundsProviders.remove(id)
+    /** Removes a thumbnail's recorded bounds when unmounted. */
+    fun removeThumbnailBounds(id: Long) {
+        thumbnailBounds.remove(id)
     }
 
     /** Returns the current window bounds for the given media ID, or null if off-screen. */
-    fun getThumbnailBounds(id: Long): Rect? = thumbnailBoundsProviders[id]?.invoke()
+    fun getThumbnailBounds(id: Long): Rect? = thumbnailBounds[id]
+
+    /** Legacy helper for closure registration. */
+    fun registerThumbnail(id: Long, boundsProvider: () -> Rect?) {
+        boundsProvider()?.let { thumbnailBounds[id] = it }
+    }
+
+    fun unregisterThumbnail(id: Long) {
+        thumbnailBounds.remove(id)
+    }
 }
 
 val LocalGalleryViewerBridge = staticCompositionLocalOf { GalleryViewerBridge() }

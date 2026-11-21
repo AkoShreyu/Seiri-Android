@@ -18,6 +18,7 @@ import android.view.View
 import android.view.WindowManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.PredictiveBackHandler
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
@@ -113,6 +114,7 @@ import com.akoshreyu.seiri.ui.LocalNavAnimatedVisibilityScope
 import com.akoshreyu.seiri.ui.SeiriShare
 import com.akoshreyu.seiri.ui.TrashConfirmDialog
 import com.akoshreyu.seiri.ui.trashNeedsConfirm
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -154,12 +156,14 @@ class ViewerViewModel(
     init {
         val seed = if (initialItemId > 0L) repository.cachedItem(initialItemId) else null
         if (seed != null) {
-            _uiState.value = ViewerUiState(loading = true, items = listOf(seed))
+            val initialList = if (initialIndex > 0) List(initialIndex + 1) { seed } else listOf(seed)
+            _uiState.value = ViewerUiState(loading = true, items = initialList)
         } else if (initialItemId > 0L) {
             viewModelScope.launch {
                 val dbItem = repository.item(initialItemId)
                 if (dbItem != null && _uiState.value.items.isEmpty()) {
-                    _uiState.value = ViewerUiState(loading = true, items = listOf(dbItem))
+                    val initialList = if (initialIndex > 0) List(initialIndex + 1) { dbItem } else listOf(dbItem)
+                    _uiState.value = ViewerUiState(loading = true, items = initialList)
                 }
             }
         }
@@ -331,6 +335,7 @@ fun ViewerScreen(
         items = state.items,
         loading = state.loading,
         initialIndex = viewModel.initialIndex,
+        initialItemId = viewModel.initialItemId,
         chromeVisible = chromeVisible,
         snackbarHostState = snackbarHostState,
         onToggleChrome = { chromeVisible = !chromeVisible },
@@ -544,6 +549,7 @@ fun ViewerContent(
     items: List<MediaItem>,
     loading: Boolean,
     initialIndex: Int,
+    initialItemId: Long = -1L,
     chromeVisible: Boolean,
     snackbarHostState: SnackbarHostState,
     onToggleChrome: () -> Unit,
@@ -592,13 +598,10 @@ fun ViewerContent(
         return
     }
 
-    val hasFullList = items.size > 1
-    val pagerState = key(hasFullList) {
-        rememberPagerState(
-            initialPage = if (hasFullList) initialIndex.coerceIn(0, items.lastIndex) else 0,
-            pageCount = { items.size },
-        )
-    }
+    val pagerState = rememberPagerState(
+        initialPage = initialIndex.coerceIn(0, maxOf(0, items.lastIndex)),
+        pageCount = { items.size },
+    )
     LaunchedEffect(items.size) {
         val last = items.lastIndex
         if (pagerState.currentPage > last && last >= 0) {
@@ -644,24 +647,31 @@ fun ViewerContent(
     var exitTargetPose by remember { mutableStateOf<DismissPose?>(null) }
     var isExiting by remember { mutableStateOf(false) }
     val exitProgress = remember { Animatable(0f) }
+    var predictiveProgress by remember { mutableFloatStateOf(0f) }
+    var isPredictiveActive by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
-    fun performDismiss() {
-        if (isExiting) return
-        isExiting = true
-        val targetBounds = bridge.getThumbnailBounds(pageItem.id) ?: originRect
-        val targetPose = if (targetBounds != null && screenWidthPx > 0f && screenHeightPx > 0f) {
+    fun calculateTargetPose(currentItem: MediaItem): DismissPose {
+        val targetBounds = bridge.getThumbnailBounds(currentItem.id)
+            ?: if (currentItem.id == initialItemId) originRect else null
+        return if (targetBounds != null && screenWidthPx > 0f && screenHeightPx > 0f) {
             thumbnailDismissPose(
                 thumb = targetBounds,
                 viewportWidth = screenWidthPx,
                 viewportHeight = screenHeightPx,
-                imageWidth = pageItem.width.toFloat(),
-                imageHeight = pageItem.height.toFloat(),
+                imageWidth = currentItem.width.toFloat(),
+                imageHeight = currentItem.height.toFloat(),
             )
         } else {
             DismissPose(scale = 0.8f, alpha = 0f, chrome = 0f)
         }
-        exitTargetPose = targetPose
+    }
+
+    fun performDismiss() {
+        if (isExiting) return
+        isExiting = true
+        val currentItem = items.getOrNull(pagerState.currentPage) ?: pageItem
+        exitTargetPose = calculateTargetPose(currentItem)
         scope.launch {
             exitProgress.animateTo(
                 targetValue = 1f,
@@ -671,7 +681,38 @@ fun ViewerContent(
         }
     }
 
-    BackHandler(enabled = true) { performDismiss() }
+    PredictiveBackHandler(enabled = !isExiting) { progressFlow ->
+        try {
+            val currentItem = items.getOrNull(pagerState.currentPage) ?: pageItem
+            exitTargetPose = calculateTargetPose(currentItem)
+            isPredictiveActive = true
+            progressFlow.collect { backEvent ->
+                predictiveProgress = backEvent.progress
+            }
+            // Committed
+            isPredictiveActive = false
+            isExiting = true
+            exitProgress.snapTo(predictiveProgress)
+            exitProgress.animateTo(
+                targetValue = 1f,
+                animationSpec = spring(dampingRatio = 0.8f, stiffness = 380f),
+            )
+            onBack()
+        } catch (e: CancellationException) {
+            // Cancelled - spring back to 0
+            val currentP = predictiveProgress
+            isPredictiveActive = false
+            val cancelAnim = Animatable(currentP)
+            scope.launch {
+                cancelAnim.animateTo(
+                    targetValue = 0f,
+                    animationSpec = spring(dampingRatio = 0.8f, stiffness = 380f),
+                ) {
+                    predictiveProgress = value
+                }
+            }
+        }
+    }
 
     val playing = rememberPlaying(player)
     val playbackEnded = rememberPlaybackEnded(player)
@@ -698,6 +739,18 @@ fun ViewerContent(
         activePose = lerpPose(startPose, exitTargetPose!!, p)
         activeBgAlpha = (1f - p) * dismissPose.alpha
         activeChromeAlpha = (1f - p) * dismissPose.chrome
+    } else if (isPredictiveActive && exitTargetPose != null) {
+        val p = predictiveProgress
+        val startPose = dismissLayerPose(dismissPose, placeAtDragPose = false)
+        activePose = lerpPose(startPose, exitTargetPose!!, p)
+        activeBgAlpha = (1f - p) * dismissPose.alpha
+        activeChromeAlpha = (1f - (p * 3f)).coerceIn(0f, 1f) * dismissPose.chrome
+    } else if (predictiveProgress > 0f && exitTargetPose != null) {
+        val p = predictiveProgress
+        val startPose = dismissLayerPose(dismissPose, placeAtDragPose = false)
+        activePose = lerpPose(startPose, exitTargetPose!!, p)
+        activeBgAlpha = (1f - p) * dismissPose.alpha
+        activeChromeAlpha = (1f - (p * 3f)).coerceIn(0f, 1f) * dismissPose.chrome
     } else if (enterProgress.value < 1f && originRect != null && screenWidthPx > 0f && screenHeightPx > 0f) {
         val p = enterProgress.value
         val startPose = thumbnailDismissPose(
@@ -734,7 +787,7 @@ fun ViewerContent(
                 }
                 .trackPointerCount { pointerCount = it }
                 .filmstripGesture(
-                    enabled = atFit && !inPip && !isExiting && enterProgress.value == 1f,
+                    enabled = atFit && !inPip && !isExiting && !isPredictiveActive && enterProgress.value == 1f,
                     screenHeightPx = screenHeightPx,
                     openInfo = onOpenInfo,
                     onPose = { dismissPose = it },
@@ -752,7 +805,7 @@ fun ViewerContent(
                 HorizontalPager(
                     state = pagerState,
                     pageSpacing = ViewerMotion.PAGE_GAP_DP.dp,
-                    userScrollEnabled = atFit && pointerCount < 2 && !dismissing && !isExiting && enterProgress.value == 1f,
+                    userScrollEnabled = atFit && pointerCount < 2 && !dismissing && !isExiting && !isPredictiveActive && enterProgress.value == 1f,
                     flingBehavior = viewerPagerFlingBehavior(pagerState),
                     modifier = Modifier
                         .fillMaxSize()
@@ -905,7 +958,7 @@ private fun ViewerScaffold(
 ) {
     Scaffold(
         modifier = modifier.fillMaxSize(),
-        containerColor = Color.Black,
+        containerColor = Color.Transparent,
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         snackbarHost = { SnackbarHost(snackbarHostState, Modifier.navigationBarsPadding()) },
         topBar = {

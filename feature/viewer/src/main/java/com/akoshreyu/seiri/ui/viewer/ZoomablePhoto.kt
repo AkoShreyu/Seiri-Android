@@ -35,6 +35,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
@@ -281,7 +282,7 @@ internal fun FittedVideoThumb(
     modifier: Modifier,
     shareKey: String?,
 ) {
-    MediaThumbnail(item, modifier, ContentScale.Fit)
+    MediaThumbnail(item, modifier, ContentScale.Fit, backgroundColor = Color.Black)
 }
 
 @Composable

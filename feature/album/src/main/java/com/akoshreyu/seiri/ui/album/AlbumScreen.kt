@@ -1709,11 +1709,8 @@ private fun PagingCell(
     val bridge = LocalGalleryViewerBridge.current
     var coordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
     DisposableEffect(item.id, bridge) {
-        bridge.registerThumbnail(item.id) {
-            coordinates?.takeIf { it.isAttached }?.boundsInRoot()
-        }
         onDispose {
-            bridge.unregisterThumbnail(item.id)
+            bridge.removeThumbnailBounds(item.id)
         }
     }
     MediaGridCell(
@@ -1725,7 +1722,7 @@ private fun PagingCell(
             if (selection.active) {
                 onToggleItem(item.id)
             } else {
-                bridge.originBounds = coordinates?.takeIf { it.isAttached }?.boundsInRoot()
+                bridge.originBounds = coordinates?.takeIf { it.isAttached }?.boundsInRoot() ?: bridge.getThumbnailBounds(item.id)
                 graph.repository.seedItem(item)
                 onOpenItem(index, item.id)
             }
@@ -1736,7 +1733,12 @@ private fun PagingCell(
             MediaThumbnail(
                 thumb,
                 itemModifier
-                    .onGloballyPositioned { coordinates = it }
+                    .onGloballyPositioned { layoutCoordinates ->
+                        coordinates = layoutCoordinates
+                        if (layoutCoordinates.isAttached) {
+                            bridge.setThumbnailBounds(thumb.id, layoutCoordinates.boundsInRoot())
+                        }
+                    }
                     .sharedTransitionKey(SeiriShare.media(thumb.id)),
             )
         },
@@ -1819,17 +1821,14 @@ fun AlbumContent(
                     val bridge = LocalGalleryViewerBridge.current
                     var coordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
                     DisposableEffect(item.id, bridge) {
-                        bridge.registerThumbnail(item.id) {
-                            coordinates?.takeIf { it.isAttached }?.boundsInRoot()
-                        }
                         onDispose {
-                            bridge.unregisterThumbnail(item.id)
+                            bridge.removeThumbnailBounds(item.id)
                         }
                     }
                     MediaGridCell(
                         item = item,
                         onClick = {
-                            bridge.originBounds = coordinates?.takeIf { it.isAttached }?.boundsInRoot()
+                            bridge.originBounds = coordinates?.takeIf { it.isAttached }?.boundsInRoot() ?: bridge.getThumbnailBounds(item.id)
                             onOpenItem(index, item.id)
                         },
                         showUntaggedStatus = showUntaggedCounts,
@@ -1838,7 +1837,12 @@ fun AlbumContent(
                             thumbnail(
                                 thumb,
                                 itemModifier
-                                    .onGloballyPositioned { coordinates = it }
+                                    .onGloballyPositioned { layoutCoordinates ->
+                                        coordinates = layoutCoordinates
+                                        if (layoutCoordinates.isAttached) {
+                                            bridge.setThumbnailBounds(thumb.id, layoutCoordinates.boundsInRoot())
+                                        }
+                                    }
                                     .sharedTransitionKey(SeiriShare.media(thumb.id)),
                             )
                         },

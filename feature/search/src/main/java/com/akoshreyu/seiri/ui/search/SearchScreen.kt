@@ -560,11 +560,8 @@ internal fun SearchContent(
                                 val bridge = LocalGalleryViewerBridge.current
                                 var coordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
                                 DisposableEffect(item.id, bridge) {
-                                    bridge.registerThumbnail(item.id) {
-                                        coordinates?.takeIf { it.isAttached }?.boundsInRoot()
-                                    }
                                     onDispose {
-                                        bridge.unregisterThumbnail(item.id)
+                                        bridge.removeThumbnailBounds(item.id)
                                     }
                                 }
                                 MediaGridCell(
@@ -574,7 +571,7 @@ internal fun SearchContent(
                                         if (selection.active) {
                                             onToggleItem(item.id)
                                         } else {
-                                            bridge.originBounds = coordinates?.takeIf { it.isAttached }?.boundsInRoot()
+                                            bridge.originBounds = coordinates?.takeIf { it.isAttached }?.boundsInRoot() ?: bridge.getThumbnailBounds(item.id)
                                             onOpenItem(index, item.id)
                                         }
                                     },
@@ -583,7 +580,12 @@ internal fun SearchContent(
                                         MediaThumbnail(
                                             thumb,
                                             itemModifier
-                                                .onGloballyPositioned { coordinates = it }
+                                                .onGloballyPositioned { layoutCoordinates ->
+                                                    coordinates = layoutCoordinates
+                                                    if (layoutCoordinates.isAttached) {
+                                                        bridge.setThumbnailBounds(thumb.id, layoutCoordinates.boundsInRoot())
+                                                    }
+                                                }
                                                 .sharedTransitionKey(SeiriShare.media(thumb.id)),
                                         )
                                     },

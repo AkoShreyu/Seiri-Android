@@ -21,6 +21,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import coil3.compose.AsyncImage
@@ -57,12 +58,13 @@ fun MediaThumbnail(
     item: MediaItem,
     modifier: Modifier = Modifier,
     contentScale: ContentScale = ContentScale.Crop,
+    backgroundColor: Color = MaterialTheme.colorScheme.surfaceVariant,
 ) {
     val context = LocalContext.current
     val request = remember(item.id, item.dateModifiedMillis, item.contentUri) {
         thumbnailRequest(context, item)
     }
-    Box(modifier.background(MaterialTheme.colorScheme.surfaceVariant)) {
+    Box(modifier.background(backgroundColor)) {
         AsyncImage(
             model = request,
             contentDescription = null,
