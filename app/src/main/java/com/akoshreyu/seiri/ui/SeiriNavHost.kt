@@ -138,14 +138,17 @@ fun SeiriNavHost(
     val backEntry by navController.currentBackStackEntryAsState()
     val otherTabRoot = backEntry?.destination?.hasRoute<CollectionsTabRoute>() == true ||
         backEntry?.destination?.hasRoute<TagsTabRoute>() == true
-    BackHandler(enabled = activeViewer != null) { activeViewer = null }
     BackHandler(enabled = activeViewer == null && otherTabRoot) { navController.openTab(PhotosTabRoute) }
 
     val navEnter = fadeIn(animationSpec = SeiriShare.ContentFadeSpec)
     val navExit = fadeOut(animationSpec = SeiriShare.ContentFadeSpec)
     val albumExit = fadeOut(animationSpec = SeiriShare.AlbumPopFadeSpec)
+    val galleryBridge = remember { GalleryViewerBridge() }
     SharedTransitionLayout(modifier = modifier.fillMaxSize()) {
-        CompositionLocalProvider(LocalSharedTransitionScope provides this) {
+        CompositionLocalProvider(
+            LocalSharedTransitionScope provides this,
+            LocalGalleryViewerBridge provides galleryBridge,
+        ) {
             Box(modifier = Modifier.fillMaxSize()) {
                 NavHost(
                     navController = navController,
@@ -312,11 +315,10 @@ fun SeiriNavHost(
                 }
 
                 val currentViewer = activeViewer ?: lastViewer
-                val overlayFadeSpec = tween<Float>(durationMillis = SeiriShare.MOTION_MILLIS)
                 AnimatedVisibility(
                     visible = activeViewer != null,
-                    enter = fadeIn(animationSpec = overlayFadeSpec),
-                    exit = fadeOut(animationSpec = overlayFadeSpec),
+                    enter = EnterTransition.None,
+                    exit = ExitTransition.None,
                     modifier = Modifier.fillMaxSize(),
                 ) {
                     if (currentViewer != null) {

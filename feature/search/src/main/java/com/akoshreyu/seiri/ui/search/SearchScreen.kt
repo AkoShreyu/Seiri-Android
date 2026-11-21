@@ -55,6 +55,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -72,7 +73,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
+import com.akoshreyu.seiri.ui.LocalGalleryViewerBridge
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -552,15 +557,35 @@ internal fun SearchContent(
                                 Box(Modifier.aspectRatio(1f).background(gridPlaceholderColor()))
                             } else {
                                 val shown = displayedBadge(item, badges[item.id])
+                                val bridge = LocalGalleryViewerBridge.current
+                                var coordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
+                                DisposableEffect(item.id, bridge) {
+                                    bridge.registerThumbnail(item.id) {
+                                        coordinates?.takeIf { it.isAttached }?.boundsInRoot()
+                                    }
+                                    onDispose {
+                                        bridge.unregisterThumbnail(item.id)
+                                    }
+                                }
                                 MediaGridCell(
                                     item = item,
                                     selectionActive = selection.active,
                                     onClick = {
-                                        if (selection.active) onToggleItem(item.id) else onOpenItem(index, item.id)
+                                        if (selection.active) {
+                                            onToggleItem(item.id)
+                                        } else {
+                                            bridge.originBounds = coordinates?.takeIf { it.isAttached }?.boundsInRoot()
+                                            onOpenItem(index, item.id)
+                                        }
                                     },
                                     selected = item.id in selection.ids,
                                     thumbnail = { thumb, itemModifier ->
-                                        MediaThumbnail(thumb, itemModifier.sharedTransitionKey(SeiriShare.media(thumb.id)))
+                                        MediaThumbnail(
+                                            thumb,
+                                            itemModifier
+                                                .onGloballyPositioned { coordinates = it }
+                                                .sharedTransitionKey(SeiriShare.media(thumb.id)),
+                                        )
                                     },
                                     badge = shown,
                                     showTags = shown != null,

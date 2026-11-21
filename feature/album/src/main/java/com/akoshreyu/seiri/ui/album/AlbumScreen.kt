@@ -19,6 +19,8 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.LinearOutSlowInEasing
+import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
@@ -71,6 +73,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import com.akoshreyu.seiri.ui.ClipboardCopy
 import com.akoshreyu.seiri.ui.GalleryLayoutMode
+import com.akoshreyu.seiri.ui.LocalGalleryViewerBridge
 import com.akoshreyu.seiri.ui.Lora
 import com.akoshreyu.seiri.ui.pointerSpan
 import com.akoshreyu.seiri.ui.toLayoutMode
@@ -114,6 +117,9 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
@@ -1248,7 +1254,16 @@ private fun AlbumPagesGrid(
                     CircularProgressIndicator()
                 }
             } else {
-                when (currentMode) {
+                AnimatedContent(
+                    targetState = currentMode,
+                    transitionSpec = {
+                        fadeIn(animationSpec = tween(180, easing = LinearOutSlowInEasing)) togetherWith
+                            fadeOut(animationSpec = tween(140, easing = FastOutLinearInEasing))
+                    },
+                    label = "galleryLayoutTransition",
+                    modifier = Modifier.fillMaxSize(),
+                ) { targetMode ->
+                    when (targetMode) {
                     GalleryLayoutMode.COMPACT_GRID -> {
                         LazyVerticalGrid(
                             columns = GridCells.Fixed(5),
@@ -1468,6 +1483,7 @@ private fun AlbumPagesGrid(
                 }
             }
         }
+    }
         AnimatedVisibility(
             visible = indicatorVisible,
             enter = fadeIn(spring(stiffness = 380f, dampingRatio = 0.8f)) + scaleIn(initialScale = 0.8f, animationSpec = spring(stiffness = 380f, dampingRatio = 0.8f)),
@@ -1690,6 +1706,16 @@ private fun PagingCell(
     }
     val badge = badges[item.id]
     val graph = LocalSeiriGraph.current
+    val bridge = LocalGalleryViewerBridge.current
+    var coordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    DisposableEffect(item.id, bridge) {
+        bridge.registerThumbnail(item.id) {
+            coordinates?.takeIf { it.isAttached }?.boundsInRoot()
+        }
+        onDispose {
+            bridge.unregisterThumbnail(item.id)
+        }
+    }
     MediaGridCell(
         item = item,
         square = square,
@@ -1699,6 +1725,7 @@ private fun PagingCell(
             if (selection.active) {
                 onToggleItem(item.id)
             } else {
+                bridge.originBounds = coordinates?.takeIf { it.isAttached }?.boundsInRoot()
                 graph.repository.seedItem(item)
                 onOpenItem(index, item.id)
             }
@@ -1708,7 +1735,9 @@ private fun PagingCell(
         thumbnail = { thumb, itemModifier ->
             MediaThumbnail(
                 thumb,
-                itemModifier.sharedTransitionKey(SeiriShare.media(thumb.id)),
+                itemModifier
+                    .onGloballyPositioned { coordinates = it }
+                    .sharedTransitionKey(SeiriShare.media(thumb.id)),
             )
         },
         badge = badge,
@@ -1787,13 +1816,31 @@ fun AlbumContent(
                     key = { _, item -> item.id },
                     contentType = { _, _ -> "cell" },
                 ) { index, item ->
+                    val bridge = LocalGalleryViewerBridge.current
+                    var coordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
+                    DisposableEffect(item.id, bridge) {
+                        bridge.registerThumbnail(item.id) {
+                            coordinates?.takeIf { it.isAttached }?.boundsInRoot()
+                        }
+                        onDispose {
+                            bridge.unregisterThumbnail(item.id)
+                        }
+                    }
                     MediaGridCell(
                         item = item,
-                        onClick = { onOpenItem(index, item.id) },
+                        onClick = {
+                            bridge.originBounds = coordinates?.takeIf { it.isAttached }?.boundsInRoot()
+                            onOpenItem(index, item.id)
+                        },
                         showUntaggedStatus = showUntaggedCounts,
                         showCountBadge = showTagCountBadges,
                         thumbnail = { thumb, itemModifier ->
-                            thumbnail(thumb, itemModifier.sharedTransitionKey(SeiriShare.media(thumb.id)))
+                            thumbnail(
+                                thumb,
+                                itemModifier
+                                    .onGloballyPositioned { coordinates = it }
+                                    .sharedTransitionKey(SeiriShare.media(thumb.id)),
+                            )
                         },
                     )
                 }

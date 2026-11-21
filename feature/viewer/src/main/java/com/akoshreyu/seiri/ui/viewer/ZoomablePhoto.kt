@@ -239,19 +239,13 @@ internal fun ZoomablePhoto(
                 }
             },
     ) {
-        if (rect != null && rect.width > 1f && rect.height > 1f) {
-            SharedPhotoFrame(item, rect, shareKey)
-        }
         val request = remember(item.id, item.dateModifiedMillis, item.contentUri) {
             viewerImageRequest(context, item)
         }
         ZoomableAsyncImage(
             model = request,
             contentDescription = item.displayName,
-            modifier = Modifier
-                .fillMaxSize()
-                .graphicsLayer { alpha = if (bakePose && rect != null) 0f else 1f }
-                .then(if (rect == null) Modifier.sharedTransitionKey(shareKey) else Modifier),
+            modifier = Modifier.fillMaxSize(),
             state = imageState,
             contentScale = ContentScale.Fit,
             onClick = { onClick() },
@@ -287,44 +281,7 @@ internal fun FittedVideoThumb(
     modifier: Modifier,
     shareKey: String?,
 ) {
-    if (item.width <= 0 || item.height <= 0) {
-        MediaThumbnail(item, modifier.sharedTransitionKey(shareKey), ContentScale.Fit)
-        return
-    }
-    var viewport by remember { mutableStateOf(IntSize.Zero) }
-    val running = LocalNavAnimatedVisibilityScope.current?.transition?.isRunning == true
-    val pose = LocalDismissPose.current
-    val bakePose = LocalBakeDismissPose.current || running
-    Box(modifier.onSizeChanged { viewport = it }) {
-        val fitted = if (viewport.width > 0 && viewport.height > 0) {
-            visibleImageRect(
-                viewport.width.toFloat(),
-                viewport.height.toFloat(),
-                item.width.toFloat(),
-                item.height.toFloat(),
-            )
-        } else {
-            null
-        }
-        val rect = if (fitted == null) {
-            null
-        } else {
-            exitPhotoRect(fitted, pose, bakePose, viewport.width.toFloat(), viewport.height.toFloat())
-        }
-        if (rect == null || rect.width <= 1f || rect.height <= 1f) {
-            MediaThumbnail(item, Modifier.fillMaxSize().sharedTransitionKey(shareKey), ContentScale.Fit)
-        } else {
-            val density = LocalDensity.current
-            Box(
-                Modifier
-                    .offset { IntOffset(rect.left.toInt(), rect.top.toInt()) }
-                    .size(with(density) { rect.width.toDp() }, with(density) { rect.height.toDp() })
-                    .sharedTransitionKey(shareKey),
-            ) {
-                MediaThumbnail(item, Modifier.fillMaxSize(), ContentScale.Fit)
-            }
-        }
-    }
+    MediaThumbnail(item, modifier, ContentScale.Fit)
 }
 
 @Composable

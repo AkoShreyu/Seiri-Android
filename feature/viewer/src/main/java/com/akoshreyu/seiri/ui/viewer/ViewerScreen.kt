@@ -17,9 +17,12 @@ import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.BackHandler
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import com.akoshreyu.seiri.ui.LocalGalleryViewerBridge
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.foundation.background
@@ -75,7 +78,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
@@ -606,7 +611,14 @@ fun ViewerContent(
     BindViewerPlayback(player, pageItem, pageSettled, videoMuted)
     val inPip = rememberViewerPictureInPicture(player, pageItem, pageSettled)
     val showChrome = chromeVisible && !inPip && !isInfoOpen
-    var screenHeightPx by remember { mutableFloatStateOf(0f) }
+    val bridge = LocalGalleryViewerBridge.current
+    val originRect = bridge.originBounds
+    val configuration = LocalConfiguration.current
+    val density = LocalDensity.current
+    val defaultWidthPx = with(density) { configuration.screenWidthDp.dp.toPx() }
+    val defaultHeightPx = with(density) { configuration.screenHeightDp.dp.toPx() }
+    var screenWidthPx by remember { mutableFloatStateOf(defaultWidthPx) }
+    var screenHeightPx by remember { mutableFloatStateOf(defaultHeightPx) }
     val infoOffsetY by animateFloatAsState(
         targetValue = if (isInfoOpen) -screenHeightPx * 0.26f else 0f,
         animationSpec = spring(dampingRatio = 0.8f, stiffness = 380f),
@@ -618,14 +630,49 @@ fun ViewerContent(
     var pointerCount by remember { mutableIntStateOf(0) }
     var dismissPose by remember { mutableStateOf(DismissPoseRest) }
     var dismissing by remember { mutableStateOf(false) }
-    // One laid-out frame at the finger pose, then the shared shrink. Popping in the same
-    // frame as the bake would sample the fitted rect and replay the exit from there.
-    var closeHandoff by remember { mutableStateOf(false) }
-    LaunchedEffect(closeHandoff) {
-        if (!closeHandoff) return@LaunchedEffect
-        withFrameNanos { }
-        onBack()
+
+    val enterProgress = remember { Animatable(if (originRect != null) 0f else 1f) }
+    LaunchedEffect(originRect, screenWidthPx, screenHeightPx) {
+        if (originRect != null && screenWidthPx > 0f && screenHeightPx > 0f && enterProgress.value == 0f) {
+            enterProgress.animateTo(
+                targetValue = 1f,
+                animationSpec = spring(dampingRatio = 0.8f, stiffness = 380f),
+            )
+        }
     }
+
+    var exitTargetPose by remember { mutableStateOf<DismissPose?>(null) }
+    var isExiting by remember { mutableStateOf(false) }
+    val exitProgress = remember { Animatable(0f) }
+    val scope = rememberCoroutineScope()
+
+    fun performDismiss() {
+        if (isExiting) return
+        isExiting = true
+        val targetBounds = bridge.getThumbnailBounds(pageItem.id) ?: originRect
+        val targetPose = if (targetBounds != null && screenWidthPx > 0f && screenHeightPx > 0f) {
+            thumbnailDismissPose(
+                thumb = targetBounds,
+                viewportWidth = screenWidthPx,
+                viewportHeight = screenHeightPx,
+                imageWidth = pageItem.width.toFloat(),
+                imageHeight = pageItem.height.toFloat(),
+            )
+        } else {
+            DismissPose(scale = 0.8f, alpha = 0f, chrome = 0f)
+        }
+        exitTargetPose = targetPose
+        scope.launch {
+            exitProgress.animateTo(
+                targetValue = 1f,
+                animationSpec = spring(dampingRatio = 0.8f, stiffness = 380f),
+            )
+            onBack()
+        }
+    }
+
+    BackHandler(enabled = true) { performDismiss() }
+
     val playing = rememberPlaying(player)
     val playbackEnded = rememberPlaybackEnded(player)
     LaunchedEffect(playbackEnded, pageItem.id) {
@@ -640,42 +687,72 @@ fun ViewerContent(
             onPageItem(pageItem)
         }
     }
+
+    val activePose: DismissPose
+    val activeBgAlpha: Float
+    val activeChromeAlpha: Float
+
+    if (isExiting && exitTargetPose != null) {
+        val p = exitProgress.value
+        val startPose = dismissLayerPose(dismissPose, placeAtDragPose = false)
+        activePose = lerpPose(startPose, exitTargetPose!!, p)
+        activeBgAlpha = (1f - p) * dismissPose.alpha
+        activeChromeAlpha = (1f - p) * dismissPose.chrome
+    } else if (enterProgress.value < 1f && originRect != null && screenWidthPx > 0f && screenHeightPx > 0f) {
+        val p = enterProgress.value
+        val startPose = thumbnailDismissPose(
+            thumb = originRect,
+            viewportWidth = screenWidthPx,
+            viewportHeight = screenHeightPx,
+            imageWidth = pageItem.width.toFloat(),
+            imageHeight = pageItem.height.toFloat(),
+        )
+        activePose = lerpPose(startPose, DismissPoseRest, p)
+        activeBgAlpha = p
+        activeChromeAlpha = if (p > 0.7f) (p - 0.7f) / 0.3f else 0f
+    } else {
+        activePose = dismissLayerPose(dismissPose, placeAtDragPose = false)
+        activeBgAlpha = dismissPose.alpha
+        activeChromeAlpha = dismissPose.chrome
+    }
+
     ViewerScaffold(
         title = pageItem.displayName,
         showChrome = showChrome,
-        chromeAlpha = dismissPose.chrome,
+        chromeAlpha = activeChromeAlpha,
         snackbarHostState = snackbarHostState,
-        onBack = onBack,
+        onBack = ::performDismiss,
         modifier = modifier,
     ) { _ ->
         Box(
             Modifier
                 .fillMaxSize()
-                .background(Color.Black.copy(alpha = dismissPose.alpha))
-                .onSizeChanged { screenHeightPx = it.height.toFloat() }
+                .background(Color.Black.copy(alpha = activeBgAlpha))
+                .onSizeChanged {
+                    screenWidthPx = it.width.toFloat()
+                    screenHeightPx = it.height.toFloat()
+                }
                 .trackPointerCount { pointerCount = it }
                 .filmstripGesture(
-                    enabled = atFit && !inPip,
+                    enabled = atFit && !inPip && !isExiting && enterProgress.value == 1f,
                     screenHeightPx = screenHeightPx,
                     openInfo = onOpenInfo,
                     onPose = { dismissPose = it },
                     onDragActive = { dismissing = it },
-                    onClose = { closeHandoff = true },
+                    onClose = ::performDismiss,
                 ),
         ) {
-            val exitRunning = LocalNavAnimatedVisibilityScope.current?.transition?.isRunning == true
-            val bakePose = closeHandoff || exitRunning
-            val layerPose = dismissLayerPose(dismissPose, bakePose)
+            val bakePose = isExiting
             CompositionLocalProvider(
                 LocalViewerUserZoom provides { reported -> userZoom = reported },
-                LocalDismissPose provides dismissPose,
-                LocalBakeDismissPose provides closeHandoff,
+                LocalDismissPose provides activePose,
+                LocalBakeDismissPose provides bakePose,
             ) {
-                val hasTransform = layerPose != DismissPoseRest || kotlin.math.abs(infoOffsetY) > 0.5f
+                val hasTransform = activePose != DismissPoseRest || kotlin.math.abs(infoOffsetY) > 0.5f
                 HorizontalPager(
                     state = pagerState,
                     pageSpacing = ViewerMotion.PAGE_GAP_DP.dp,
-                    userScrollEnabled = atFit && pointerCount < 2 && !dismissing,
+                    userScrollEnabled = atFit && pointerCount < 2 && !dismissing && !isExiting && enterProgress.value == 1f,
                     flingBehavior = viewerPagerFlingBehavior(pagerState),
                     modifier = Modifier
                         .fillMaxSize()
@@ -684,12 +761,12 @@ fun ViewerContent(
                                 Modifier
                             } else {
                                 Modifier.graphicsLayer {
-                                    scaleX = layerPose.scale
-                                    scaleY = layerPose.scale
-                                    translationX = layerPose.translationX
-                                    translationY = layerPose.translationY + infoOffsetY
-                                    alpha = layerPose.alpha
-                                    transformOrigin = TransformOrigin(layerPose.pivotFractionX, layerPose.pivotFractionY)
+                                    scaleX = activePose.scale
+                                    scaleY = activePose.scale
+                                    translationX = activePose.translationX
+                                    translationY = activePose.translationY + infoOffsetY
+                                    alpha = activePose.alpha
+                                    transformOrigin = TransformOrigin(activePose.pivotFractionX, activePose.pivotFractionY)
                                 }
                             },
                         ),

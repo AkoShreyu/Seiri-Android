@@ -9,7 +9,9 @@
 
 package com.akoshreyu.seiri.ui.viewer
 
+import androidx.compose.ui.geometry.Rect
 import com.akoshreyu.seiri.ui.VisibleImageRect
+import com.akoshreyu.seiri.ui.visibleImageRect
 import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.max
@@ -409,3 +411,47 @@ internal fun photoStripHeightPx(
     }
     return band + statusBarPx.coerceAtLeast(0)
 }
+
+/**
+ * Calculates the [DismissPose] that scales and positions the fitted photo directly
+ * over the gallery thumbnail [thumb] on screen.
+ */
+internal fun thumbnailDismissPose(
+    thumb: Rect,
+    viewportWidth: Float,
+    viewportHeight: Float,
+    imageWidth: Float,
+    imageHeight: Float,
+): DismissPose {
+    if (viewportWidth <= 0f || viewportHeight <= 0f) return DismissPose(scale = 0.8f, alpha = 0f, chrome = 0f)
+    val imgW = if (imageWidth > 0f) imageWidth else thumb.width
+    val imgH = if (imageHeight > 0f) imageHeight else thumb.height
+    val fitted = visibleImageRect(viewportWidth, viewportHeight, imgW, imgH)
+    val scale = if (fitted.width > 0f) (thumb.width / fitted.width).coerceIn(0.02f, 2f) else 0.25f
+    val transX = (thumb.left + thumb.width / 2f) - (viewportWidth / 2f)
+    val transY = (thumb.top + thumb.height / 2f) - (viewportHeight / 2f)
+    return DismissPose(
+        translationX = transX,
+        translationY = transY,
+        scale = scale,
+        alpha = 1f,
+        chrome = 0f,
+        pivotFractionX = 0.5f,
+        pivotFractionY = 0.5f,
+    )
+}
+
+/** Linearly interpolates between two [DismissPose] values. */
+internal fun lerpPose(start: DismissPose, end: DismissPose, fraction: Float): DismissPose {
+    val f = fraction.coerceIn(0f, 1f)
+    return DismissPose(
+        translationX = start.translationX + (end.translationX - start.translationX) * f,
+        translationY = start.translationY + (end.translationY - start.translationY) * f,
+        scale = start.scale + (end.scale - start.scale) * f,
+        alpha = start.alpha + (end.alpha - start.alpha) * f,
+        chrome = start.chrome + (end.chrome - start.chrome) * f,
+        pivotFractionX = start.pivotFractionX + (end.pivotFractionX - start.pivotFractionX) * f,
+        pivotFractionY = start.pivotFractionY + (end.pivotFractionY - start.pivotFractionY) * f,
+    )
+}
+
