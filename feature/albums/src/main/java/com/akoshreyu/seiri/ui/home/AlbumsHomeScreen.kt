@@ -133,9 +133,7 @@ import com.akoshreyu.seiri.ui.Lora
 import com.akoshreyu.seiri.ui.MediaThumbnail
 import com.akoshreyu.seiri.ui.R as UiR
 import com.akoshreyu.seiri.tags.search.SearchGrammar
-import com.akoshreyu.seiri.ui.SeiriShare
 import com.akoshreyu.seiri.ui.TrashConfirmDialog
-import com.akoshreyu.seiri.ui.sharedTransitionKey
 import com.akoshreyu.seiri.ui.text
 import com.akoshreyu.seiri.ui.trashNeedsConfirm
 import kotlinx.coroutines.ensureActive
@@ -415,7 +413,6 @@ fun AlbumsHomeContent(
     ClearSelectionOnBack(selection.active, onClearSelection)
     BackHandler(enabled = editorOpen && !selection.active) { editorOpen = false }
     BackHandler(enabled = showAll && !editorOpen && !selection.active) { showAll = false }
-    val shortcutKeys = state.shortcuts.mapTo(HashSet()) { it.key }
     val pins = state.homePins ?: HomePins.resolve(null, state.pinnedPaths.toList())
     Scaffold(
         modifier = modifier.fillMaxSize(),
@@ -526,7 +523,6 @@ fun AlbumsHomeContent(
                                 },
                                 onLongClick = { onLongPressAlbum(album.path) },
                                 thumbnail = thumbnail,
-                                shareKey = SeiriShare.album(AlbumSources.folder(album.path)),
                                 modifier = Modifier,
                             )
                         }
@@ -629,7 +625,6 @@ fun AlbumsHomeContent(
                                             },
                                             onLongClick = { onLongPressAlbum(album.path) },
                                             thumbnail = thumbnail,
-                                            shareKey = folderCardShareKey(album.path, shortcutKeys),
                                             modifier = Modifier.weight(1f),
                                             coverHeight = cardHeight,
                                         )
@@ -815,7 +810,6 @@ private fun DeviceAlbumCard(
     onClick: () -> Unit,
     onLongClick: () -> Unit,
     thumbnail: @Composable (MediaItem, Modifier) -> Unit,
-    shareKey: String?,
     modifier: Modifier = Modifier,
     coverHeight: Dp = CoverHeight,
 ) {
@@ -837,7 +831,7 @@ private fun DeviceAlbumCard(
         ) {
             thumbnail(
                 album.backdrop ?: album.cover,
-                Modifier.fillMaxSize().sharedTransitionKey(shareKey),
+                Modifier.fillMaxSize(),
             )
             if (selected) {
                 Icon(

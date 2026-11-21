@@ -18,9 +18,16 @@ import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.SharedTransitionLayout
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.ui.unit.IntOffset
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
@@ -43,6 +50,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavBackStackEntry
+import androidx.navigation.NavDestination
 import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
@@ -142,7 +150,6 @@ fun SeiriNavHost(
 
     val navEnter = fadeIn(animationSpec = SeiriShare.ContentFadeSpec)
     val navExit = fadeOut(animationSpec = SeiriShare.ContentFadeSpec)
-    val albumExit = fadeOut(animationSpec = SeiriShare.AlbumPopFadeSpec)
     val galleryBridge = remember { GalleryViewerBridge() }
     SharedTransitionLayout(modifier = modifier.fillMaxSize()) {
         CompositionLocalProvider(
@@ -154,12 +161,102 @@ fun SeiriNavHost(
                     navController = navController,
                     startDestination = if (startOnAlbums) PhotosTabRoute else PermissionsRoute,
                     modifier = Modifier.fillMaxSize(),
-                    enterTransition = { navEnter },
-                    exitTransition = { navExit },
-                    popEnterTransition = { albumPopEnter(navEnter) },
-                    popExitTransition = { albumPopExit(albumExit, navExit) },
-                    predictivePopEnterTransition = { albumPopEnter(navEnter) },
-                    predictivePopExitTransition = { albumPopExit(albumExit, navExit) },
+                    enterTransition = {
+                        val initialTab = initialState.destination.tabIndex()
+                        val targetTab = targetState.destination.tabIndex()
+                        when {
+                            initialTab != null && targetTab != null -> {
+                                if (targetTab > initialTab) {
+                                    slideInHorizontally(TabSlideSpring) { it / 4 } + fadeIn(DetailEnterFadeSpec)
+                                } else {
+                                    slideInHorizontally(TabSlideSpring) { -it / 4 } + fadeIn(DetailEnterFadeSpec)
+                                }
+                            }
+                            targetState.destination.isSearchRoute() -> {
+                                slideInVertically(DetailSlideSpring) { it / 5 } + fadeIn(DetailEnterFadeSpec)
+                            }
+                            targetState.destination.isDetailRoute() -> {
+                                slideInHorizontally(DetailSlideSpring) { it / 3 } + fadeIn(DetailEnterFadeSpec)
+                            }
+                            else -> navEnter
+                        }
+                    },
+                    exitTransition = {
+                        val initialTab = initialState.destination.tabIndex()
+                        val targetTab = targetState.destination.tabIndex()
+                        when {
+                            initialTab != null && targetTab != null -> {
+                                if (targetTab > initialTab) {
+                                    slideOutHorizontally(TabSlideSpring) { -it / 4 } + fadeOut(DetailFadeSpec)
+                                } else {
+                                    slideOutHorizontally(TabSlideSpring) { it / 4 } + fadeOut(DetailFadeSpec)
+                                }
+                            }
+                            targetState.destination.isSearchRoute() -> {
+                                fadeOut(DetailFadeSpec)
+                            }
+                            targetState.destination.isDetailRoute() -> {
+                                slideOutHorizontally(DetailSlideSpring) { -it / 6 } + fadeOut(DetailFadeSpec)
+                            }
+                            else -> navExit
+                        }
+                    },
+                    popEnterTransition = {
+                        val initialTab = initialState.destination.tabIndex()
+                        val targetTab = targetState.destination.tabIndex()
+                        when {
+                            initialTab != null && targetTab != null -> {
+                                if (targetTab > initialTab) {
+                                    slideInHorizontally(TabSlideSpring) { it / 4 } + fadeIn(DetailEnterFadeSpec)
+                                } else {
+                                    slideInHorizontally(TabSlideSpring) { -it / 4 } + fadeIn(DetailEnterFadeSpec)
+                                }
+                            }
+                            initialState.destination.isSearchRoute() -> {
+                                fadeIn(DetailEnterFadeSpec)
+                            }
+                            initialState.destination.isDetailRoute() -> {
+                                slideInHorizontally(DetailSlideSpring) { -it / 6 } + fadeIn(DetailEnterFadeSpec)
+                            }
+                            else -> navEnter
+                        }
+                    },
+                    popExitTransition = {
+                        val initialTab = initialState.destination.tabIndex()
+                        val targetTab = targetState.destination.tabIndex()
+                        when {
+                            initialTab != null && targetTab != null -> {
+                                if (targetTab > initialTab) {
+                                    slideOutHorizontally(TabSlideSpring) { -it / 4 } + fadeOut(DetailFadeSpec)
+                                } else {
+                                    slideOutHorizontally(TabSlideSpring) { it / 4 } + fadeOut(DetailFadeSpec)
+                                }
+                            }
+                            initialState.destination.isDetailRoute() || initialState.destination.isSearchRoute() -> {
+                                slideOutHorizontally(DetailSlideSpring) { it } + fadeOut(DetailFadeSpec)
+                            }
+                            else -> navExit
+                        }
+                    },
+                    predictivePopEnterTransition = {
+                        when {
+                            initialState.destination.isSearchRoute() -> {
+                                fadeIn(PredictiveFadeSeekSpec)
+                            }
+                            initialState.destination.isDetailRoute() -> {
+                                slideInHorizontally(PredictiveSeekSpec) { -it / 6 } + fadeIn(PredictiveFadeSeekSpec)
+                            }
+                            else -> fadeIn(PredictiveFadeSeekSpec)
+                        }
+                    },
+                    predictivePopExitTransition = {
+                        when {
+                            initialState.destination.isDetailRoute() || initialState.destination.isSearchRoute() -> {
+                                slideOutHorizontally(PredictiveSeekSpec) { it } + fadeOut(PredictiveFadeSeekSpec)
+                            }
+                            else -> fadeOut(PredictiveFadeSeekSpec)
+                        }
+                    },
                     sizeTransform = { null },
                 ) {
                     composable<PermissionsRoute> {
@@ -364,19 +461,28 @@ private fun AnimatedVisibilityScope.ProvideTransition(content: @Composable () ->
     CompositionLocalProvider(LocalNavAnimatedVisibilityScope provides this, content = content)
 }
 
-/**
- * Home stays opaque under a popping album. Other pops, including the viewer, keep [fallback]
- * so their enter fade is unchanged. Button back and the predictive gesture share this branch.
- */
-private fun AnimatedContentTransitionScope<NavBackStackEntry>.albumPopEnter(
-    fallback: EnterTransition,
-): EnterTransition =
-    if (initialState.destination.hasRoute<AlbumRoute>()) EnterTransition.None else fallback
+private val TabSlideSpring = spring<IntOffset>(dampingRatio = 0.85f, stiffness = 380f)
+private val DetailSlideSpring = spring<IntOffset>(dampingRatio = 0.85f, stiffness = 400f)
+private val DetailFadeSpec = tween<Float>(durationMillis = 200)
+private val DetailEnterFadeSpec = tween<Float>(durationMillis = 250)
+private val PredictiveSeekSpec = tween<IntOffset>(durationMillis = 300, easing = LinearEasing)
+private val PredictiveFadeSeekSpec = tween<Float>(durationMillis = 300, easing = LinearEasing)
 
-/**
- * Leaving an album uses [albumExit], which is gone by the lagged progress a finger at ~30%
- * of the width actually delivers. Every other pop keeps [fallback].
- */
+private fun NavDestination?.tabIndex(): Int? = when {
+    this?.hasRoute<PhotosTabRoute>() == true -> 0
+    this?.hasRoute<CollectionsTabRoute>() == true -> 1
+    this?.hasRoute<TagsTabRoute>() == true -> 2
+    else -> null
+}
+
+private fun NavDestination?.isDetailRoute(): Boolean =
+    this?.hasRoute<AlbumRoute>() == true ||
+    this?.hasRoute<SettingsRoute>() == true ||
+    this?.hasRoute<HiddenFoldersRoute>() == true
+
+private fun NavDestination?.isSearchRoute(): Boolean =
+    this?.hasRoute<SearchRoute>() == true
+
 private fun NavHostController.openTab(route: Any) {
     navigate(route) {
         popUpTo<PhotosTabRoute> { saveState = true }
@@ -390,9 +496,3 @@ private fun tabRoute(tab: SeiriTab): Any = when (tab) {
     SeiriTab.Collections -> CollectionsTabRoute
     SeiriTab.Tags -> TagsTabRoute
 }
-
-private fun AnimatedContentTransitionScope<NavBackStackEntry>.albumPopExit(
-    albumExit: ExitTransition,
-    fallback: ExitTransition,
-): ExitTransition =
-    if (initialState.destination.hasRoute<AlbumRoute>()) albumExit else fallback
