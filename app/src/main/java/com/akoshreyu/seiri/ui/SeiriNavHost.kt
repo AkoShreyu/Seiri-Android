@@ -128,6 +128,7 @@ fun SeiriNavHost(
         lastViewer = activeViewer
     }
     var revealed by remember { mutableStateOf<Pair<String, Long>?>(null) }
+    var viewerReturnRoute by remember { mutableStateOf<ViewerRoute?>(null) }
     val navBottom = with(LocalDensity.current) {
         WindowInsets.navigationBars.getBottom(this).toDp()
     }
@@ -544,7 +545,15 @@ fun SeiriNavHost(
                                 initialSort = route.sort,
                                 initialOpenFilters = route.openFilters,
                                 revealed = revealed,
-                                onBack = { navController.popBackStack() },
+                                onBack = {
+                                    navController.popBackStack()
+                                    val returnViewer = viewerReturnRoute
+                                    if (returnViewer != null) {
+                                        viewerReturnRoute = null
+                                        revealed = returnViewer.albumKey to returnViewer.initialItemId
+                                        activeViewer = returnViewer
+                                    }
+                                },
                                 onOpenItem = { index, scopeKey, query, sortKey, itemId ->
                                     revealed = null
                                     activeViewer = ViewerRoute(
@@ -565,6 +574,7 @@ fun SeiriNavHost(
                     selected = currentTab ?: lastActiveTab,
                     onSelect = { next ->
                         overflowExpanded.value = false
+                        viewerReturnRoute = null
                         navController.openTab(tabRoute(next))
                     },
                     onSearch = { navController.navigate(searchRoute()) },
@@ -602,7 +612,13 @@ fun SeiriNavHost(
                                         }
                                     }
                                 },
-                                onSearchTag = { category, name, everywhere ->
+                                onSearchTag = { category, name, everywhere, currentItemId, currentIndex ->
+                                    val returnRoute = currentViewer.copy(
+                                        index = currentIndex,
+                                        initialItemId = currentItemId,
+                                    )
+                                    viewerReturnRoute = returnRoute
+                                    revealed = returnRoute.albumKey to returnRoute.initialItemId
                                     activeViewer = null
                                     navController.navigate(
                                         searchRoute(

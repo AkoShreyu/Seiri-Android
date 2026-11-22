@@ -33,13 +33,14 @@ class MainActivity : ComponentActivity() {
                 val palette by container.preferences.themePalette.collectAsStateWithLifecycle("system")
                 val amoledBlack by container.preferences.amoledBlack.collectAsStateWithLifecycle(false)
                 val themeMode by container.preferences.themeMode.collectAsStateWithLifecycle("system")
+                val dynamicColor by container.preferences.dynamicColor.collectAsStateWithLifecycle(true)
                 val systemDark = androidx.compose.foundation.isSystemInDarkTheme()
                 val isDark = when (themeMode) {
                     "light" -> false
                     "dark" -> true
                     else -> systemDark
                 }
-                SeiriTheme(darkTheme = isDark, palette = palette, amoledBlack = amoledBlack) {
+                SeiriTheme(darkTheme = isDark, palette = palette, amoledBlack = amoledBlack, dynamicColor = dynamicColor) {
                     SeiriNavHost()
                 }
             }

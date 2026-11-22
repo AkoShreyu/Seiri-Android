@@ -228,6 +228,7 @@ fun MediaPagesGrid(
         aspects,
         density,
         zoomedInMode,
+        grouping,
     ) {
         if (pageCount <= 0 || viewportWidth <= 0f) {
             AlbumGridGeometries.Empty
@@ -960,14 +961,17 @@ fun MediaPagesGrid(
                                 contentType = { slotContentType(modeGeom.slots[it]) },
                             ) { index ->
                                 when (val slot = modeGeom.slots[index]) {
-                                    is GridSlot.Header -> SectionHeaderSlot(
-                                        span = modeSpans[slot.section],
-                                        snapshot = snapshot,
-                                        today = today,
-                                        grain = headerGrain,
-                                        selection = selection,
-                                        onSelectSection = onSelectSection,
-                                    )
+                                    is GridSlot.Header -> {
+                                        val span = modeGeom.spans.getOrNull(slot.section) ?: return@items
+                                        SectionHeaderSlot(
+                                            span = span,
+                                            snapshot = snapshot,
+                                            today = today,
+                                            grain = headerGrain,
+                                            selection = selection,
+                                            onSelectSection = onSelectSection,
+                                        )
+                                    }
                                     is GridSlot.Cell -> Box {
                                         PagingCell(
                                             item = pages[slot.mediaIndex],
@@ -1009,14 +1013,17 @@ fun MediaPagesGrid(
                                 contentType = { slotContentType(modeGeom.slots[it]) },
                             ) { index ->
                                 when (val slot = modeGeom.slots[index]) {
-                                    is GridSlot.Header -> SectionHeaderSlot(
-                                        span = modeSpans[slot.section],
-                                        snapshot = snapshot,
-                                        today = today,
-                                        grain = headerGrain,
-                                        selection = selection,
-                                        onSelectSection = onSelectSection,
-                                    )
+                                    is GridSlot.Header -> {
+                                        val span = modeGeom.spans.getOrNull(slot.section) ?: return@items
+                                        SectionHeaderSlot(
+                                            span = span,
+                                            snapshot = snapshot,
+                                            today = today,
+                                            grain = headerGrain,
+                                            selection = selection,
+                                            onSelectSection = onSelectSection,
+                                        )
+                                    }
                                     is GridSlot.Cell -> Box {
                                         PagingCell(
                                             item = pages[slot.mediaIndex],
@@ -1058,14 +1065,17 @@ fun MediaPagesGrid(
                                 contentType = { slotContentType(modeGeom.slots[it]) },
                             ) { index ->
                                 when (val slot = modeGeom.slots[index]) {
-                                    is GridSlot.Header -> SectionHeaderSlot(
-                                        span = modeSpans[slot.section],
-                                        snapshot = snapshot,
-                                        today = today,
-                                        grain = headerGrain,
-                                        selection = selection,
-                                        onSelectSection = onSelectSection,
-                                    )
+                                    is GridSlot.Header -> {
+                                        val span = modeGeom.spans.getOrNull(slot.section) ?: return@items
+                                        SectionHeaderSlot(
+                                            span = span,
+                                            snapshot = snapshot,
+                                            today = today,
+                                            grain = headerGrain,
+                                            selection = selection,
+                                            onSelectSection = onSelectSection,
+                                        )
+                                    }
                                     is GridSlot.Cell -> {
                                         val mediaItem = pages.peek(slot.mediaIndex)
                                         val aspect = if (mediaItem != null && mediaItem.width > 0 && mediaItem.height > 0) {
@@ -1111,14 +1121,17 @@ fun MediaPagesGrid(
                                 contentType = { slotContentType(modeGeom.slots[it]) },
                             ) { index ->
                                 when (val slot = modeGeom.slots[index]) {
-                                    is GridSlot.Header -> SectionHeaderSlot(
-                                        span = modeSpans[slot.section],
-                                        snapshot = snapshot,
-                                        today = today,
-                                        grain = headerGrain,
-                                        selection = selection,
-                                        onSelectSection = onSelectSection,
-                                    )
+                                    is GridSlot.Header -> {
+                                        val span = modeGeom.spans.getOrNull(slot.section) ?: return@items
+                                        SectionHeaderSlot(
+                                            span = span,
+                                            snapshot = snapshot,
+                                            today = today,
+                                            grain = headerGrain,
+                                            selection = selection,
+                                            onSelectSection = onSelectSection,
+                                        )
+                                    }
                                     is GridSlot.Row -> Box(
                                         Modifier
                                             .fillMaxWidth()
@@ -1309,8 +1322,8 @@ private fun AlbumDateChrome(
         derivedStateOf {
             val y = scrollY()
             val section = activeSectionIndex(geometry.headerTops, y)
-            val headerY = if (section >= 0) geometry.headerTops[section] - y else 0f
-            if (section >= 0 && datePillVisible(headerY, threshold, selectionActive)) labels.getOrNull(section) else null
+            val headerY = if (section in geometry.headerTops.indices) geometry.headerTops[section] - y else 0f
+            if (section in geometry.headerTops.indices && datePillVisible(headerY, threshold, selectionActive)) labels.getOrNull(section) else null
         }
     }
     var visible by remember { mutableStateOf(false) }

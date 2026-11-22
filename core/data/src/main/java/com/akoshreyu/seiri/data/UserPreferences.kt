@@ -282,6 +282,7 @@ class UserPreferences private constructor(
         val trimmed = query.trim()
         if (trimmed.isEmpty()) return
         dataStore.edit { prefs ->
+            if (prefs[SEARCH_SAVE_HISTORY] == false) return@edit
             val raw = prefs[SEARCH_HISTORY]
             val current = if (raw.isNullOrBlank()) mutableListOf() else {
                 runCatching { json.decodeFromString(listSerializer, raw).toMutableList() }.getOrDefault(mutableListOf())

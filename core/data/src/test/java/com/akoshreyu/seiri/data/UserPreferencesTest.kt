@@ -108,6 +108,11 @@ class UserPreferencesTest {
 
             preferences.setSearchSaveHistory(false)
             assertEquals(false, preferences.searchSaveHistory.first())
+            preferences.addSearchHistory("ignored")
+            assertEquals(emptyList<String>(), preferences.searchHistory.first())
+
+            preferences.setSearchSaveHistory(true)
+            assertEquals(true, preferences.searchSaveHistory.first())
 
             preferences.setViewerQuickActions(listOf("share", "copy"))
             assertEquals(listOf("share", "copy"), preferences.viewerQuickActions.first())

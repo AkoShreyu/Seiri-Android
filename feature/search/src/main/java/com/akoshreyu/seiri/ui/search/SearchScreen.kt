@@ -60,6 +60,7 @@ import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.PushPin
+import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -132,6 +133,7 @@ import com.akoshreyu.seiri.data.FileSize
 import com.akoshreyu.seiri.data.ItemSelection
 import com.akoshreyu.seiri.data.MediaItem
 import com.akoshreyu.seiri.data.TagBadge
+import com.akoshreyu.seiri.data.UserPreferences
 import com.akoshreyu.seiri.data.db.TagSuggestion
 import com.akoshreyu.seiri.search.R
 import com.akoshreyu.seiri.tags.search.ChipPolarity
@@ -246,12 +248,14 @@ fun SearchScreen(
     val liveKey = SearchScope.revealKey(SearchScope.keyOf(scope), viewModel.canonicalQuery(), SearchSort.keyOf(sort))
     val showUntagged by graph.preferences.showUntaggedCounts.collectAsStateWithLifecycle(false)
     val showCountBadges by graph.preferences.showTagCountBadges.collectAsStateWithLifecycle(false)
+    val zoomedInLayout by graph.preferences.zoomedInLayout.collectAsStateWithLifecycle(UserPreferences.ZOOMED_IN_RIVER)
+    val gridSpacing by graph.preferences.gridSpacingDp.collectAsStateWithLifecycle(3)
 
     BackHandler(enabled = true) {
         if (selection.active) {
             viewModel.clearSelection()
-        } else if (mode == SearchScreenMode.Results) {
-            viewModel.setMode(SearchScreenMode.Builder)
+        } else if (mode == SearchScreenMode.Builder && pages.itemCount > 0) {
+            viewModel.setMode(SearchScreenMode.Results)
         } else {
             onBack()
         }
@@ -272,7 +276,7 @@ fun SearchScreen(
             showIndexLine = index.showLine,
             indexed = index.indexed,
             indexTotal = index.total,
-            onBack = onBack,
+            onBack = { if (pages.itemCount > 0) viewModel.setMode(SearchScreenMode.Results) else onBack() },
             onSearch = { viewModel.executeSearch() },
             onDraft = viewModel::replaceDraft,
             onEnter = viewModel::commitDraft,
@@ -308,7 +312,11 @@ fun SearchScreen(
             revealItemId = revealed?.takeIf { it.first == liveKey }?.second,
             showUntagged = showUntagged,
             showCountBadges = showCountBadges,
-            onBack = { viewModel.setMode(SearchScreenMode.Builder) },
+            zoomedInLayout = zoomedInLayout,
+            gridSpacingDp = gridSpacing,
+            lexicon = lexicon,
+            zone = remember { ZoneId.systemDefault() },
+            onBack = onBack,
             onOpenBuilder = { viewModel.setMode(SearchScreenMode.Builder) },
             onSort = viewModel::setSort,
             onGrouping = viewModel::setGrouping,
@@ -1046,6 +1054,10 @@ private fun SearchResultsScreen(
     onShare: () -> Unit,
     inTrash: Boolean,
     snackbarHostState: SnackbarHostState,
+    zoomedInLayout: String = UserPreferences.ZOOMED_IN_RIVER,
+    gridSpacingDp: Int = 3,
+    lexicon: SearchLexicon = SearchLexicon.EMPTY,
+    zone: ZoneId = remember { ZoneId.systemDefault() },
 ) {
     var zoomLevel by rememberSaveable { mutableStateOf(GridZoomLevel.Day) }
     Scaffold(
@@ -1066,34 +1078,50 @@ private fun SearchResultsScreen(
                     inTrash = inTrash,
                 )
             } else {
-                TopAppBar(
-                    expandedHeight = 64.dp,
-                    colors = TopAppBarDefaults.topAppBarColors(
-                        containerColor = MaterialTheme.colorScheme.surface,
-                    ),
-                    title = {
-                        Text(
-                            text = count?.let { pluralStringResource(UiR.plurals.item_count, it, it) } ?: stringResource(UiR.string.search),
-                            fontSize = 20.sp,
-                            lineHeight = 28.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
+                Column {
+                    TopAppBar(
+                        expandedHeight = 64.dp,
+                        colors = TopAppBarDefaults.topAppBarColors(
+                            containerColor = MaterialTheme.colorScheme.surface,
+                        ),
+                        title = {
+                            Text(
+                                text = count?.let { pluralStringResource(UiR.plurals.item_count, it, it) } ?: stringResource(UiR.string.search),
+                                fontSize = 20.sp,
+                                lineHeight = 28.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        },
+                        navigationIcon = {
+                            IconButton(onClick = onBack) {
+                                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(UiR.string.back))
+                            }
+                        },
+                        actions = {
+                            IconButton(onClick = onOpenBuilder) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Tune,
+                                    contentDescription = stringResource(R.string.edit_search),
+                                )
+                            }
+                            SortGroupMenu(
+                                currentSort = sort,
+                                currentGrouping = grouping,
+                                onSort = onSort,
+                                onGrouping = onGrouping,
+                            )
+                        },
+                    )
+                    if (editor.chips.isNotEmpty()) {
+                        ActiveSearchChipsRow(
+                            chips = editor.chips,
+                            lexicon = lexicon,
+                            zone = zone,
+                            onClick = onOpenBuilder,
                         )
-                    },
-                    navigationIcon = {
-                        IconButton(onClick = onBack) {
-                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(UiR.string.back))
-                        }
-                    },
-                    actions = {
-                        SortGroupMenu(
-                            currentSort = sort,
-                            currentGrouping = grouping,
-                            onSort = onSort,
-                            onGrouping = onGrouping,
-                        )
-                    },
-                )
+                    }
+                }
             }
         },
         snackbarHost = { SnackbarHost(snackbarHostState) },
@@ -1136,11 +1164,87 @@ private fun SearchResultsScreen(
                         onSelectSection = onSelectSection,
                         showUntagged = showUntagged,
                         showCountBadges = showCountBadges,
+                        zoomedInLayout = zoomedInLayout,
+                        gridSpacing = gridSpacingDp,
                         grouping = grouping,
                         onGrouping = onGrouping,
                         modifier = Modifier
                             .fillMaxSize()
                             .testTag("search-grid"),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ActiveSearchChipsRow(
+    chips: List<SearchChip>,
+    lexicon: SearchLexicon,
+    zone: ZoneId,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    LazyRow(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        items(chips.size) { index ->
+            val chip = chips[index]
+            val label = chipDisplayLabel(chip, lexicon, zone)
+            val (containerColor, contentColor, icon) = when (chip.polarity) {
+                ChipPolarity.Include -> Triple(
+                    MaterialTheme.colorScheme.secondaryContainer,
+                    MaterialTheme.colorScheme.onSecondaryContainer,
+                    Icons.Filled.Check,
+                )
+                ChipPolarity.Exclude -> Triple(
+                    MaterialTheme.colorScheme.errorContainer,
+                    MaterialTheme.colorScheme.onErrorContainer,
+                    Icons.Filled.Close,
+                )
+                ChipPolarity.AnyOf -> Triple(
+                    MaterialTheme.colorScheme.tertiaryContainer,
+                    MaterialTheme.colorScheme.onTertiaryContainer,
+                    null,
+                )
+            }
+            Surface(
+                shape = RoundedCornerShape(8.dp),
+                color = containerColor,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable(onClick = onClick),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    if (icon != null) {
+                        Icon(
+                            imageVector = icon,
+                            contentDescription = null,
+                            modifier = Modifier.size(12.dp),
+                            tint = contentColor,
+                        )
+                    } else if (chip.polarity == ChipPolarity.AnyOf) {
+                        Text(
+                            text = "~",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 12.sp,
+                            color = contentColor,
+                        )
+                    }
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+                        color = contentColor,
+                        maxLines = 1,
                     )
                 }
             }
@@ -1291,7 +1395,9 @@ internal fun SearchContent(
             revealItemId = revealItemId,
             showUntagged = showUntagged,
             showCountBadges = showCountBadges,
-            onBack = { mode = SearchScreenMode.Builder },
+            lexicon = lexicon,
+            zone = remember { ZoneId.systemDefault() },
+            onBack = onBack,
             onOpenBuilder = { mode = SearchScreenMode.Builder },
             onSort = onSort,
             onGrouping = { currentGrouping = it },

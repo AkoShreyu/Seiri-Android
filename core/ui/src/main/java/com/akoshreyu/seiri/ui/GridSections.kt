@@ -31,6 +31,12 @@ enum class AlbumGrouping {
     None,
 }
 
+fun albumGroupingFromKey(key: String?): AlbumGrouping = when (key?.lowercase()) {
+    "none" -> AlbumGrouping.None
+    "month" -> AlbumGrouping.Month
+    else -> AlbumGrouping.Day
+}
+
 fun sectionGrain(level: GridZoomLevel): SectionGrain =
     if (level == GridZoomLevel.Month) SectionGrain.Month else SectionGrain.Day
 

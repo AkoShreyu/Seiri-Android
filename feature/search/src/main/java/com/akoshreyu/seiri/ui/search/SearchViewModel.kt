@@ -35,6 +35,7 @@ import com.akoshreyu.seiri.tags.search.SearchSort
 import com.akoshreyu.seiri.tags.search.SearchState
 import com.akoshreyu.seiri.tags.search.ValueBounds
 import com.akoshreyu.seiri.ui.AlbumGrouping
+import com.akoshreyu.seiri.ui.albumGroupingFromKey
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
@@ -80,11 +81,12 @@ class SearchViewModel(
     )
     val modeState: StateFlow<SearchScreenMode> = mode.asStateFlow()
 
-    private val grouping = MutableStateFlow(
-        savedState.get<String>(CHOSEN_GROUPING)?.let { runCatching { AlbumGrouping.valueOf(it) }.getOrNull() }
-            ?: AlbumGrouping.Day,
+    private val userGrouping = MutableStateFlow<AlbumGrouping?>(
+        savedState.get<String>(CHOSEN_GROUPING)?.let { runCatching { AlbumGrouping.valueOf(it) }.getOrNull() },
     )
-    val groupingState: StateFlow<AlbumGrouping> = grouping.asStateFlow()
+    val groupingState: StateFlow<AlbumGrouping> = combine(preferences.albumGrouping, userGrouping) { pref, user ->
+        user ?: albumGroupingFromKey(pref)
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, AlbumGrouping.Day)
 
     val pinnedSearches: StateFlow<List<String>> = preferences.searchPinned
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
@@ -201,7 +203,7 @@ class SearchViewModel(
     }
 
     fun setGrouping(next: AlbumGrouping) {
-        grouping.value = next
+        userGrouping.value = next
         savedState[CHOSEN_GROUPING] = next.name
     }
 

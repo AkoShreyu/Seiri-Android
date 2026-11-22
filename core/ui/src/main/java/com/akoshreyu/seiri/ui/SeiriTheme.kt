@@ -407,6 +407,7 @@ fun SeiriTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
     palette: String = "system",
     amoledBlack: Boolean = false,
+    dynamicColor: Boolean = true,
     content: @Composable () -> Unit,
 ) {
     val context = LocalContext.current
@@ -421,7 +422,11 @@ fun SeiriTheme(
         "blossom" -> if (darkTheme) BlossomDark else BlossomLight
         "lavender" -> if (darkTheme) LavenderDark else LavenderLight
         "monochrome" -> if (darkTheme) MonochromeDark else MonochromeLight
-        else -> if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+        else -> if (dynamicColor) {
+            if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+        } else {
+            if (darkTheme) ExpressiveDark else ExpressiveLight
+        }
     }
     val colorScheme = if (darkTheme && amoledBlack) {
         baseScheme.copy(

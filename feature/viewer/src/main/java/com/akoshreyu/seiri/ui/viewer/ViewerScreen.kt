@@ -276,7 +276,7 @@ fun ViewerScreen(
     sort: String = "newest",
     initialItemId: Long = -1L,
     onVisibleItem: (Long) -> Unit = {},
-    onSearchTag: (category: String, name: String, everywhere: Boolean) -> Unit = { _, _, _ -> },
+    onSearchTag: (category: String, name: String, everywhere: Boolean, currentItemId: Long, currentIndex: Int) -> Unit = { _, _, _, _, _ -> },
 ) {
     val graph = LocalSeiriGraph.current
     val viewModel: ViewerViewModel = viewModel(
@@ -545,7 +545,9 @@ fun ViewerScreen(
             },
             onSearchTag = { category, name, everywhere ->
                 infoItem = null
-                onSearchTag(category, name, everywhere)
+                val targetItem = current ?: item
+                val targetIndex = state.items.indexOfFirst { it.id == targetItem.id }.takeIf { it >= 0 } ?: initialIndex
+                onSearchTag(category, name, everywhere, targetItem.id, targetIndex)
             },
         )
     }

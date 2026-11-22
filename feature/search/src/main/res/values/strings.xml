@@ -19,6 +19,7 @@
     <string name="index_progress">%1$s of %2$s indexed</string>
     <string name="suggestion_count">%1$d</string>
     <string name="search_filters">Filters</string>
+    <string name="edit_search">Edit search</string>
     <string name="filter_tags">Tags</string>
     <string name="filter_rating">Rating</string>
     <string name="filter_type">Type</string>

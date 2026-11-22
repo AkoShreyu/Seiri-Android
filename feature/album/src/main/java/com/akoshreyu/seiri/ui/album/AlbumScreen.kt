@@ -189,7 +189,9 @@ import com.akoshreyu.seiri.ui.sectionTitleLabel
 import com.akoshreyu.seiri.ui.datePillVisible
 import com.akoshreyu.seiri.ui.fillBuckets
 import com.akoshreyu.seiri.ui.AlbumGrouping
+import com.akoshreyu.seiri.ui.albumGroupingFromKey
 import com.akoshreyu.seiri.ui.SortGroupMenu
+import kotlinx.coroutines.flow.combine
 import com.akoshreyu.seiri.ui.layoutComfortableSections
 import com.akoshreyu.seiri.ui.layoutSquareSections
 import com.akoshreyu.seiri.ui.scrollFraction
@@ -294,6 +296,7 @@ internal fun albumHeader(key: String, browse: LibraryBrowse): AlbumHeaderState {
 
 class AlbumViewModel(
     private val repository: MediaRepository,
+    private val preferences: UserPreferences,
     private val albumKey: String,
 ) : ViewModel() {
     val header: StateFlow<AlbumHeaderState> = repository.browse
@@ -303,8 +306,10 @@ class AlbumViewModel(
     private val sortState = MutableStateFlow(SearchSort.Newest)
     val sort: StateFlow<SearchSort> = sortState.asStateFlow()
 
-    private val groupingState = MutableStateFlow(AlbumGrouping.Day)
-    val grouping: StateFlow<AlbumGrouping> = groupingState.asStateFlow()
+    private val userGrouping = MutableStateFlow<AlbumGrouping?>(null)
+    val grouping: StateFlow<AlbumGrouping> = combine(preferences.albumGrouping, userGrouping) { pref, user ->
+        user ?: albumGroupingFromKey(pref)
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, AlbumGrouping.Day)
 
     @OptIn(ExperimentalCoroutinesApi::class)
     val pages = sortState.flatMapLatest { sortOrder ->
@@ -316,7 +321,7 @@ class AlbumViewModel(
     }
 
     fun setGrouping(newGrouping: AlbumGrouping) {
-        groupingState.value = newGrouping
+        userGrouping.value = newGrouping
     }
 
     val badges: StateFlow<Map<Long, TagBadge>> = repository.tagBadges
@@ -426,8 +431,8 @@ class AlbumViewModel(
     fun onLaunchFinished(ok: Boolean) = actions.onLaunchFinished(ok)
 
     companion object {
-        fun factory(repository: MediaRepository, albumKey: String): ViewModelProvider.Factory = viewModelFactory {
-            initializer { AlbumViewModel(repository, albumKey) }
+        fun factory(repository: MediaRepository, preferences: UserPreferences, albumKey: String): ViewModelProvider.Factory = viewModelFactory {
+            initializer { AlbumViewModel(repository, preferences, albumKey) }
         }
     }
 }
@@ -455,7 +460,7 @@ fun AlbumScreen(
     val copiedMessage = stringResource(UiR.string.copied_to_clipboard)
     val viewModel: AlbumViewModel = viewModel(
         key = albumKey,
-        factory = AlbumViewModel.factory(graph.repository, albumKey),
+        factory = AlbumViewModel.factory(graph.repository, graph.preferences, albumKey),
     )
     val currentSort by viewModel.sort.collectAsStateWithLifecycle()
     val currentGrouping by viewModel.grouping.collectAsStateWithLifecycle()
