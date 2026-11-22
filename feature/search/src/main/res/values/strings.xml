@@ -52,4 +52,26 @@
     <string name="rating_q">q</string>
     <string name="rating_e">e</string>
     <string name="recent_searches">Recent searches</string>
+    <string name="pinned_searches">Pinned searches</string>
+    <string name="pin_search">Pin to top</string>
+    <string name="unpin_search">Unpin</string>
+    <string name="delete_search">Delete</string>
+    <string name="filter_both">Both</string>
+    <string name="filter_images">Images</string>
+    <string name="filter_videos">Videos</string>
+    <string name="size_less_1mb">&lt; 1 MB</string>
+    <string name="size_1_5mb">1–5 MB</string>
+    <string name="size_5_20mb">5–20 MB</string>
+    <string name="size_more_20mb">&gt; 20 MB</string>
+    <string name="date_past_7_days">Past 7 days</string>
+    <string name="date_past_30_days">Past 30 days</string>
+    <string name="date_this_year">This year</string>
+    <string name="date_custom">Pick date range</string>
+    <string name="tag_count_0">0</string>
+    <string name="tag_count_1_plus">1+</string>
+    <string name="tag_count_2_5">2..5</string>
+    <string name="tag_count_10_plus">10+</string>
+    <string name="show_all_folders">Show all</string>
+    <string name="show_less_folders">Show less</string>
+    <string name="filter_all">All</string>
 </resources>

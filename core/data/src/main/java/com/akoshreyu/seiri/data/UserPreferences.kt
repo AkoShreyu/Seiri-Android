@@ -110,6 +110,15 @@ class UserPreferences private constructor(
         }.distinctUntilChanged()
     }
 
+    val searchPinned: Flow<List<String>> by lazy {
+        dataStore.data.map { prefs ->
+            val raw = prefs[SEARCH_PINNED]
+            if (raw.isNullOrBlank()) emptyList() else {
+                runCatching { json.decodeFromString(listSerializer, raw) }.getOrDefault(emptyList())
+            }
+        }.distinctUntilChanged()
+    }
+
     val themePalette: Flow<String> by lazy {
         dataStore.data.map { it[THEME_PALETTE] ?: "system" }.distinctUntilChanged()
     }
@@ -287,6 +296,44 @@ class UserPreferences private constructor(
     suspend fun clearSearchHistory() {
         dataStore.edit { prefs ->
             prefs.remove(SEARCH_HISTORY)
+        }
+    }
+
+    suspend fun removeSearchHistory(query: String) {
+        val trimmed = query.trim()
+        if (trimmed.isEmpty()) return
+        dataStore.edit { prefs ->
+            val raw = prefs[SEARCH_HISTORY] ?: return@edit
+            val current = runCatching { json.decodeFromString(listSerializer, raw).toMutableList() }.getOrNull() ?: return@edit
+            if (current.remove(trimmed)) {
+                prefs[SEARCH_HISTORY] = json.encodeToString(listSerializer, current)
+            }
+        }
+    }
+
+    suspend fun pinSearch(query: String) {
+        val trimmed = query.trim()
+        if (trimmed.isEmpty()) return
+        dataStore.edit { prefs ->
+            val raw = prefs[SEARCH_PINNED]
+            val current = if (raw.isNullOrBlank()) mutableListOf() else {
+                runCatching { json.decodeFromString(listSerializer, raw).toMutableList() }.getOrDefault(mutableListOf())
+            }
+            current.remove(trimmed)
+            current.add(0, trimmed)
+            prefs[SEARCH_PINNED] = json.encodeToString(listSerializer, current.take(30))
+        }
+    }
+
+    suspend fun unpinSearch(query: String) {
+        val trimmed = query.trim()
+        if (trimmed.isEmpty()) return
+        dataStore.edit { prefs ->
+            val raw = prefs[SEARCH_PINNED] ?: return@edit
+            val current = runCatching { json.decodeFromString(listSerializer, raw).toMutableList() }.getOrNull() ?: return@edit
+            if (current.remove(trimmed)) {
+                prefs[SEARCH_PINNED] = json.encodeToString(listSerializer, current)
+            }
         }
     }
 
@@ -507,6 +554,7 @@ class UserPreferences private constructor(
         private val TAG_GROUP_BY_CATEGORY = booleanPreferencesKey("tag_group_by_category")
         private val SEARCH_SAVE_HISTORY = booleanPreferencesKey("search_save_history")
         private val SEARCH_HISTORY = stringPreferencesKey("search_history")
+        private val SEARCH_PINNED = stringPreferencesKey("search_pinned")
         private val THEME_PALETTE = stringPreferencesKey("theme_palette")
         private val AMOLED_BLACK = booleanPreferencesKey("amoled_black")
         private val THEME_MODE = stringPreferencesKey("theme_mode")

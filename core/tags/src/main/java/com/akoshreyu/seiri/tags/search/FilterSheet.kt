@@ -167,6 +167,18 @@ object FilterSheet {
         return apply(chips, controls.copy(includeFormats = next))
     }
 
+    /** Tri-state cycle for format chip: Inactive -> Include (+) -> Exclude (-) -> Inactive. */
+    fun cycleFormat(chips: List<SearchChip>, raw: String): List<SearchChip> {
+        val clean = cleanExtension(raw)
+        if (!extension.matches(clean)) return chips
+        val current = chips.filterIsInstance<SearchChip.Format>().firstOrNull { it.extension == clean }
+        return when (current?.polarity) {
+            null -> chips + SearchChip.Format(clean, ChipPolarity.Include)
+            ChipPolarity.Include -> chips.map { if (it == current) SearchChip.Format(clean, ChipPolarity.Exclude) else it }
+            ChipPolarity.Exclude, ChipPolarity.AnyOf -> chips.filterNot { it == current }
+        }
+    }
+
     fun toggleFolder(chips: List<SearchChip>, name: String): List<SearchChip> {
         val trimmed = name.trim()
         if (trimmed.isEmpty()) return chips
@@ -178,6 +190,18 @@ object FilterSheet {
             controls.includeFolders + trimmed
         }
         return apply(chips, controls.copy(includeFolders = next))
+    }
+
+    /** Tri-state cycle for folder chip: Inactive -> Include (+) -> Exclude (-) -> Inactive. */
+    fun cycleFolder(chips: List<SearchChip>, name: String): List<SearchChip> {
+        val trimmed = name.trim()
+        if (trimmed.isEmpty()) return chips
+        val current = chips.filterIsInstance<SearchChip.Folder>().firstOrNull { it.name.equals(trimmed, ignoreCase = true) }
+        return when (current?.polarity) {
+            null -> chips + SearchChip.Folder(trimmed, ChipPolarity.Include)
+            ChipPolarity.Include -> chips.map { if (it == current) SearchChip.Folder(trimmed, ChipPolarity.Exclude) else it }
+            ChipPolarity.Exclude, ChipPolarity.AnyOf -> chips.filterNot { it == current }
+        }
     }
 
     fun setStatus(chips: List<SearchChip>, tagged: Boolean?): List<SearchChip> {

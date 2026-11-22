@@ -25,6 +25,12 @@ enum class SectionGrain {
     Month,
 }
 
+enum class AlbumGrouping {
+    Day,
+    Month,
+    None,
+}
+
 fun sectionGrain(level: GridZoomLevel): SectionGrain =
     if (level == GridZoomLevel.Month) SectionGrain.Month else SectionGrain.Day
 

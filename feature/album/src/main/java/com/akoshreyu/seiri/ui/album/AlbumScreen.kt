@@ -187,6 +187,8 @@ import com.akoshreyu.seiri.ui.scrubMediaIndex
 import com.akoshreyu.seiri.ui.sectionTitleLabel
 import com.akoshreyu.seiri.ui.datePillVisible
 import com.akoshreyu.seiri.ui.fillBuckets
+import com.akoshreyu.seiri.ui.AlbumGrouping
+import com.akoshreyu.seiri.ui.SortGroupMenu
 import com.akoshreyu.seiri.ui.layoutComfortableSections
 import com.akoshreyu.seiri.ui.layoutSquareSections
 import com.akoshreyu.seiri.ui.scrollFraction
@@ -288,11 +290,6 @@ internal fun albumHeader(key: String, browse: LibraryBrowse): AlbumHeaderState {
     }
 }
 
-enum class AlbumGrouping {
-    Day,
-    Month,
-    None,
-}
 
 class AlbumViewModel(
     private val repository: MediaRepository,
@@ -325,8 +322,10 @@ class AlbumViewModel(
 
     private val selectionState = MutableStateFlow(ItemSelection())
     val selection: StateFlow<ItemSelection> = selectionState.asStateFlow()
-    val scrubTimes: StateFlow<LongArray> = repository.albumSortTimes(albumKey)
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), LongArray(0))
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val scrubTimes: StateFlow<LongArray> = sortState.flatMapLatest { sortOrder ->
+        repository.albumSortTimes(albumKey, sortOrder)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), LongArray(0))
     private val actions = ItemActionController(repository, viewModelScope, onChanged = ::clearSelection)
 
     init {
@@ -748,100 +747,9 @@ private fun AlbumBrowseContent(
                 gridSpacing = gridSpacing,
                 zoomedInLayout = zoomedInLayout,
                 grouping = currentGrouping,
+                onGrouping = onGrouping,
                 onScrollOffsetChange = { scrollOffset = it },
                 modifier = Modifier.fillMaxWidth().weight(1f),
-            )
-        }
-    }
-}
-
-@Composable
-private fun SortGroupMenu(
-    currentSort: SearchSort,
-    currentGrouping: AlbumGrouping,
-    onSort: (SearchSort) -> Unit,
-    onGrouping: (AlbumGrouping) -> Unit,
-) {
-    var sortMenuOpen by remember { mutableStateOf(false) }
-    Box {
-        IconButton(onClick = { sortMenuOpen = true }) {
-            Icon(
-                Icons.AutoMirrored.Filled.Sort,
-                contentDescription = stringResource(R.string.menu_sort),
-            )
-        }
-        DropdownMenu(
-            expanded = sortMenuOpen,
-            onDismissRequest = { sortMenuOpen = false },
-        ) {
-            Text(
-                text = stringResource(R.string.sort_section),
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
-            )
-            DropdownMenuItem(
-                text = { Text(stringResource(R.string.sort_newest)) },
-                leadingIcon = if (currentSort == SearchSort.Newest) { { Icon(Icons.Filled.Check, null) } } else null,
-                onClick = {
-                    onSort(SearchSort.Newest)
-                    sortMenuOpen = false
-                },
-            )
-            DropdownMenuItem(
-                text = { Text(stringResource(R.string.sort_oldest)) },
-                leadingIcon = if (currentSort == SearchSort.Oldest) { { Icon(Icons.Filled.Check, null) } } else null,
-                onClick = {
-                    onSort(SearchSort.Oldest)
-                    sortMenuOpen = false
-                },
-            )
-            DropdownMenuItem(
-                text = { Text(stringResource(R.string.sort_name)) },
-                leadingIcon = if (currentSort == SearchSort.Name) { { Icon(Icons.Filled.Check, null) } } else null,
-                onClick = {
-                    onSort(SearchSort.Name)
-                    sortMenuOpen = false
-                },
-            )
-            DropdownMenuItem(
-                text = { Text(stringResource(R.string.sort_size)) },
-                leadingIcon = if (currentSort == SearchSort.Size) { { Icon(Icons.Filled.Check, null) } } else null,
-                onClick = {
-                    onSort(SearchSort.Size)
-                    sortMenuOpen = false
-                },
-            )
-            HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
-            Text(
-                text = stringResource(R.string.group_section),
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
-            )
-            DropdownMenuItem(
-                text = { Text(stringResource(R.string.group_day)) },
-                leadingIcon = if (currentGrouping == AlbumGrouping.Day) { { Icon(Icons.Filled.Check, null) } } else null,
-                onClick = {
-                    onGrouping(AlbumGrouping.Day)
-                    sortMenuOpen = false
-                },
-            )
-            DropdownMenuItem(
-                text = { Text(stringResource(R.string.group_month)) },
-                leadingIcon = if (currentGrouping == AlbumGrouping.Month) { { Icon(Icons.Filled.Check, null) } } else null,
-                onClick = {
-                    onGrouping(AlbumGrouping.Month)
-                    sortMenuOpen = false
-                },
-            )
-            DropdownMenuItem(
-                text = { Text(stringResource(R.string.group_none)) },
-                leadingIcon = if (currentGrouping == AlbumGrouping.None) { { Icon(Icons.Filled.Check, null) } } else null,
-                onClick = {
-                    onGrouping(AlbumGrouping.None)
-                    sortMenuOpen = false
-                },
             )
         }
     }
@@ -877,6 +785,7 @@ private fun AlbumPagesGrid(
     gridSpacing: Int = 3,
     zoomedInLayout: String = UserPreferences.ZOOMED_IN_RIVER,
     grouping: AlbumGrouping = AlbumGrouping.Day,
+    onGrouping: (AlbumGrouping) -> Unit = {},
     onScrollOffsetChange: (Float) -> Unit = {},
 ) {
     val view = LocalView.current
@@ -1053,6 +962,7 @@ private fun AlbumPagesGrid(
     }
     val currentShown by rememberUpdatedState(shown)
     val currentOnLevel by rememberUpdatedState(onLevel)
+    val currentOnGrouping by rememberUpdatedState(onGrouping)
     val currentOnOpenItem by rememberUpdatedState(onOpenItem)
     val currentGeometry by rememberUpdatedState(geometry)
     val currentActiveGridMode by rememberUpdatedState(activeGridMode)
@@ -1631,6 +1541,11 @@ private fun AlbumPagesGrid(
                             skipNextModeScroll = true
                             activeGridMode = targetMode
                             currentOnLevel(targetMode.toZoomLevel())
+                            if (targetMode == GalleryLayoutMode.COMPACT_GRID) {
+                                currentOnGrouping(AlbumGrouping.Month)
+                            } else if (grouping == AlbumGrouping.Month && (targetMode == GalleryLayoutMode.COMFORTABLE_GRID || targetMode == GalleryLayoutMode.RIVER_GRID || targetMode == GalleryLayoutMode.MASONRY_GRID)) {
+                                currentOnGrouping(AlbumGrouping.Day)
+                            }
 
                             when (targetMode) {
                                 GalleryLayoutMode.COMPACT_GRID -> gridState5.scrollToItem(anchorSlot, targetScrollOffset)

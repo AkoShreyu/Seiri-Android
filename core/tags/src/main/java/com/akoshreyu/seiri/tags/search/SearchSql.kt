@@ -239,7 +239,9 @@ object SearchSql {
             SearchSort.Newest -> "$capture DESC, items.id DESC"
             SearchSort.Oldest -> "$capture ASC, items.id ASC"
             SearchSort.Name -> "items.name COLLATE NOCASE ASC, items.id ASC"
+            SearchSort.NameDesc -> "items.name COLLATE NOCASE DESC, items.id DESC"
             SearchSort.Size -> "items.size DESC, items.id DESC"
+            SearchSort.SizeAsc -> "items.size ASC, items.id ASC"
             SearchSort.TagCount -> "items.tag_count DESC, items.id DESC"
             SearchSort.Rating ->
                 "CASE items.rating WHEN 'explicit' THEN 0 WHEN 'questionable' THEN 1 " +

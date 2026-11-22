@@ -17,6 +17,7 @@ import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import com.akoshreyu.seiri.tags.search.SearchScope
@@ -36,7 +37,7 @@ class FilterSheetUiTest {
     val rule = createComposeRule()
 
     @Test
-    fun ratingToggleShowsTheSameTokenOnTheBar() {
+    fun typeToggleShowsTheTypeTokenOnTheBar() {
         var chips by mutableStateOf(SearchState().chips)
         rule.setContent {
             SeiriTheme {
@@ -68,9 +69,8 @@ class FilterSheetUiTest {
                 )
             }
         }
-        rule.onAllNodesWithText("rating:g").assertCountEquals(0)
-        rule.onNodeWithContentDescription("Filters").performClick()
-        rule.onNodeWithTag("filter-rating-g").performScrollTo().performClick()
-        rule.onAllNodesWithText("rating:g").assertCountEquals(1)
+        rule.onAllNodesWithText("type: image").assertCountEquals(0)
+        rule.onNodeWithText("Images").performClick()
+        rule.onAllNodesWithText("type: image").assertCountEquals(1)
     }
 }

@@ -62,4 +62,24 @@
         <item quantity="one">%d selected</item>
         <item quantity="other">%d selected</item>
     </plurals>
+    <string name="menu_sort">Sort &amp; group</string>
+    <string name="sort_section">Sort by</string>
+    <string name="sort_date">Date</string>
+    <string name="sort_name">Name</string>
+    <string name="sort_size">Size</string>
+    <string name="order_section">Order</string>
+    <string name="order_descending">Descending</string>
+    <string name="order_ascending">Ascending</string>
+    <string name="group_section">Group by</string>
+    <string name="group_day">Days</string>
+    <string name="group_month">Months</string>
+    <string name="group_none">No grouping</string>
+    <string name="sort_newest">Newest first</string>
+    <string name="sort_oldest">Oldest first</string>
+    <string name="sort_name_asc">Name (A–Z)</string>
+    <string name="sort_name_desc">Name (Z–A)</string>
+    <string name="sort_size_desc">Size (Largest)</string>
+    <string name="sort_size_asc">Size (Smallest)</string>
+    <string name="sort_tag_count">Tag count</string>
+    <string name="sort_rating">Rating</string>
 </resources>

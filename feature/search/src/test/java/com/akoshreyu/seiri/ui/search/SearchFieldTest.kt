@@ -211,18 +211,19 @@ class SearchFieldTest {
     }
 
     @Test
-    fun albumScopeToggleIsShownWhenAnAlbumIsAvailable() {
+    fun albumFolderChipIsShownWhenAnAlbumIsAvailable() {
         val album = "folder:/storage/emulated/0/Pictures"
+        val folderChip = SearchChip.Folder("Pictures", ChipPolarity.Include)
         rule.setContent {
             SeiriTheme {
                 SearchHarness(
+                    editor = SearchState(chips = listOf(folderChip)),
                     albumKey = album,
                     scope = SearchScope.Folder("/storage/emulated/0/Pictures"),
                 )
             }
         }
-        rule.onNodeWithText("Everywhere").assertIsDisplayed()
-        rule.onNodeWithText("Pictures").assertIsDisplayed()
+        rule.onNodeWithText("folder: \"Pictures\"").assertIsDisplayed()
     }
 
     @Test

@@ -40,14 +40,16 @@ import org.robolectric.annotation.Config
 class SearchViewModelTest {
     private lateinit var database: SeiriDatabase
     private lateinit var repository: MediaRepository
+    private lateinit var preferences: UserPreferences
 
     @Before
     fun setUp() {
         val context = ApplicationProvider.getApplicationContext<Application>()
+        preferences = UserPreferences(context)
         database = Room.inMemoryDatabaseBuilder(context, SeiriDatabase::class.java)
             .allowMainThreadQueries()
             .build()
-        repository = MediaRepository(context, UserPreferences(context), database)
+        repository = MediaRepository(context, preferences, database)
     }
 
     @After
@@ -72,6 +74,7 @@ class SearchViewModelTest {
         val albumKey = "folder:$camera"
         val viewModel = SearchViewModel(
             repository = repository,
+            preferences = preferences,
             savedState = SavedStateHandle(mapOf("scope" to "global", "albumKey" to "")),
             albumKey = albumKey,
             initialScope = albumKey,

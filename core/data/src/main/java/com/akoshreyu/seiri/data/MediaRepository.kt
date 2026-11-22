@@ -283,15 +283,15 @@ class MediaRepository(
     }
 
     /**
-     * Capture time of every item in [albumKey], newest first, loaded off the caller thread.
+     * Capture time of every item in [albumKey], in [sort] order, loaded off the caller thread.
      * Re-read when the library changes. Used to place the fast scrubber without paging every row in.
      */
-    fun albumSortTimes(albumKey: String): Flow<LongArray> = flow {
+    fun albumSortTimes(albumKey: String, sort: SearchSort = SearchSort.Newest): Flow<LongArray> = flow {
         var previous = LongArray(0)
         generation.collect {
             val hidden = snapshot().hidden
             val next = try {
-                withContext(Dispatchers.IO) { mediaStore.sortTimes(albumKey, hidden) }
+                withContext(Dispatchers.IO) { mediaStore.sortTimes(albumKey, hidden, sort) }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {

@@ -227,7 +227,9 @@ class MediaStoreReader(context: Context) {
         return when (sort) {
             SearchSort.Oldest -> "$capture ASC, $id ASC"
             SearchSort.Name -> "${MediaStore.MediaColumns.DISPLAY_NAME} COLLATE NOCASE ASC, $id ASC"
+            SearchSort.NameDesc -> "${MediaStore.MediaColumns.DISPLAY_NAME} COLLATE NOCASE DESC, $id DESC"
             SearchSort.Size -> "${MediaStore.MediaColumns.SIZE} DESC, $id DESC"
+            SearchSort.SizeAsc -> "${MediaStore.MediaColumns.SIZE} ASC, $id ASC"
             SearchSort.Newest, SearchSort.TagCount, SearchSort.Rating -> "$capture DESC, $id DESC"
         }
     }

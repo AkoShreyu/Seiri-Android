@@ -169,7 +169,9 @@ enum class SearchSort {
     Newest,
     Oldest,
     Name,
+    NameDesc,
     Size,
+    SizeAsc,
     TagCount,
     Rating,
     ;
@@ -188,7 +190,9 @@ enum class SearchSort {
             Newest -> "newest"
             Oldest -> "oldest"
             Name -> "name"
+            NameDesc -> "name_desc"
             Size -> "size"
+            SizeAsc -> "size_asc"
             TagCount -> "tag_count"
             Rating -> "rating"
         }

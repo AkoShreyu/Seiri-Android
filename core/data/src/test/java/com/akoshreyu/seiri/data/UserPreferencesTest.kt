@@ -115,8 +115,16 @@ class UserPreferencesTest {
             preferences.addSearchHistory("landscape")
             preferences.addSearchHistory("anime")
             assertEquals(listOf("anime", "landscape"), preferences.searchHistory.first())
+            preferences.removeSearchHistory("landscape")
+            assertEquals(listOf("anime"), preferences.searchHistory.first())
             preferences.clearSearchHistory()
             assertEquals(emptyList<String>(), preferences.searchHistory.first())
+
+            preferences.pinSearch("solo")
+            preferences.pinSearch("blue_hair")
+            assertEquals(listOf("blue_hair", "solo"), preferences.searchPinned.first())
+            preferences.unpinSearch("blue_hair")
+            assertEquals(listOf("solo"), preferences.searchPinned.first())
 
             assertEquals(UserPreferences.ZOOMED_IN_RIVER, preferences.zoomedInLayout.first())
             preferences.setZoomedInLayout(UserPreferences.ZOOMED_IN_MASONRY)

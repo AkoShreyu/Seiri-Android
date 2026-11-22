@@ -22,8 +22,10 @@ import com.akoshreyu.seiri.data.ItemActionController
 import com.akoshreyu.seiri.data.ItemSelection
 import com.akoshreyu.seiri.data.MediaItem
 import com.akoshreyu.seiri.data.MediaRepository
+import com.akoshreyu.seiri.data.UserPreferences
 import com.akoshreyu.seiri.data.db.TagSuggestion
 import com.akoshreyu.seiri.tags.search.ChipPolarity
+import com.akoshreyu.seiri.tags.search.FilterSheet
 import com.akoshreyu.seiri.tags.search.SearchChip
 import com.akoshreyu.seiri.tags.search.SearchGrammar
 import com.akoshreyu.seiri.tags.search.SearchInput
@@ -31,6 +33,8 @@ import com.akoshreyu.seiri.tags.search.SearchLexicon
 import com.akoshreyu.seiri.tags.search.SearchScope
 import com.akoshreyu.seiri.tags.search.SearchSort
 import com.akoshreyu.seiri.tags.search.SearchState
+import com.akoshreyu.seiri.tags.search.ValueBounds
+import com.akoshreyu.seiri.ui.AlbumGrouping
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
@@ -51,9 +55,15 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.time.ZoneId
 
+enum class SearchScreenMode {
+    Builder,
+    Results,
+}
+
 @OptIn(ExperimentalCoroutinesApi::class, FlowPreview::class)
 class SearchViewModel(
     private val repository: MediaRepository,
+    private val preferences: UserPreferences,
     private val savedState: SavedStateHandle,
     albumKey: String,
     initialScope: String,
@@ -63,6 +73,24 @@ class SearchViewModel(
     val albumKey: String = albumKey
     private val zone = ZoneId.systemDefault()
     private val lexicon = MutableStateFlow(SearchLexicon.EMPTY)
+
+    private val mode = MutableStateFlow(
+        savedState.get<String>(CHOSEN_MODE)?.let { runCatching { SearchScreenMode.valueOf(it) }.getOrNull() }
+            ?: if (initialQuery.isNotBlank()) SearchScreenMode.Results else SearchScreenMode.Builder,
+    )
+    val modeState: StateFlow<SearchScreenMode> = mode.asStateFlow()
+
+    private val grouping = MutableStateFlow(
+        savedState.get<String>(CHOSEN_GROUPING)?.let { runCatching { AlbumGrouping.valueOf(it) }.getOrNull() }
+            ?: AlbumGrouping.Day,
+    )
+    val groupingState: StateFlow<AlbumGrouping> = grouping.asStateFlow()
+
+    val pinnedSearches: StateFlow<List<String>> = preferences.searchPinned
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    val recentSearches: StateFlow<List<String>> = preferences.searchHistory
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     // Navigation copies route args into this handle under "scope", "query", and "sort".
     // Those values are the raw route strings (and the defaults when a folder key does not
@@ -116,7 +144,15 @@ class SearchViewModel(
             lexicon.value = words
             if (storedQuery.isNotBlank() && state.value.chips.isEmpty()) {
                 publish(state.value.copy(chips = SearchGrammar.chipsFrom(storedQuery, words, zone)))
+            } else if (storedQuery.isBlank() && state.value.chips.isEmpty() && albumKey.isNotEmpty()) {
+                val folderName = albumKey.removePrefix("folder:").substringAfterLast('/').ifEmpty { albumKey.removePrefix("folder:") }
+                if (folderName.isNotEmpty() && folderName != "all" && folderName != "favorites" && folderName != "trash" && folderName != "global") {
+                    publish(state.value.copy(chips = listOf(SearchChip.Folder(folderName, ChipPolarity.Include))))
+                }
             }
+        }
+        viewModelScope.launch {
+            formats.value = repository.visibleExtensions()
         }
         viewModelScope.launch {
             repository.indexStatus.collect { status ->
@@ -159,6 +195,53 @@ class SearchViewModel(
         }
     }
 
+    fun setMode(next: SearchScreenMode) {
+        mode.value = next
+        savedState[CHOSEN_MODE] = next.name
+    }
+
+    fun setGrouping(next: AlbumGrouping) {
+        grouping.value = next
+        savedState[CHOSEN_GROUPING] = next.name
+    }
+
+    fun pinSearch(query: String) {
+        viewModelScope.launch { preferences.pinSearch(query) }
+    }
+
+    fun unpinSearch(query: String) {
+        viewModelScope.launch { preferences.unpinSearch(query) }
+    }
+
+    fun deleteSearch(query: String) {
+        viewModelScope.launch {
+            preferences.removeSearchHistory(query)
+            preferences.unpinSearch(query)
+        }
+    }
+
+    fun executeSearch(query: String? = null) {
+        if (query != null) {
+            val chips = SearchGrammar.chipsFrom(query, lexicon.value, zone)
+            publish(state.value.copy(chips = chips, draft = ""))
+            viewModelScope.launch { preferences.addSearchHistory(query) }
+            setMode(SearchScreenMode.Results)
+            return
+        }
+        if (state.value.draft.isNotBlank()) {
+            commitDraft()
+        }
+        val currentChips = state.value.chips
+        val problems = SearchGrammar.contradictions(currentChips, lexicon.value)
+        if (SearchGrammar.canRun(currentChips, problems, scope.value)) {
+            val canonical = canonicalQuery()
+            if (canonical.isNotBlank()) {
+                viewModelScope.launch { preferences.addSearchHistory(canonical) }
+            }
+            setMode(SearchScreenMode.Results)
+        }
+    }
+
     fun replaceDraft(next: String) = publish(SearchInput.replaceText(state.value, next, lexicon.value, zone))
 
     fun commitDraft() = publish(SearchInput.enter(state.value, lexicon.value, zone))
@@ -170,8 +253,10 @@ class SearchViewModel(
 
     fun backspace() = publish(SearchInput.backspace(state.value))
 
-    fun pickSuggestion(name: String, category: String) =
-        publish(SearchInput.pick(state.value, name, category, lexicon.value))
+    fun pickSuggestion(name: String, category: String) {
+        val next = SearchInput.pick(state.value, name, category, lexicon.value)
+        publish(next.copy(draft = ""))
+    }
 
     fun setPolarity(index: Int, polarity: ChipPolarity) =
         publish(SearchInput.setPolarity(state.value, index, polarity))
@@ -181,6 +266,47 @@ class SearchViewModel(
     fun replaceChips(next: List<SearchChip>) {
         if (next == state.value.chips) return
         publish(state.value.copy(chips = next, selected = null))
+    }
+
+    fun setType(type: String?) {
+        val current = state.value.chips.filterNot { it is SearchChip.Type }
+        val next = if (type == null) current else current + SearchChip.Type(type, ChipPolarity.Include)
+        publish(state.value.copy(chips = next))
+    }
+
+    fun cycleFormat(extension: String) {
+        val next = FilterSheet.cycleFormat(state.value.chips, extension)
+        publish(state.value.copy(chips = next))
+    }
+
+    fun cycleFolder(name: String) {
+        val next = FilterSheet.cycleFolder(state.value.chips, name)
+        publish(state.value.copy(chips = next))
+    }
+
+    fun setSize(bounds: ValueBounds?) {
+        val next = FilterSheet.setSize(state.value.chips, bounds)
+        publish(state.value.copy(chips = next))
+    }
+
+    fun setModified(bounds: ValueBounds?) {
+        val next = FilterSheet.setModified(state.value.chips, bounds)
+        publish(state.value.copy(chips = next))
+    }
+
+    fun setTaken(bounds: ValueBounds?) {
+        val next = FilterSheet.setTaken(state.value.chips, bounds)
+        publish(state.value.copy(chips = next))
+    }
+
+    fun setStatus(tagged: Boolean?) {
+        val next = FilterSheet.setStatus(state.value.chips, tagged)
+        publish(state.value.copy(chips = next))
+    }
+
+    fun setTagCount(bounds: ValueBounds?) {
+        val next = FilterSheet.setCount(state.value.chips, bounds)
+        publish(state.value.copy(chips = next))
     }
 
     fun openFilters() {
@@ -309,9 +435,12 @@ class SearchViewModel(
         private const val CHOSEN_SCOPE = "chosenScope"
         private const val CHOSEN_SORT = "chosenSort"
         private const val CHOSEN_QUERY = "chosenQuery"
+        private const val CHOSEN_MODE = "chosenMode"
+        private const val CHOSEN_GROUPING = "chosenGrouping"
 
         fun factory(
             repository: MediaRepository,
+            preferences: UserPreferences,
             albumKey: String,
             initialScope: String,
             initialQuery: String,
@@ -320,6 +449,7 @@ class SearchViewModel(
             initializer {
                 SearchViewModel(
                     repository = repository,
+                    preferences = preferences,
                     savedState = createSavedStateHandle(),
                     albumKey = albumKey,
                     initialScope = initialScope,
@@ -330,4 +460,3 @@ class SearchViewModel(
         }
     }
 }
-

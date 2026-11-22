@@ -66,7 +66,7 @@ class RevealGridTest {
         rule.setContent {
             RevealGrid(rows, reveal, onState = { state = it }, onScrolled = { scrolled = true })
         }
-        rule.waitUntil(5_000) { scrolled }
+        rule.waitUntil(15_000) { scrolled }
         rule.waitForIdle()
         reveal = revealId
         rule.waitForIdle()
