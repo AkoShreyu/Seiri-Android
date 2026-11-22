@@ -238,4 +238,25 @@ class GridSectionsTest {
         }
         assertTrue(geo.headerTops[0] == 0f)
     }
+
+    @Test
+    fun albumGridGeometriesDispatchesCorrectModeGeometries() {
+        val spans = listOf(SectionSpan(1L, 0, 4))
+        val compact = layoutSquareSections(spans, columns = 5, cellPx = 100f, gapPx = 2f, headerPx = 40f)
+        val comfortable = layoutSquareSections(spans, columns = 3, cellPx = 150f, gapPx = 4f, headerPx = 40f)
+        val zoomedIn = layoutSquareSections(spans, columns = 2, cellPx = 200f, gapPx = 6f, headerPx = 40f)
+
+        val geoms = AlbumGridGeometries(
+            compact = compact,
+            comfortable = comfortable,
+            zoomedIn = zoomedIn,
+            zoomedInMode = GalleryLayoutMode.MASONRY_GRID,
+        )
+
+        assertEquals(compact, geoms.geometryFor(GalleryLayoutMode.COMPACT_GRID))
+        assertEquals(comfortable, geoms.geometryFor(GalleryLayoutMode.COMFORTABLE_GRID))
+        assertEquals(zoomedIn, geoms.geometryFor(GalleryLayoutMode.MASONRY_GRID))
+        assertEquals(zoomedIn, geoms.geometryFor(GalleryLayoutMode.RIVER_GRID))
+        assertEquals(SectionGeometry.Empty, AlbumGridGeometries.Empty.geometryFor(GalleryLayoutMode.COMFORTABLE_GRID))
+    }
 }

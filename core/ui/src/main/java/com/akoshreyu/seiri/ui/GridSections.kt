@@ -186,6 +186,33 @@ data class SectionGeometry(
     }
 }
 
+/**
+ * Precomputed immutable geometries for all active grid levels.
+ * Guarantees zero allocation, zero cache misses, and synchronous access during touch gestures.
+ */
+data class AlbumGridGeometries(
+    val compact: SectionGeometry,
+    val comfortable: SectionGeometry,
+    val zoomedIn: SectionGeometry,
+    val zoomedInMode: GalleryLayoutMode = GalleryLayoutMode.RIVER_GRID,
+) {
+    fun geometryFor(mode: GalleryLayoutMode): SectionGeometry = when (mode) {
+        GalleryLayoutMode.COMPACT_GRID -> compact
+        GalleryLayoutMode.COMFORTABLE_GRID -> comfortable
+        GalleryLayoutMode.MASONRY_GRID,
+        GalleryLayoutMode.RIVER_GRID -> zoomedIn
+    }
+
+    companion object {
+        val Empty = AlbumGridGeometries(
+            compact = SectionGeometry.Empty,
+            comfortable = SectionGeometry.Empty,
+            zoomedIn = SectionGeometry.Empty,
+            zoomedInMode = GalleryLayoutMode.RIVER_GRID,
+        )
+    }
+}
+
 /** Square cells with a full-width header before each dated section. */
 fun layoutSquareSections(
     spans: List<SectionSpan>,
