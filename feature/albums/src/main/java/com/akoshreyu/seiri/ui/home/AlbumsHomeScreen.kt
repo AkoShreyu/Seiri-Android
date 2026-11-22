@@ -12,6 +12,12 @@
 package com.akoshreyu.seiri.ui.home
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
@@ -67,7 +73,9 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ProgressIndicatorDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -93,6 +101,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.pluralStringResource
@@ -496,7 +505,7 @@ fun AlbumsHomeContent(
                 )
             } else if (showAll) {
                 Column(Modifier.fillMaxSize()) {
-                    IndexLine(state)
+                    IndexProgressBar(state)
                     LazyVerticalGrid(
                         columns = GridCells.Adaptive(148.dp),
                         modifier = Modifier.weight(1f).fillMaxWidth(),
@@ -534,7 +543,7 @@ fun AlbumsHomeContent(
                         .verticalScroll(homeScroll)
                         .padding(bottom = 16.dp + contentBottomPadding),
                 ) {
-                    IndexLine(state)
+                    IndexProgressBar(state)
                     if (layout.pinned.isNotEmpty()) {
                         SectionHeader(
                             title = stringResource(R.string.pinned),
@@ -649,18 +658,62 @@ private val CoverHeight = 104.dp
 private val AlbumTextBlock = 72.dp
 
 @Composable
-private fun IndexLine(state: AlbumsHomeUiState) {
-    if (!state.indexStatus.showLine) return
-    Text(
-        text = stringResource(
-            R.string.index_progress,
-            FileSize.grouped(state.indexStatus.indexed),
-            FileSize.grouped(state.indexStatus.total),
-        ),
-        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-        style = MaterialTheme.typography.labelLarge,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-    )
+private fun IndexProgressBar(state: AlbumsHomeUiState, modifier: Modifier = Modifier) {
+    val status = state.indexStatus
+    AnimatedVisibility(
+        visible = status.showLine,
+        enter = fadeIn() + expandVertically(),
+        exit = fadeOut() + shrinkVertically(),
+        modifier = modifier,
+    ) {
+        val fraction = if (status.total > 0) {
+            (status.indexed.toFloat() / status.total.toFloat()).coerceIn(0f, 1f)
+        } else {
+            0f
+        }
+        val animatedProgress by animateFloatAsState(
+            targetValue = fraction,
+            animationSpec = ProgressIndicatorDefaults.ProgressAnimationSpec,
+            label = "indexingProgress",
+        )
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = stringResource(R.string.indexing_media),
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
+                    color = MaterialTheme.colorScheme.primary,
+                )
+                Text(
+                    text = stringResource(
+                        R.string.index_progress,
+                        FileSize.grouped(status.indexed),
+                        FileSize.grouped(status.total),
+                    ),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            LinearProgressIndicator(
+                progress = { animatedProgress },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(6.dp)
+                    .clip(RoundedCornerShape(3.dp)),
+                color = MaterialTheme.colorScheme.primary,
+                trackColor = MaterialTheme.colorScheme.secondaryContainer,
+                strokeCap = StrokeCap.Round,
+            )
+        }
+    }
 }
 
 @Composable

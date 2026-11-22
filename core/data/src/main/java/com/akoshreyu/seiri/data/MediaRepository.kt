@@ -161,12 +161,9 @@ class MediaRepository(
     }
 
     fun onAppHidden() {
-        session.incrementAndGet()
-        indexJob?.cancel()
-        if (registered) {
-            appContext.contentResolver.unregisterContentObserver(observer)
-            registered = false
-        }
+        // Keep observer and active indexing alive in the application IO scope so
+        // background updates (such as newly detected files, folders, or tag edits)
+        // can finish without aborting.
     }
 
     suspend fun refresh() {

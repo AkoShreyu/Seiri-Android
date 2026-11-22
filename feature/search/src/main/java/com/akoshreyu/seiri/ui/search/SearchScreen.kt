@@ -94,6 +94,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -153,6 +154,7 @@ import com.akoshreyu.seiri.ui.LocalGalleryViewerBridge
 import com.akoshreyu.seiri.ui.LocalSeiriGraph
 import com.akoshreyu.seiri.ui.Lora
 import com.akoshreyu.seiri.ui.MediaGridCell
+import com.akoshreyu.seiri.ui.MediaPagesGrid
 import com.akoshreyu.seiri.ui.MediaThumbnail
 import com.akoshreyu.seiri.ui.R as UiR
 import com.akoshreyu.seiri.ui.SeiriShare
@@ -315,6 +317,7 @@ fun SearchScreen(
             },
             onLongPressItem = viewModel::longPressItem,
             onToggleItem = viewModel::toggleItem,
+            onSelectSection = viewModel::selectSection,
             onClearSelection = viewModel::clearSelection,
             onSelectUntagged = viewModel::selectUntagged,
             onDrag = viewModel::dragTo,
@@ -1029,6 +1032,7 @@ private fun SearchResultsScreen(
     onOpenItem: (Int, Long) -> Unit,
     onLongPressItem: (Long) -> Unit,
     onToggleItem: (Long) -> Unit,
+    onSelectSection: (List<Long>) -> Unit,
     onClearSelection: () -> Unit,
     onSelectUntagged: () -> Unit,
     onDrag: (List<Long>, Long) -> Unit,
@@ -1043,6 +1047,7 @@ private fun SearchResultsScreen(
     inTrash: Boolean,
     snackbarHostState: SnackbarHostState,
 ) {
+    var zoomLevel by rememberSaveable { mutableStateOf(GridZoomLevel.Day) }
     Scaffold(
         modifier = Modifier.fillMaxSize(),
         topBar = {
@@ -1081,9 +1086,6 @@ private fun SearchResultsScreen(
                         }
                     },
                     actions = {
-                        IconButton(onClick = onOpenBuilder) {
-                            Icon(Icons.Filled.FilterList, contentDescription = stringResource(R.string.search_filters))
-                        }
                         SortGroupMenu(
                             currentSort = sort,
                             currentGrouping = grouping,
@@ -1119,87 +1121,27 @@ private fun SearchResultsScreen(
                     }
                 }
                 else -> {
-                    val gridState = rememberPagingRevealState(revealItemId, pages)
-                    val dayColumns = rememberSquareColumns(GridZoomLevel.Day)
-                    var viewportHeight by remember { mutableFloatStateOf(0f) }
-                    val order = pages.itemSnapshotList.mapNotNull { it?.id }
-                    LazyVerticalGrid(
-                        columns = GridCells.Fixed(dayColumns.coerceAtLeast(1)),
-                        state = gridState,
+                    MediaPagesGrid(
+                        pages = pages,
+                        badges = badges,
+                        revealItemId = revealItemId,
+                        selection = selection,
+                        level = zoomLevel,
+                        onLevel = { zoomLevel = it },
+                        onOpenItem = onOpenItem,
+                        onToggleItem = onToggleItem,
+                        onLongPressItem = onLongPressItem,
+                        onDrag = onDrag,
+                        onDragEnd = onDragEnd,
+                        onSelectSection = onSelectSection,
+                        showUntagged = showUntagged,
+                        showCountBadges = showCountBadges,
+                        grouping = grouping,
+                        onGrouping = onGrouping,
                         modifier = Modifier
                             .fillMaxSize()
-                            .testTag("search-grid")
-                            .onSizeChanged { viewportHeight = it.height.toFloat() }
-                            .photoDragSelect(
-                                itemAt = { position ->
-                                    val hit = gridState.layoutInfo.visibleItemsInfo.firstOrNull { info ->
-                                        position.x >= info.offset.x &&
-                                            position.x < info.offset.x + info.size.width &&
-                                            position.y >= info.offset.y &&
-                                            position.y < info.offset.y + info.size.height
-                                    } ?: return@photoDragSelect null
-                                    pages.itemSnapshotList.getOrNull(hit.index)?.id
-                                },
-                                viewportHeightPx = { viewportHeight },
-                                scrollBy = { gridState.scrollBy(it) },
-                                onLongPress = onLongPressItem,
-                                onMove = { onDrag(order, it) },
-                                onEnd = onDragEnd,
-                            ),
-                        contentPadding = PaddingValues(0.dp),
-                        horizontalArrangement = Arrangement.spacedBy(GridZoomMotion.GUTTER_DP.dp),
-                        verticalArrangement = Arrangement.spacedBy(GridZoomMotion.GUTTER_DP.dp),
-                    ) {
-                        items(
-                            count = pages.itemCount,
-                            key = pages.itemKey { it.id },
-                            contentType = { "cell" },
-                        ) { index ->
-                            val item = pages[index]
-                            if (item == null) {
-                                Box(Modifier.aspectRatio(1f).background(gridPlaceholderColor()))
-                            } else {
-                                val shown = displayedBadge(item, badges[item.id])
-                                val bridge = LocalGalleryViewerBridge.current
-                                var coordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
-                                DisposableEffect(item.id, bridge) {
-                                    onDispose {
-                                        bridge.removeThumbnailBounds(item.id)
-                                    }
-                                }
-                                MediaGridCell(
-                                    item = item,
-                                    selectionActive = selection.active,
-                                    onClick = {
-                                        if (selection.active) {
-                                            onToggleItem(item.id)
-                                        } else {
-                                            bridge.originBounds = coordinates?.takeIf { it.isAttached }?.boundsInRoot() ?: bridge.getThumbnailBounds(item.id)
-                                            onOpenItem(index, item.id)
-                                        }
-                                    },
-                                    selected = item.id in selection.ids,
-                                    thumbnail = { thumb, itemModifier ->
-                                        MediaThumbnail(
-                                            thumb,
-                                            itemModifier
-                                                .onGloballyPositioned { layoutCoordinates ->
-                                                    coordinates = layoutCoordinates
-                                                    if (layoutCoordinates.isAttached) {
-                                                        bridge.setThumbnailBounds(thumb.id, layoutCoordinates.boundsInRoot())
-                                                    }
-                                                }
-                                                .sharedTransitionKey(SeiriShare.media(thumb.id)),
-                                        )
-                                    },
-                                    badge = shown,
-                                    showTags = shown != null,
-                                    showUntaggedStatus = showUntagged,
-                                    showCountBadge = showCountBadges,
-                                )
-                            }
-                        }
-                    }
+                            .testTag("search-grid"),
+                    )
                 }
             }
         }
@@ -1245,6 +1187,7 @@ internal fun SearchContent(
     selection: ItemSelection = ItemSelection(),
     onLongPressItem: (Long) -> Unit = {},
     onToggleItem: (Long) -> Unit = {},
+    onSelectSection: (List<Long>) -> Unit = {},
     onClearSelection: () -> Unit = {},
     onSelectUntagged: () -> Unit = {},
     snackbarHostState: SnackbarHostState? = null,
@@ -1355,6 +1298,7 @@ internal fun SearchContent(
             onOpenItem = onOpenItem,
             onLongPressItem = onLongPressItem,
             onToggleItem = onToggleItem,
+            onSelectSection = onSelectSection,
             onClearSelection = onClearSelection,
             onSelectUntagged = onSelectUntagged,
             onDrag = onDrag,

@@ -333,6 +333,20 @@ class SearchViewModel(
         selectionState.update { it.tap(id) }
     }
 
+    /** Header tap selects the loaded ids in that day or month, or clears them when they are all in. */
+    fun selectSection(ids: List<Long>) {
+        if (ids.isEmpty()) return
+        selectionState.update { state ->
+            val picked = ids.toSet()
+            val base = state.endDrag()
+            if (picked.all { it in base.ids }) {
+                base.copy(ids = base.ids - picked, active = (base.ids - picked).isNotEmpty())
+            } else {
+                base.copy(ids = base.ids + picked, active = true)
+            }
+        }
+    }
+
     fun clearSelection() {
         selectionState.value = ItemSelection()
     }

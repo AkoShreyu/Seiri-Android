@@ -15,7 +15,7 @@ data class IndexStatus(
     val running: Boolean,
     val firstScan: Boolean,
 ) {
-    val showLine: Boolean get() = firstScan && running && total > 0
+    val showLine: Boolean get() = running && total > 0
 
     companion object {
         val Idle = IndexStatus(indexed = 0, total = 0, running = false, firstScan = false)

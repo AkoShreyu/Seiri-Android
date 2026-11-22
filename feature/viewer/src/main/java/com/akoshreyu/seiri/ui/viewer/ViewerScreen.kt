@@ -20,9 +20,16 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearOutSlowInEasing
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import kotlinx.coroutines.launch
 import com.akoshreyu.seiri.ui.LocalGalleryViewerBridge
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Rect
@@ -1064,13 +1071,10 @@ private fun ViewerBottomBar(
                         }
                     }
                     "favorite" -> {
-                        IconButton(onClick = onFavorite) {
-                            Icon(
-                                if (item.isFavorite) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
-                                contentDescription = stringResource(UiR.string.action_favourite),
-                                tint = if (item.isFavorite) Color(0xFFFF5252) else Color.White,
-                            )
-                        }
+                        ViewerFavoriteButton(
+                            isFavorite = item.isFavorite,
+                            onClick = onFavorite,
+                        )
                     }
                     "delete" -> {
                         IconButton(onClick = onDelete) {
@@ -1152,6 +1156,54 @@ private fun ViewerBottomBar(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun ViewerFavoriteButton(
+    isFavorite: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val haptic = LocalHapticFeedback.current
+    val coroutineScope = rememberCoroutineScope()
+    val scale = remember { Animatable(1f) }
+    val tint by animateColorAsState(
+        targetValue = if (isFavorite) Color(0xFFFF5252) else Color.White,
+        animationSpec = tween(durationMillis = 200),
+        label = "favorite_tint",
+    )
+
+    IconButton(
+        onClick = {
+            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+            coroutineScope.launch {
+                scale.snapTo(1f)
+                scale.animateTo(
+                    targetValue = 1.35f,
+                    animationSpec = tween(durationMillis = 100, easing = LinearOutSlowInEasing),
+                )
+                scale.animateTo(
+                    targetValue = 1f,
+                    animationSpec = spring(
+                        dampingRatio = Spring.DampingRatioMediumBouncy,
+                        stiffness = Spring.StiffnessMedium,
+                    ),
+                )
+            }
+            onClick()
+        },
+        modifier = modifier,
+    ) {
+        Icon(
+            imageVector = if (isFavorite) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
+            contentDescription = stringResource(UiR.string.action_favourite),
+            tint = tint,
+            modifier = Modifier.graphicsLayer {
+                scaleX = scale.value
+                scaleY = scale.value
+            },
+        )
     }
 }
 
