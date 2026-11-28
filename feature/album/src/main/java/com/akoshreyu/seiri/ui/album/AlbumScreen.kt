@@ -36,6 +36,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -43,6 +44,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListItemInfo
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -63,10 +65,18 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.RestoreFromTrash
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.draw.clip
@@ -392,6 +402,31 @@ class AlbumViewModel(
         }
     }
 
+    fun selectAll() {
+        viewModelScope.launch {
+            val ids = repository.allIdsInAlbum(albumKey).toSet()
+            selectionState.update { state ->
+                if (!state.active) state else state.select(ids)
+            }
+        }
+    }
+
+    fun restoreAll() {
+        if (!inTrash) return
+        viewModelScope.launch {
+            val ids = repository.trashItemIds()
+            if (ids.isNotEmpty()) actions.trash(ids, trashed = false)
+        }
+    }
+
+    fun deleteAll() {
+        if (!inTrash) return
+        viewModelScope.launch {
+            val ids = repository.trashItemIds()
+            if (ids.isNotEmpty()) actions.delete(ids)
+        }
+    }
+
     fun requestRename() {
         val id = selectionState.value.ids.singleOrNull() ?: return
         actions.requestRename(id)
@@ -469,7 +504,12 @@ fun AlbumScreen(
     val badges by viewModel.badges.collectAsStateWithLifecycle()
     val selection by viewModel.selection.collectAsStateWithLifecycle()
     val scrubTimes by viewModel.scrubTimes.collectAsStateWithLifecycle()
-    val zoomedInLayout by preferences.zoomedInLayout.collectAsStateWithLifecycle(UserPreferences.ZOOMED_IN_RIVER)
+    val observedZoomedInLayout by preferences.zoomedInLayout.collectAsStateWithLifecycle(initialValue = null)
+    var cachedZoomedInLayout by rememberSaveable { mutableStateOf<String?>(null) }
+    val zoomedInLayout = observedZoomedInLayout ?: cachedZoomedInLayout ?: return
+    if (observedZoomedInLayout != null && observedZoomedInLayout != cachedZoomedInLayout) {
+        cachedZoomedInLayout = observedZoomedInLayout
+    }
     LaunchedEffect(selection.active) { onSelectionActiveChange(selection.active) }
     DisposableEffect(Unit) {
         onDispose { onSelectionActiveChange(false) }
@@ -477,6 +517,8 @@ fun AlbumScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     var confirmDelete by remember { mutableStateOf(false) }
     var confirmTrashOpen by remember { mutableStateOf(false) }
+    var confirmRestoreAll by remember { mutableStateOf(false) }
+    var confirmDeleteAll by remember { mutableStateOf(false) }
     val confirmTrash by graph.preferences.confirmTrash.collectAsStateWithLifecycle(false)
     val savedGridCellDp by graph.preferences.gridCellDp.collectAsStateWithLifecycle(null)
     val zoomLevel = rememberGridZoomLevel(graph.preferences, savedGridCellDp)
@@ -487,6 +529,53 @@ fun AlbumScreen(
         onRename = viewModel::rename,
         onRelocate = viewModel::relocate,
     )
+    if (confirmRestoreAll) {
+        val totalCount = header.fileCount.coerceAtLeast(pages.itemCount)
+        AlertDialog(
+            onDismissRequest = { confirmRestoreAll = false },
+            title = { Text(stringResource(R.string.trash_restore_all_title)) },
+            text = { Text(stringResource(R.string.trash_restore_all_body, totalCount)) },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        confirmRestoreAll = false
+                        viewModel.restoreAll()
+                    },
+                ) {
+                    Text(stringResource(R.string.trash_restore_all))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmRestoreAll = false }) {
+                    Text(stringResource(UiR.string.action_cancel))
+                }
+            },
+        )
+    }
+    if (confirmDeleteAll) {
+        val totalCount = header.fileCount.coerceAtLeast(pages.itemCount)
+        AlertDialog(
+            onDismissRequest = { confirmDeleteAll = false },
+            title = { Text(stringResource(R.string.trash_delete_all_title)) },
+            text = { Text(stringResource(R.string.trash_delete_all_body, totalCount)) },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        confirmDeleteAll = false
+                        viewModel.deleteAll()
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                ) {
+                    Text(stringResource(R.string.trash_delete_all))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmDeleteAll = false }) {
+                    Text(stringResource(UiR.string.action_cancel))
+                }
+            },
+        )
+    }
     if (confirmDelete) {
         DeleteConfirmDialog(
             count = selection.ids.size.coerceAtLeast(1),
@@ -525,6 +614,9 @@ fun AlbumScreen(
         onToggleItem = viewModel::toggleItem,
         onClearSelection = viewModel::clearSelection,
         onSelectUntagged = viewModel::selectUntagged,
+        onSelectAll = viewModel::selectAll,
+        onRestoreAll = { confirmRestoreAll = true },
+        onDeleteAll = { confirmDeleteAll = true },
         snackbarHostState = snackbarHostState,
         inTrash = viewModel.inTrash,
         onFavourite = viewModel::favouriteSelection,
@@ -586,6 +678,9 @@ private fun AlbumBrowseContent(
     onToggleItem: (Long) -> Unit,
     onClearSelection: () -> Unit,
     onSelectUntagged: () -> Unit,
+    onSelectAll: () -> Unit,
+    onRestoreAll: () -> Unit,
+    onDeleteAll: () -> Unit,
     snackbarHostState: SnackbarHostState,
     inTrash: Boolean,
     onFavourite: () -> Unit,
@@ -668,6 +763,7 @@ private fun AlbumBrowseContent(
                     count = selection.ids.size,
                     onClear = onClearSelection,
                     onSelectUntagged = onSelectUntagged,
+                    onSelectAll = onSelectAll,
                     onFavourite = onFavourite,
                     onRename = onRename,
                     onMove = onMove,
@@ -730,6 +826,42 @@ private fun AlbumBrowseContent(
                             }
                         },
                     )
+                }
+            }
+            if (!selection.active && inTrash && header.fileCount.coerceAtLeast(pages.itemCount) > 0) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    FilledTonalButton(
+                        onClick = onRestoreAll,
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Icon(
+                            Icons.Filled.RestoreFromTrash,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(stringResource(R.string.trash_restore_all))
+                    }
+                    OutlinedButton(
+                        onClick = onDeleteAll,
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            contentColor = MaterialTheme.colorScheme.error,
+                        ),
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Icon(
+                            Icons.Filled.DeleteForever,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(stringResource(R.string.trash_delete_all))
+                    }
                 }
             }
             MediaPagesGrid(

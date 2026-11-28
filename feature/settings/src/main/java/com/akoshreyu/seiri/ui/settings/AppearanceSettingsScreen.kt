@@ -31,6 +31,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.outlined.Contrast
 import androidx.compose.material.icons.outlined.DarkMode
+import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -55,6 +56,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.akoshreyu.seiri.data.UserPreferences
 import com.akoshreyu.seiri.settings.R
 import com.akoshreyu.seiri.ui.R as UiR
 import com.akoshreyu.seiri.ui.ThemePalettes
@@ -66,11 +68,13 @@ fun AppearanceSettingsScreen(
     themeMode: String,
     dynamicColor: Boolean,
     gridSpacingDp: Int,
+    startTab: String,
     onThemePalette: (String) -> Unit,
     onAmoledBlack: (Boolean) -> Unit,
     onThemeMode: (String) -> Unit,
     onDynamicColor: (Boolean) -> Unit,
     onGridSpacingDp: (Int) -> Unit,
+    onStartTab: (String) -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -82,6 +86,58 @@ fun AppearanceSettingsScreen(
     }
 
     var showThemeDialog by remember { mutableStateOf(false) }
+    var showStartTabDialog by remember { mutableStateOf(false) }
+
+    if (showStartTabDialog) {
+        AlertDialog(
+            onDismissRequest = { showStartTabDialog = false },
+            title = { Text(stringResource(R.string.settings_start_tab)) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    val tabs = listOf(
+                        UserPreferences.START_TAB_PHOTOS to stringResource(UiR.string.tab_photos),
+                        UserPreferences.START_TAB_COLLECTIONS to stringResource(UiR.string.tab_collections),
+                        UserPreferences.START_TAB_TAGS to stringResource(UiR.string.tab_tags),
+                    )
+                    tabs.forEach { (tabKey, label) ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable {
+                                    onStartTab(tabKey)
+                                    showStartTabDialog = false
+                                }
+                                .padding(horizontal = 12.dp, vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.bodyLarge,
+                                fontWeight = if (startTab == tabKey) FontWeight.Bold else FontWeight.Normal,
+                                color = if (startTab == tabKey) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                            )
+                            if (startTab == tabKey) {
+                                Icon(
+                                    imageVector = Icons.Filled.Check,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = {
+                TextButton(onClick = { showStartTabDialog = false }) {
+                    Text(stringResource(android.R.string.cancel))
+                }
+            },
+        )
+    }
 
     if (showThemeDialog) {
         AlertDialog(
@@ -271,9 +327,21 @@ fun AppearanceSettingsScreen(
                 )
             }
 
-            // Grid spacing card group
+            // Grid spacing & startup tab card group
             item {
+                val startTabSummary = when (startTab) {
+                    UserPreferences.START_TAB_COLLECTIONS -> stringResource(UiR.string.tab_collections)
+                    UserPreferences.START_TAB_TAGS -> stringResource(UiR.string.tab_tags)
+                    else -> stringResource(UiR.string.tab_photos)
+                }
                 SettingsCardGroup {
+                    SettingsActionItem(
+                        title = stringResource(R.string.settings_start_tab),
+                        summary = startTabSummary,
+                        icon = Icons.Outlined.Home,
+                        onClick = { showStartTabDialog = true },
+                    )
+                    SettingsDivider()
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()

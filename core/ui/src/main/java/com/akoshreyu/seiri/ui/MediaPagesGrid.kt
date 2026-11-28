@@ -55,6 +55,7 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -62,6 +63,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -88,9 +90,13 @@ import com.akoshreyu.seiri.data.MediaItem
 import com.akoshreyu.seiri.data.TagBadge
 import com.akoshreyu.seiri.data.UserPreferences
 import com.akoshreyu.seiri.ui.justified.comfortableAspect
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.roundToInt
 
 private data class ActiveGridSnapshot(
@@ -216,7 +222,60 @@ fun MediaPagesGrid(
     val zoomedInMode = remember(zoomedInLayout) {
         GridZoomLevel.Comfortable.toLayoutMode(zoomedInLayout)
     }
-    val geometries = remember(
+
+    fun computeGeometry(mode: GalleryLayoutMode): SectionGeometry {
+        if (pageCount <= 0 || viewportWidth <= 0f) return SectionGeometry.Empty
+        val modeSpans = spansFor(mode)
+        return when (mode) {
+            GalleryLayoutMode.COMPACT_GRID -> {
+                val colsCompact = fixedColumns ?: 5
+                layoutSquareSections(
+                    spans = modeSpans,
+                    columns = colsCompact.coerceAtLeast(1),
+                    cellPx = squareCellSize(viewportWidth, colsCompact, gapPx),
+                    gapPx = gapPx,
+                    headerPx = headerPx,
+                )
+            }
+            GalleryLayoutMode.COMFORTABLE_GRID -> {
+                val colsComfortable = fixedColumns ?: 3
+                layoutSquareSections(
+                    spans = modeSpans,
+                    columns = colsComfortable.coerceAtLeast(1),
+                    cellPx = squareCellSize(viewportWidth, colsComfortable, gapPx),
+                    gapPx = gapPx,
+                    headerPx = headerPx,
+                )
+            }
+            GalleryLayoutMode.MASONRY_GRID -> {
+                val colsMasonry = fixedColumns ?: 2
+                val masonryGap = with(density) { 6.dp.toPx() }
+                layoutMasonrySections(
+                    spans = modeSpans,
+                    aspects = aspects,
+                    columns = colsMasonry.coerceAtLeast(1),
+                    viewportWidthPx = viewportWidth,
+                    gapPx = masonryGap,
+                    headerPx = headerPx,
+                )
+            }
+            GalleryLayoutMode.RIVER_GRID -> {
+                layoutComfortableSections(
+                    spans = modeSpans,
+                    aspects = aspects,
+                    widthPx = viewportWidth.toInt().coerceAtLeast(1),
+                    gapPx = comfortableGap,
+                    headerPx = headerPx,
+                    targetRowPx = with(density) { com.akoshreyu.seiri.ui.justified.ComfortableRows.TARGET_ROW_HEIGHT_DP.dp.roundToPx() },
+                    minRowPx = with(density) { com.akoshreyu.seiri.ui.justified.ComfortableRows.MIN_ROW_HEIGHT_DP.dp.roundToPx() },
+                    maxRowPx = with(density) { com.akoshreyu.seiri.ui.justified.ComfortableRows.MAX_ROW_HEIGHT_DP.dp.roundToPx() },
+                    minHorizontalGapPx = with(density) { com.akoshreyu.seiri.ui.justified.ComfortableRows.MIN_HORIZONTAL_GAP_DP.dp.roundToPx() },
+                )
+            }
+        }
+    }
+
+    val layoutSignature = remember(
         pageCount,
         scrubTimes,
         daySpans,
@@ -229,75 +288,44 @@ fun MediaPagesGrid(
         density,
         zoomedInMode,
         grouping,
-    ) {
-        if (pageCount <= 0 || viewportWidth <= 0f) {
-            AlbumGridGeometries.Empty
-        } else {
-            val compactSpans = spansFor(GalleryLayoutMode.COMPACT_GRID)
-            val comfortableSpans = spansFor(GalleryLayoutMode.COMFORTABLE_GRID)
-            val zoomedInSpans = spansFor(zoomedInMode)
+    ) { Any() }
+    val modeGeometries = remember { mutableStateMapOf<GalleryLayoutMode, SectionGeometry>() }
+    val modeSignatures = remember { mutableStateMapOf<GalleryLayoutMode, Any>() }
+    val currentLayoutSignature by rememberUpdatedState(layoutSignature)
+    val currentComputeGeometry by rememberUpdatedState(::computeGeometry)
 
-            val colsCompact = fixedColumns ?: 5
-            val compactGeom = layoutSquareSections(
-                spans = compactSpans,
-                columns = colsCompact.coerceAtLeast(1),
-                cellPx = squareCellSize(viewportWidth, colsCompact, gapPx),
-                gapPx = gapPx,
-                headerPx = headerPx,
-            )
-
-            val colsComfortable = fixedColumns ?: 3
-            val comfortableGeom = layoutSquareSections(
-                spans = comfortableSpans,
-                columns = colsComfortable.coerceAtLeast(1),
-                cellPx = squareCellSize(viewportWidth, colsComfortable, gapPx),
-                gapPx = gapPx,
-                headerPx = headerPx,
-            )
-
-            val zoomedInGeom = when (zoomedInMode) {
-                GalleryLayoutMode.MASONRY_GRID -> {
-                    val colsMasonry = fixedColumns ?: 2
-                    val masonryGap = with(density) { 6.dp.toPx() }
-                    layoutMasonrySections(
-                        spans = zoomedInSpans,
-                        aspects = aspects,
-                        columns = colsMasonry.coerceAtLeast(1),
-                        viewportWidthPx = viewportWidth,
-                        gapPx = masonryGap,
-                        headerPx = headerPx,
-                    )
-                }
-                else -> {
-                    layoutComfortableSections(
-                        spans = zoomedInSpans,
-                        aspects = aspects,
-                        widthPx = viewportWidth.toInt().coerceAtLeast(1),
-                        gapPx = comfortableGap,
-                        headerPx = headerPx,
-                        targetRowPx = with(density) { com.akoshreyu.seiri.ui.justified.ComfortableRows.TARGET_ROW_HEIGHT_DP.dp.roundToPx() },
-                        minRowPx = with(density) { com.akoshreyu.seiri.ui.justified.ComfortableRows.MIN_ROW_HEIGHT_DP.dp.roundToPx() },
-                        maxRowPx = with(density) { com.akoshreyu.seiri.ui.justified.ComfortableRows.MAX_ROW_HEIGHT_DP.dp.roundToPx() },
-                        minHorizontalGapPx = with(density) { com.akoshreyu.seiri.ui.justified.ComfortableRows.MIN_HORIZONTAL_GAP_DP.dp.roundToPx() },
-                    )
-                }
-            }
-
-            AlbumGridGeometries(
-                compact = compactGeom,
-                comfortable = comfortableGeom,
-                zoomedIn = zoomedInGeom,
-                zoomedInMode = zoomedInMode,
-            )
-        }
+    fun geometryFor(mode: GalleryLayoutMode): SectionGeometry {
+        if (pageCount <= 0 || viewportWidth <= 0f) return SectionGeometry.Empty
+        val sig = currentLayoutSignature
+        val existing = modeGeometries[mode]
+        if (existing != null && modeSignatures[mode] === sig) return existing
+        val computed = currentComputeGeometry(mode)
+        modeGeometries[mode] = computed
+        modeSignatures[mode] = sig
+        return computed
     }
 
-    val currentGeometries by rememberUpdatedState(geometries)
+    LaunchedEffect(currentMode, layoutSignature) {
+        if (pageCount <= 0 || viewportWidth <= 0f) return@LaunchedEffect
+        if (modeSignatures[currentMode] === layoutSignature) return@LaunchedEffect
+        val computed = withContext(Dispatchers.Default) {
+            currentComputeGeometry(currentMode)
+        }
+        modeGeometries[currentMode] = computed
+        modeSignatures[currentMode] = layoutSignature
+    }
 
-    fun geometryFor(mode: GalleryLayoutMode): SectionGeometry = currentGeometries.geometryFor(mode)
-
-    val geometry = remember(currentMode, geometries) {
-        geometries.geometryFor(currentMode)
+    val geometry = if (pageCount <= 0 || viewportWidth <= 0f) {
+        SectionGeometry.Empty
+    } else if (modeSignatures[currentMode] === layoutSignature) {
+        modeGeometries[currentMode] ?: geometryFor(currentMode)
+    } else {
+        val existing = modeGeometries[currentMode]
+        if (existing == null || existing.cellRects.isEmpty() || pageCount <= 400) {
+            geometryFor(currentMode)
+        } else {
+            existing
+        }
     }
     val currentShown by rememberUpdatedState(shown)
     val currentOnLevel by rememberUpdatedState(onLevel)
@@ -330,9 +358,8 @@ fun MediaPagesGrid(
     fun snapshotActiveGrid(
         mode: GalleryLayoutMode,
         touchPosition: Offset? = null,
-        geoms: AlbumGridGeometries = currentGeometries,
     ): ActiveGridSnapshot {
-        val geom = geoms.geometryFor(mode)
+        val geom = geometryFor(mode)
         val fallbackTouch = touchPosition ?: Offset(viewportWidth / 2f, viewportHeight / 2f)
 
         when (mode) {
@@ -507,8 +534,15 @@ fun MediaPagesGrid(
             GalleryLayoutMode.MASONRY_GRID -> staggeredGridState.layoutInfo.visibleItemsInfo.minByOrNull { it.index }?.let { it.index to it.offset.y.toFloat() }
             GalleryLayoutMode.RIVER_GRID -> listState.layoutInfo.visibleItemsInfo.minByOrNull { it.index }?.let { info: LazyListItemInfo -> info.index to info.offset.toFloat() }
         } ?: return 0f
-        val top = currentGeometries.geometryFor(mode).slotTops.getOrNull(first.first) ?: return 0f
+        val top = geometryFor(mode).slotTops.getOrNull(first.first) ?: return 0f
         return top - first.second
+    }
+
+    fun hasVisibleSlots(mode: GalleryLayoutMode): Boolean = when (mode) {
+        GalleryLayoutMode.COMPACT_GRID -> gridState5.layoutInfo.visibleItemsInfo.isNotEmpty()
+        GalleryLayoutMode.COMFORTABLE_GRID -> gridState3.layoutInfo.visibleItemsInfo.isNotEmpty()
+        GalleryLayoutMode.MASONRY_GRID -> staggeredGridState.layoutInfo.visibleItemsInfo.isNotEmpty()
+        GalleryLayoutMode.RIVER_GRID -> listState.layoutInfo.visibleItemsInfo.isNotEmpty()
     }
 
     LaunchedEffect(shown, zoomedInLayout) {
@@ -519,52 +553,21 @@ fun MediaPagesGrid(
                 activeGridMode = targetMode
                 return@LaunchedEffect
             }
-            val snapshot = snapshotActiveGrid(activeGridMode, geoms = currentGeometries)
-            val anchorMedia = snapshot.anchorMediaIndex
-            val targetGeometry = currentGeometries.geometryFor(targetMode)
-            val anchorSlot = targetGeometry.mediaSlot.getOrElse(anchorMedia) { anchorMedia }
-            val targetScrollOffset = scrollOffsetForViewportTop(snapshot.anchorViewportY)
-
-            if (!isMorphing && viewportWidth > 0f && viewportHeight > 0f && snapshot.visibleMediaIndices.isNotEmpty()) {
-                val sourceGeom = currentGeometries.geometryFor(activeGridMode)
-                morphSourceMode = activeGridMode
-                morphDestMode = targetMode
-                morphSourceGeometry = sourceGeom
-                morphDestGeometry = targetGeometry
-                morphAnchorIndex = anchorMedia
-                morphAnchorViewportY = snapshot.anchorViewportY
-                morphVisibleIndices = snapshot.visibleMediaIndices
-                morphSourceScrollY = snapshot.scrollY
-                morphPanOffset = Offset.Zero
-                morphRubberScale = 1f
-                isMorphing = true
-                isSettling = true
-                indicatorVisible = true
-                scope.launch {
-                    morphProgress.snapTo(0f)
-                    morphProgress.animateTo(
-                        targetValue = 1f,
-                        animationSpec = spring(
-                            dampingRatio = Spring.DampingRatioNoBouncy,
-                            stiffness = Spring.StiffnessMediumLow,
-                        ),
-                    )
-                    activeGridMode = targetMode
-                    when (targetMode) {
-                        GalleryLayoutMode.COMPACT_GRID -> gridState5.scrollToItem(anchorSlot, targetScrollOffset)
-                        GalleryLayoutMode.COMFORTABLE_GRID -> gridState3.scrollToItem(anchorSlot, targetScrollOffset)
-                        GalleryLayoutMode.MASONRY_GRID -> staggeredGridState.scrollToItem(anchorSlot, targetScrollOffset)
-                        GalleryLayoutMode.RIVER_GRID -> listState.scrollToItem(anchorSlot, targetScrollOffset)
-                    }
-                    delay(24L)
-                    isMorphing = false
-                    isSettling = false
-                    morphProgress.snapTo(0f)
-                    delay(500L)
-                    indicatorVisible = false
+            val atTop = contentScrollY() <= 1f
+            val snapshot = if (atTop) null else snapshotActiveGrid(activeGridMode)
+            activeGridMode = targetMode
+            if (atTop || snapshot == null || snapshot.visibleMediaIndices.isEmpty()) {
+                when (targetMode) {
+                    GalleryLayoutMode.COMPACT_GRID -> gridState5.scrollToItem(0, 0)
+                    GalleryLayoutMode.COMFORTABLE_GRID -> gridState3.scrollToItem(0, 0)
+                    GalleryLayoutMode.MASONRY_GRID -> staggeredGridState.scrollToItem(0, 0)
+                    GalleryLayoutMode.RIVER_GRID -> listState.scrollToItem(0, 0)
                 }
             } else {
-                activeGridMode = targetMode
+                val anchorMedia = snapshot.anchorMediaIndex
+                val targetGeometry = geometryFor(targetMode)
+                val anchorSlot = targetGeometry.mediaSlot.getOrElse(anchorMedia) { anchorMedia }
+                val targetScrollOffset = scrollOffsetForViewportTop(snapshot.anchorViewportY)
                 when (targetMode) {
                     GalleryLayoutMode.COMPACT_GRID -> gridState5.scrollToItem(anchorSlot, targetScrollOffset)
                     GalleryLayoutMode.COMFORTABLE_GRID -> gridState3.scrollToItem(anchorSlot, targetScrollOffset)
@@ -731,9 +734,8 @@ fun MediaPagesGrid(
                     if (!activePinch) {
                         if (startSpan == 0f) startSpan = span
                         if (kotlin.math.abs(span - startSpan) >= slop) {
-                            val activeGeoms = currentGeometries
                             currentSourceMode = currentActiveGridMode
-                            val sourceGeom = activeGeoms.geometryFor(currentSourceMode)
+                            val sourceGeom = geometryFor(currentSourceMode)
                             if (sourceGeom.cellRects.isEmpty()) {
                                 return@awaitEachGesture
                             }
@@ -754,7 +756,7 @@ fun MediaPagesGrid(
                             currentTargetMode = targetLayout
                             morphDestMode = targetLayout
 
-                            val snapshot = currentSnapshotActiveGrid(currentSourceMode, gestureCentroid, activeGeoms)
+                            val snapshot = snapshotActiveGrid(currentSourceMode, gestureCentroid)
                             morphAnchorIndex = snapshot.anchorMediaIndex
                             morphAnchorViewportY = snapshot.anchorViewportY
                             morphVisibleIndices = snapshot.visibleMediaIndices
@@ -764,7 +766,7 @@ fun MediaPagesGrid(
                             morphSourceGeometry = activeSourceGeom
 
                             if (targetLayout != null) {
-                                activeDestGeom = activeGeoms.geometryFor(targetLayout)
+                                activeDestGeom = geometryFor(targetLayout)
                                 morphDestGeometry = activeDestGeom
                                 val p = if (towardLarger) {
                                     ((currentZoom - 1f) / 0.5f).coerceIn(0f, 1f)
@@ -793,7 +795,7 @@ fun MediaPagesGrid(
                             currentTargetMode = targetLayout
                             morphDestMode = targetLayout
                             if (targetLayout != null) {
-                                activeDestGeom = currentGeometries.geometryFor(targetLayout)
+                                activeDestGeom = geometryFor(targetLayout)
                                 morphDestGeometry = activeDestGeom
                             } else {
                                 activeDestGeom = null
@@ -873,7 +875,7 @@ fun MediaPagesGrid(
                             )
                             view.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
 
-                            val destGeom = activeDestGeom ?: currentGeometries.geometryFor(targetMode)
+                            val destGeom = activeDestGeom ?: geometryFor(targetMode)
                             val anchorSlot = destGeom.mediaSlot.getOrElse(morphAnchorIndex) { morphAnchorIndex }
                             val targetScrollOffset = scrollOffsetForViewportTop(morphAnchorViewportY + morphPanOffset.y)
 
@@ -893,7 +895,13 @@ fun MediaPagesGrid(
                                 GalleryLayoutMode.RIVER_GRID -> listState.scrollToItem(anchorSlot, targetScrollOffset)
                             }
 
-                            delay(24L)
+                            if (destGeom.slots.isNotEmpty()) {
+                                kotlinx.coroutines.withTimeoutOrNull(180L) {
+                                    snapshotFlow { hasVisibleSlots(targetMode) }.first { it }
+                                }
+                            }
+                            withFrameNanos { }
+                            withFrameNanos { }
                             isSettling = false
                             isMorphing = false
                             morphGestureProgress = 0f
@@ -931,9 +939,14 @@ fun MediaPagesGrid(
                     alpha = if (isMorphing) 0f else 1f
                 },
         ) {
-            if (pages.itemCount == 0 && pages.loadState.refresh is LoadState.Loading) {
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator()
+            val waitingForFirstItems = pages.itemCount == 0 &&
+                pages.loadState.refresh !is LoadState.Error &&
+                (pages.loadState.refresh is LoadState.Loading || !pages.loadState.refresh.endOfPaginationReached)
+            if (waitingForFirstItems) {
+                if (pages.loadState.refresh is LoadState.Loading) {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator()
+                    }
                 }
             } else {
                 val modeGeom = geometryFor(activeGridMode)

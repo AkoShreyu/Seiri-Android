@@ -39,6 +39,7 @@ fun thumbnailCacheKey(item: MediaItem): String = "${item.id}:${item.dateModified
 fun viewerImageRequest(context: android.content.Context, item: MediaItem): ImageRequest =
     ImageRequest.Builder(context)
         .data(item.contentUri)
+        .size(2048)
         .memoryCacheKey("full:${thumbnailCacheKey(item)}")
         .placeholderMemoryCacheKey(MemoryCache.Key(thumbnailCacheKey(item)))
         .crossfade(false)

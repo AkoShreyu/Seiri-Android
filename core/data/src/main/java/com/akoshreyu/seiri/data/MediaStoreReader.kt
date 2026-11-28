@@ -163,6 +163,19 @@ class MediaStoreReader(context: Context) {
         return idsMatching(base, ids)
     }
 
+    fun allIdsInAlbum(albumKey: String, hiddenFolders: Set<String>): List<Long> {
+        val base = albumSelection(albumKey, hiddenFolders) ?: return emptyList()
+        val idColumn = MediaStore.Files.FileColumns._ID
+        val cursor = queryCursor(base, sort = null, limit = null, offset = null, projection = ID_PROJECTION)
+            ?: return emptyList()
+        val ids = ArrayList<Long>(cursor.count.coerceAtLeast(0))
+        cursor.use { rows ->
+            val column = rows.getColumnIndexOrThrow(idColumn)
+            while (rows.moveToNext()) ids += rows.getLong(column)
+        }
+        return ids
+    }
+
     /** Ids from [ids] that still exist with the requested trash flag. */
     fun idsPresent(ids: Collection<Long>, trashed: Boolean): Set<Long> {
         if (ids.isEmpty()) return emptySet()

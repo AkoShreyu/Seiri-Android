@@ -190,6 +190,37 @@ class UserPreferences private constructor(
         dataStore.data.map { it[ZOOMED_IN_LAYOUT] ?: ZOOMED_IN_RIVER }.distinctUntilChanged()
     }
 
+    val startTab: Flow<String> by lazy {
+        dataStore.data.map { prefs ->
+            when (prefs[START_TAB]) {
+                START_TAB_COLLECTIONS, START_TAB_TAGS, START_TAB_PHOTOS -> prefs[START_TAB]!!
+                else -> START_TAB_PHOTOS
+            }
+        }.distinctUntilChanged()
+    }
+
+    val animatedImageControlsEnabled: Flow<Boolean> by lazy {
+        dataStore.data.map { it[VIEWER_ANIMATED_CONTROLS] == true }.distinctUntilChanged()
+    }
+
+    suspend fun currentStartTab(): String = startTab.first()
+
+    suspend fun setStartTab(tab: String) {
+        val normalized = when (tab) {
+            START_TAB_COLLECTIONS, START_TAB_TAGS -> tab
+            else -> START_TAB_PHOTOS
+        }
+        dataStore.edit { prefs ->
+            if (normalized == START_TAB_PHOTOS) prefs.remove(START_TAB) else prefs[START_TAB] = normalized
+        }
+    }
+
+    suspend fun setAnimatedImageControlsEnabled(enabled: Boolean) {
+        dataStore.edit { prefs ->
+            if (enabled) prefs[VIEWER_ANIMATED_CONTROLS] = true else prefs.remove(VIEWER_ANIMATED_CONTROLS)
+        }
+    }
+
     suspend fun setZoomedInLayout(layout: String) {
         dataStore.edit { prefs ->
             if (layout == ZOOMED_IN_RIVER) prefs.remove(ZOOMED_IN_LAYOUT) else prefs[ZOOMED_IN_LAYOUT] = layout
@@ -532,6 +563,9 @@ class UserPreferences private constructor(
         const val GRID_CELL_MAX_DP = 220
         const val ZOOMED_IN_RIVER = "river"
         const val ZOOMED_IN_MASONRY = "masonry"
+        const val START_TAB_PHOTOS = "photos"
+        const val START_TAB_COLLECTIONS = "collections"
+        const val START_TAB_TAGS = "tags"
 
         const val MAX_VIEWER_QUICK_ACTIONS = 5
         val ALL_VIEWER_ACTIONS = listOf("share", "favorite", "delete", "copy", "move", "edit", "set_as", "info", "rename")
@@ -565,6 +599,8 @@ class UserPreferences private constructor(
         private val VIEWER_HIDE_TITLE = booleanPreferencesKey("viewer_hide_title")
         private val VIEWER_HIDE_INFO_FILENAME = booleanPreferencesKey("viewer_hide_info_filename")
         private val VIEWER_INFO_ORDER = stringPreferencesKey("viewer_info_order")
+        private val VIEWER_ANIMATED_CONTROLS = booleanPreferencesKey("viewer_animated_controls")
+        private val START_TAB = stringPreferencesKey("start_tab")
         private val HIDDEN_SHORTCUTS = stringSetPreferencesKey("hidden_shortcuts")
         private val GRID_CELL_DP = intPreferencesKey("grid_cell_dp")
         private val INDEX_COMPLETE = booleanPreferencesKey("initial_index_complete")

@@ -187,6 +187,31 @@ class LibraryIndexerTest {
         assertEquals(total, progress.last().first)
         assertFalse(progress.last().third)
         assertNotNull(coverAtFirstBatch)
+
+        // Second pass with no changes emits no running progress, only final idle status.
+        val unchangedProgress = ArrayList<Triple<Int, Int, Boolean>>()
+        indexer.index(media, FolderSync(emptySet(), emptyList())) { indexed, count, running ->
+            unchangedProgress += Triple(indexed, count, running)
+        }
+        assertTrue(unchangedProgress.none { it.third })
+        assertEquals(listOf(Triple(0, 0, false)), unchangedProgress)
+
+        // Adding two new items reports progress 0..2 rather than 0..602.
+        val added = (0 until 2).map { offset ->
+            val id = total + offset + 1L
+            media(
+                id = id,
+                path = "/storage/emulated/0/Pictures/Twitter/new_$offset.jpg",
+                modified = 2_000L + offset,
+                size = 100,
+            ).also { item -> store.put(item.path, "rating: general\n1girl\n", mtime = 3, size = 12) }
+        }
+        val incrementalProgress = ArrayList<Triple<Int, Int, Boolean>>()
+        indexer.index(media + added, FolderSync(emptySet(), emptyList())) { indexed, count, running ->
+            incrementalProgress += Triple(indexed, count, running)
+        }
+        assertEquals(Triple(0, 2, true), incrementalProgress.first())
+        assertEquals(Triple(2, 2, false), incrementalProgress.last())
     }
 
     @Test(timeout = 120_000)

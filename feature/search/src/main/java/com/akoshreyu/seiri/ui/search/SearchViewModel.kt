@@ -363,6 +363,19 @@ class SearchViewModel(
         }
     }
 
+    fun selectAll() {
+        val currentEditor = state.value
+        val currentScope = scope.value
+        val currentSort = sort.value
+        viewModelScope.launch {
+            val bound = repository.bindSearch(currentEditor.chips, currentScope, currentSort) ?: return@launch
+            val ids = repository.allSearchIds(bound).toSet()
+            selectionState.update { itemState ->
+                if (!itemState.active) itemState else itemState.select(ids)
+            }
+        }
+    }
+
     fun requestRename() {
         val id = selectionState.value.ids.singleOrNull() ?: return
         actions.requestRename(id)

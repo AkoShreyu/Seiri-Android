@@ -17,7 +17,6 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
-import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -55,6 +54,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavDestination
 import androidx.navigation.NavDestination.Companion.hasRoute
+import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -62,6 +62,7 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
 import com.akoshreyu.seiri.data.AlbumSources
+import com.akoshreyu.seiri.data.UserPreferences
 import com.akoshreyu.seiri.tags.search.SearchGrammar
 import com.akoshreyu.seiri.tags.search.SearchScope
 import com.akoshreyu.seiri.ui.album.AlbumScreen
@@ -160,6 +161,10 @@ fun SeiriNavHost(
     val viewerHideTitle by settingsViewModel.viewerHideTitle.collectAsStateWithLifecycle()
     val viewerHideInfoFilename by settingsViewModel.viewerHideInfoFilename.collectAsStateWithLifecycle()
     val viewerInfoOrder by settingsViewModel.viewerInfoOrder.collectAsStateWithLifecycle()
+    val startTabPref by settingsViewModel.startTab.collectAsStateWithLifecycle()
+    val animatedImageControls by settingsViewModel.animatedImageControlsEnabled.collectAsStateWithLifecycle()
+    val observedStartTab by graph.preferences.startTab.collectAsStateWithLifecycle(initialValue = null)
+    val homeTabRoute = remember(observedStartTab) { startTabRouteForKey(observedStartTab ?: UserPreferences.START_TAB_PHOTOS) }
     val browseCatalog by graph.repository.browse.collectAsStateWithLifecycle()
 
     LifecycleResumeEffect(context) {
@@ -167,7 +172,8 @@ fun SeiriNavHost(
         onPauseOrDispose { }
     }
 
-    LaunchedEffect(access.allFiles, access.mediaManagement) {
+    LaunchedEffect(access.allFiles, access.mediaManagement, observedStartTab) {
+        if (startOnAlbums && observedStartTab == null) return@LaunchedEffect
         val onPermissions = navController.currentDestination?.hasRoute<PermissionsRoute>() == true
         when {
             !access.ready && !onPermissions -> {
@@ -177,7 +183,7 @@ fun SeiriNavHost(
                 }
             }
             access.ready && onPermissions -> {
-                navController.navigate(PhotosTabRoute) {
+                navController.navigate(homeTabRoute) {
                     popUpTo<PermissionsRoute> { inclusive = true }
                     launchSingleTop = true
                 }
@@ -185,20 +191,16 @@ fun SeiriNavHost(
         }
     }
 
-    // Forward still crossfades. Album pops keep the home opaque and fade the album out on
-    // [SeiriShare.AlbumPopFadeSpec]: the progress NavHost seeks is the platform's sprung,
-    // rebased back progress, about 0.14–0.15 when the finger has crossed ~30% of the width.
     val backEntry by navController.currentBackStackEntryAsState()
-    val otherTabRoot = backEntry?.destination?.hasRoute<CollectionsTabRoute>() == true ||
-        backEntry?.destination?.hasRoute<TagsTabRoute>() == true
-    BackHandler(enabled = activeViewer == null && otherTabRoot) { navController.openTab(PhotosTabRoute) }
-
     val currentTab = when {
         backEntry?.destination?.hasRoute<PhotosTabRoute>() == true -> SeiriTab.Photos
         backEntry?.destination?.hasRoute<CollectionsTabRoute>() == true -> SeiriTab.Collections
         backEntry?.destination?.hasRoute<TagsTabRoute>() == true -> SeiriTab.Tags
         else -> null
     }
+    val nonStartRootTab = currentTab != null && tabRoute(currentTab) != homeTabRoute
+    BackHandler(enabled = activeViewer == null && nonStartRootTab) { navController.openTab(homeTabRoute) }
+
     var lastActiveTab by rememberSaveable { mutableStateOf(SeiriTab.Photos) }
     if (currentTab != null) {
         lastActiveTab = currentTab
@@ -211,15 +213,14 @@ fun SeiriNavHost(
     val navEnter = fadeIn(animationSpec = SeiriShare.ContentFadeSpec)
     val navExit = fadeOut(animationSpec = SeiriShare.ContentFadeSpec)
     val galleryBridge = remember { GalleryViewerBridge() }
-    SharedTransitionLayout(modifier = modifier.fillMaxSize()) {
+    if (!startOnAlbums || observedStartTab != null) {
         CompositionLocalProvider(
-            LocalSharedTransitionScope provides this,
             LocalGalleryViewerBridge provides galleryBridge,
         ) {
-            Box(modifier = Modifier.fillMaxSize()) {
+            Box(modifier = modifier.fillMaxSize()) {
                 NavHost(
                     navController = navController,
-                    startDestination = if (startOnAlbums) PhotosTabRoute else PermissionsRoute,
+                    startDestination = if (startOnAlbums) homeTabRoute else PermissionsRoute,
                     modifier = Modifier.fillMaxSize(),
                     enterTransition = {
                         val initialTab = initialState.destination.tabIndex()
@@ -323,7 +324,7 @@ fun SeiriNavHost(
                         ProvideTransition {
                             PermissionsScreen(
                                 onContinue = {
-                                    navController.navigate(PhotosTabRoute) {
+                                    navController.navigate(homeTabRoute) {
                                         popUpTo<PermissionsRoute> { inclusive = true }
                                         launchSingleTop = true
                                     }
@@ -405,11 +406,13 @@ fun SeiriNavHost(
                                 themeMode = themeMode,
                                 dynamicColor = dynamicColor,
                                 gridSpacingDp = gridSpacing,
+                                startTab = startTabKeyOrDefault(startTabPref),
                                 onThemePalette = { settingsViewModel.setThemePalette(it) },
                                 onAmoledBlack = { settingsViewModel.setAmoledBlack(it) },
                                 onThemeMode = { settingsViewModel.setThemeMode(it) },
                                 onDynamicColor = { settingsViewModel.setDynamicColor(it) },
                                 onGridSpacingDp = { settingsViewModel.setGridSpacingDp(it) },
+                                onStartTab = { settingsViewModel.setStartTab(it) },
                                 onBack = { navController.popBackStack() },
                             )
                         }
@@ -472,6 +475,7 @@ fun SeiriNavHost(
                             ViewerSettingsScreen(
                                 videoMuted = videoMuted,
                                 confirmTrash = confirmTrash,
+                                animatedImageControlsEnabled = animatedImageControls,
                                 viewerHideTitle = viewerHideTitle,
                                 viewerHideInfoFilename = viewerHideInfoFilename,
                                 viewerQuickActions = viewerQuickActions,
@@ -479,6 +483,7 @@ fun SeiriNavHost(
                                 viewerInfoOrder = viewerInfoOrder,
                                 onVideoMuted = { settingsViewModel.setVideoMuted(it) },
                                 onConfirmTrash = { settingsViewModel.setConfirmTrash(it) },
+                                onAnimatedImageControlsEnabled = { settingsViewModel.setAnimatedImageControlsEnabled(it) },
                                 onViewerHideTitle = { settingsViewModel.setViewerHideTitle(it) },
                                 onViewerHideInfoFilename = { settingsViewModel.setViewerHideInfoFilename(it) },
                                 onUpdateViewerQuickActions = { settingsViewModel.setViewerQuickActions(it) },
@@ -546,13 +551,13 @@ fun SeiriNavHost(
                                 initialOpenFilters = route.openFilters,
                                 revealed = revealed,
                                 onBack = {
-                                    navController.popBackStack()
                                     val returnViewer = viewerReturnRoute
                                     if (returnViewer != null) {
                                         viewerReturnRoute = null
-                                        revealed = returnViewer.albumKey to returnViewer.initialItemId
+                                        revealed = revealTargetFor(returnViewer)
                                         activeViewer = returnViewer
                                     }
+                                    navController.popBackStack()
                                 },
                                 onOpenItem = { index, scopeKey, query, sortKey, itemId ->
                                     revealed = null
@@ -618,7 +623,7 @@ fun SeiriNavHost(
                                         initialItemId = currentItemId,
                                     )
                                     viewerReturnRoute = returnRoute
-                                    revealed = returnRoute.albumKey to returnRoute.initialItemId
+                                    revealed = revealTargetFor(returnRoute)
                                     activeViewer = null
                                     navController.navigate(
                                         searchRoute(
@@ -677,11 +682,29 @@ private fun NavDestination?.isSearchRoute(): Boolean =
 
 private fun NavHostController.openTab(route: Any) {
     navigate(route) {
-        popUpTo<PhotosTabRoute> { saveState = true }
+        popUpTo(graph.findStartDestination().id) { saveState = true }
         launchSingleTop = true
         restoreState = true
     }
 }
+
+private fun startTabRouteForKey(key: String): Any = when (key) {
+    UserPreferences.START_TAB_COLLECTIONS -> CollectionsTabRoute
+    UserPreferences.START_TAB_TAGS -> TagsTabRoute
+    else -> PhotosTabRoute
+}
+
+private fun startTabKeyOrDefault(key: String): String = when (key) {
+    UserPreferences.START_TAB_COLLECTIONS, UserPreferences.START_TAB_TAGS, UserPreferences.START_TAB_PHOTOS -> key
+    else -> UserPreferences.START_TAB_PHOTOS
+}
+
+private fun revealTargetFor(viewer: ViewerRoute): Pair<String, Long> =
+    if (viewer.fromSearch) {
+        SearchScope.revealKey(viewer.albumKey, viewer.query, viewer.sort) to viewer.initialItemId
+    } else {
+        viewer.albumKey to viewer.initialItemId
+    }
 
 private fun tabRoute(tab: SeiriTab): Any = when (tab) {
     SeiriTab.Photos -> PhotosTabRoute

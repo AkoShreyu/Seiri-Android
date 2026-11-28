@@ -127,4 +127,7 @@
     <string name="viewer_action_set_as">Set as</string>
     <string name="viewer_action_info">Info &amp; Tags</string>
     <string name="viewer_action_rename">Rename</string>
+    <string name="settings_start_tab">Default startup tab</string>
+    <string name="settings_viewer_animated_controls">GIF &amp; animated photo controls</string>
+    <string name="settings_viewer_animated_controls_detail">Show play/pause and seek bar for GIFs, animated WebP, and Motion Photos. May slightly increase viewer memory usage when enabled.</string>
 </resources>

@@ -42,11 +42,9 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
@@ -400,22 +398,7 @@ fun AlbumsHomeContent(
 ) {
     val layout = collectionsLayout(state)
     val noMedia = state.shortcuts.all { it.count == 0 } && state.albums.isEmpty()
-    // The scroll value is kept outside the column. Leaving for Videos disposes the
-    // column, and a layout pass can clamp the live offset to 0 before it is saved.
-    var keptScroll by rememberSaveable { mutableIntStateOf(0) }
-    val homeScroll = remember { ScrollState(keptScroll) }
-    LaunchedEffect(homeScroll) {
-        val target = keptScroll
-        if (target > 0) {
-            snapshotFlow { homeScroll.maxValue }.first { it > 0 }
-            if (homeScroll.value == 0) {
-                homeScroll.scrollTo(target.coerceAtMost(homeScroll.maxValue))
-            }
-        }
-        snapshotFlow { homeScroll.value to homeScroll.maxValue }.collect { (value, max) ->
-            if (max > 0) keptScroll = value
-        }
-    }
+    val homeListState = rememberLazyListState()
     val allPinned = selection.paths.isNotEmpty() && selection.paths.all { it in state.pinnedPaths }
     var showAll by rememberSaveable { mutableStateOf(false) }
     var editorOpen by rememberSaveable { mutableStateOf(false) }
@@ -538,111 +521,144 @@ fun AlbumsHomeContent(
                     }
                 }
             } else {
-                Column(
-                    Modifier
-                        .verticalScroll(homeScroll)
-                        .padding(bottom = 16.dp + contentBottomPadding),
+                val pinnedRows = remember(layout.pinned) { layout.pinned.chunked(2) }
+                val albumRows = remember(layout.deviceAlbums, deviceAlbumsColumns) {
+                    layout.deviceAlbums.chunked(deviceAlbumsColumns)
+                }
+                val loadingState = state.loading && state.albums.isEmpty()
+                val cardHeight = if (deviceAlbumsColumns == 2) 136.dp else 104.dp
+                LazyColumn(
+                    state = homeListState,
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(bottom = 16.dp + contentBottomPadding),
                 ) {
-                    IndexProgressBar(state)
-                    if (layout.pinned.isNotEmpty()) {
-                        SectionHeader(
-                            title = stringResource(R.string.pinned),
-                            action = stringResource(R.string.pinned_edit),
-                            onAction = { editorOpen = true },
-                        )
-                        Spacer(Modifier.height(8.dp))
-                        layout.pinned.chunked(2).forEach { row ->
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 16.dp),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                row.forEach { entry ->
-                                    val folderPath = when (entry) {
-                                        is PinnedEntry.Folder -> entry.album.path
-                                        is PinnedEntry.ScreenshotsAlbum -> entry.album.path
-                                        else -> null
-                                    }
-                                    PinnedPill(
-                                        entry = entry,
-                                        selected = folderPath != null && selection.active && folderPath in selection.paths,
-                                        showUntagged = state.showUntaggedCounts,
-                                        onClick = {
-                                            when (entry) {
-                                                is PinnedEntry.Library -> onOpenShortcut(entry.shortcut.key)
-                                                is PinnedEntry.Folder -> onOpenAlbum(entry.album.path)
-                                                is PinnedEntry.ScreenshotsAlbum -> onOpenAlbum(entry.album.path)
-                                                is PinnedEntry.TagPin -> onOpenQuery(SearchGrammar.tagToken(entry.category, entry.name))
-                                                PinnedEntry.All -> onOpenShortcut(AlbumSources.ALL)
-                                                PinnedEntry.Videos -> onOpenQuery(VIDEOS_QUERY)
-                                                PinnedEntry.Untagged -> onOpenQuery(UNTAGGED_QUERY)
-                                                PinnedEntry.HiddenFolders -> onOpenHiddenFolders()
-                                            }
-                                        },
-                                        onLongClick = folderPath?.let { path -> { onLongPressAlbum(path) } },
-                                        modifier = Modifier.weight(1f),
-                                    )
-                                }
-                                if (row.size == 1) {
-                                    Spacer(Modifier.weight(1f))
-                                }
-                            }
-                            Spacer(Modifier.height(8.dp))
-                        }
-                        Spacer(Modifier.height(8.dp))
+                    item(key = "index_progress", contentType = "progress") {
+                        IndexProgressBar(state)
                     }
-                    SectionHeader(
-                        title = stringResource(R.string.on_this_device),
-                        action = if (layout.pinned.isEmpty()) stringResource(R.string.pinned_edit) else "",
-                        onAction = { if (layout.pinned.isEmpty()) editorOpen = true },
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    when {
-                        state.loading && state.albums.isEmpty() -> {
-                            val loadingDescription = stringResource(UiR.string.loading)
-                            Box(Modifier.fillMaxWidth().height(160.dp), contentAlignment = Alignment.Center) {
-                                CircularProgressIndicator(
-                                    Modifier.semantics { contentDescription = loadingDescription },
+                    if (pinnedRows.isNotEmpty()) {
+                        item(key = "pinned_header", contentType = "header") {
+                            Column {
+                                SectionHeader(
+                                    title = stringResource(R.string.pinned),
+                                    action = stringResource(R.string.pinned_edit),
+                                    onAction = { editorOpen = true },
                                 )
+                                Spacer(Modifier.height(8.dp))
                             }
                         }
-                        layout.deviceAlbums.isEmpty() -> {
-                            Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
-                                Text(
-                                    text = stringResource(if (noMedia) R.string.empty_library else R.string.empty_albums),
-                                    style = MaterialTheme.typography.bodyLarge,
-                                )
-                            }
-                        }
-                        else -> {
-                            val cardHeight = if (deviceAlbumsColumns == 2) 136.dp else 104.dp
-                            layout.deviceAlbums.chunked(deviceAlbumsColumns).forEach { row ->
+                        itemsIndexed(
+                            items = pinnedRows,
+                            key = { index, _ -> "pin_row_$index" },
+                            contentType = { _, _ -> "pinned_row" },
+                        ) { _, row ->
+                            Column {
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .padding(horizontal = 16.dp),
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 ) {
-                                    row.forEach { album ->
-                                        DeviceAlbumCard(
-                                            album = album,
+                                    row.forEach { entry ->
+                                        val folderPath = when (entry) {
+                                            is PinnedEntry.Folder -> entry.album.path
+                                            is PinnedEntry.ScreenshotsAlbum -> entry.album.path
+                                            else -> null
+                                        }
+                                        PinnedPill(
+                                            entry = entry,
+                                            selected = folderPath != null && selection.active && folderPath in selection.paths,
                                             showUntagged = state.showUntaggedCounts,
-                                            selected = selection.active && album.path in selection.paths,
                                             onClick = {
-                                                if (selection.active) onToggleAlbum(album.path) else onOpenAlbum(album.path)
+                                                when (entry) {
+                                                    is PinnedEntry.Library -> onOpenShortcut(entry.shortcut.key)
+                                                    is PinnedEntry.Folder -> onOpenAlbum(entry.album.path)
+                                                    is PinnedEntry.ScreenshotsAlbum -> onOpenAlbum(entry.album.path)
+                                                    is PinnedEntry.TagPin -> onOpenQuery(SearchGrammar.tagToken(entry.category, entry.name))
+                                                    PinnedEntry.All -> onOpenShortcut(AlbumSources.ALL)
+                                                    PinnedEntry.Videos -> onOpenQuery(VIDEOS_QUERY)
+                                                    PinnedEntry.Untagged -> onOpenQuery(UNTAGGED_QUERY)
+                                                    PinnedEntry.HiddenFolders -> onOpenHiddenFolders()
+                                                }
                                             },
-                                            onLongClick = { onLongPressAlbum(album.path) },
-                                            thumbnail = thumbnail,
+                                            onLongClick = folderPath?.let { path -> { onLongPressAlbum(path) } },
                                             modifier = Modifier.weight(1f),
-                                            coverHeight = cardHeight,
                                         )
                                     }
-                                    repeat(deviceAlbumsColumns - row.size) {
+                                    if (row.size == 1) {
                                         Spacer(Modifier.weight(1f))
                                     }
                                 }
-                                Spacer(Modifier.height(10.dp))
+                                Spacer(Modifier.height(8.dp))
+                            }
+                        }
+                        item(key = "pinned_spacer", contentType = "spacer") {
+                            Spacer(Modifier.height(8.dp))
+                        }
+                    }
+                    item(key = "device_header", contentType = "header") {
+                        Column {
+                            SectionHeader(
+                                title = stringResource(R.string.on_this_device),
+                                action = if (layout.pinned.isEmpty()) stringResource(R.string.pinned_edit) else "",
+                                onAction = { if (layout.pinned.isEmpty()) editorOpen = true },
+                            )
+                            Spacer(Modifier.height(8.dp))
+                        }
+                    }
+                    when {
+                        loadingState -> {
+                            item(key = "albums_loading", contentType = "status") {
+                                val loadingDescription = stringResource(UiR.string.loading)
+                                Box(Modifier.fillMaxWidth().height(160.dp), contentAlignment = Alignment.Center) {
+                                    CircularProgressIndicator(
+                                        Modifier.semantics { contentDescription = loadingDescription },
+                                    )
+                                }
+                            }
+                        }
+                        layout.deviceAlbums.isEmpty() -> {
+                            item(key = "albums_empty", contentType = "status") {
+                                Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
+                                    Text(
+                                        text = stringResource(if (noMedia) R.string.empty_library else R.string.empty_albums),
+                                        style = MaterialTheme.typography.bodyLarge,
+                                    )
+                                }
+                            }
+                        }
+                        else -> {
+                            items(
+                                items = albumRows,
+                                key = { row -> row.first().path },
+                                contentType = { "album_row" },
+                            ) { row ->
+                                Column {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 16.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        row.forEach { album ->
+                                            DeviceAlbumCard(
+                                                album = album,
+                                                showUntagged = state.showUntaggedCounts,
+                                                selected = selection.active && album.path in selection.paths,
+                                                onClick = {
+                                                    if (selection.active) onToggleAlbum(album.path) else onOpenAlbum(album.path)
+                                                },
+                                                onLongClick = { onLongPressAlbum(album.path) },
+                                                thumbnail = thumbnail,
+                                                modifier = Modifier.weight(1f),
+                                                coverHeight = cardHeight,
+                                            )
+                                        }
+                                        repeat(deviceAlbumsColumns - row.size) {
+                                            Spacer(Modifier.weight(1f))
+                                        }
+                                    }
+                                    Spacer(Modifier.height(10.dp))
+                                }
                             }
                         }
                     }

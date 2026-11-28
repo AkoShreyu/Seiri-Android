@@ -151,6 +151,7 @@ import com.akoshreyu.seiri.ui.AlbumGrouping
 import com.akoshreyu.seiri.ui.DeleteConfirmDialog
 import com.akoshreyu.seiri.ui.FileActionHost
 import com.akoshreyu.seiri.ui.GridZoomLevel
+import com.akoshreyu.seiri.ui.GridZoomLevelSaver
 import com.akoshreyu.seiri.ui.GridZoomMotion
 import com.akoshreyu.seiri.ui.LocalGalleryViewerBridge
 import com.akoshreyu.seiri.ui.LocalSeiriGraph
@@ -165,6 +166,7 @@ import com.akoshreyu.seiri.ui.SortGroupMenu
 import com.akoshreyu.seiri.ui.displayedBadge
 import com.akoshreyu.seiri.ui.gridPlaceholderColor
 import com.akoshreyu.seiri.ui.photoDragSelect
+import com.akoshreyu.seiri.ui.rememberGridZoomLevel
 import com.akoshreyu.seiri.ui.rememberPagingRevealState
 import com.akoshreyu.seiri.ui.rememberSquareColumns
 import com.akoshreyu.seiri.ui.sharedTransitionKey
@@ -248,7 +250,12 @@ fun SearchScreen(
     val liveKey = SearchScope.revealKey(SearchScope.keyOf(scope), viewModel.canonicalQuery(), SearchSort.keyOf(sort))
     val showUntagged by graph.preferences.showUntaggedCounts.collectAsStateWithLifecycle(false)
     val showCountBadges by graph.preferences.showTagCountBadges.collectAsStateWithLifecycle(false)
-    val zoomedInLayout by graph.preferences.zoomedInLayout.collectAsStateWithLifecycle(UserPreferences.ZOOMED_IN_RIVER)
+    val observedZoomedInLayout by graph.preferences.zoomedInLayout.collectAsStateWithLifecycle(initialValue = null)
+    var cachedZoomedInLayout by rememberSaveable { mutableStateOf<String?>(null) }
+    val zoomedInLayout = observedZoomedInLayout ?: cachedZoomedInLayout ?: UserPreferences.ZOOMED_IN_RIVER
+    if (observedZoomedInLayout != null && observedZoomedInLayout != cachedZoomedInLayout) {
+        cachedZoomedInLayout = observedZoomedInLayout
+    }
     val gridSpacing by graph.preferences.gridSpacingDp.collectAsStateWithLifecycle(3)
 
     BackHandler(enabled = true) {
@@ -314,6 +321,7 @@ fun SearchScreen(
             showCountBadges = showCountBadges,
             zoomedInLayout = zoomedInLayout,
             gridSpacingDp = gridSpacing,
+            preferences = graph.preferences,
             lexicon = lexicon,
             zone = remember { ZoneId.systemDefault() },
             onBack = onBack,
@@ -328,6 +336,7 @@ fun SearchScreen(
             onSelectSection = viewModel::selectSection,
             onClearSelection = viewModel::clearSelection,
             onSelectUntagged = viewModel::selectUntagged,
+            onSelectAll = viewModel::selectAll,
             onDrag = viewModel::dragTo,
             onDragEnd = viewModel::endDrag,
             onFavourite = viewModel::favouriteSelection,
@@ -1043,6 +1052,7 @@ private fun SearchResultsScreen(
     onSelectSection: (List<Long>) -> Unit,
     onClearSelection: () -> Unit,
     onSelectUntagged: () -> Unit,
+    onSelectAll: (() -> Unit)? = null,
     onDrag: (List<Long>, Long) -> Unit,
     onDragEnd: () -> Unit,
     onFavourite: () -> Unit,
@@ -1056,10 +1066,16 @@ private fun SearchResultsScreen(
     snackbarHostState: SnackbarHostState,
     zoomedInLayout: String = UserPreferences.ZOOMED_IN_RIVER,
     gridSpacingDp: Int = 3,
+    preferences: UserPreferences? = null,
     lexicon: SearchLexicon = SearchLexicon.EMPTY,
     zone: ZoneId = remember { ZoneId.systemDefault() },
 ) {
-    var zoomLevel by rememberSaveable { mutableStateOf(GridZoomLevel.Day) }
+    val zoomLevel = if (preferences != null) {
+        val savedGridCellDp by preferences.gridCellDp.collectAsStateWithLifecycle(null)
+        rememberGridZoomLevel(preferences, savedGridCellDp)
+    } else {
+        rememberSaveable(saver = GridZoomLevelSaver) { mutableStateOf(GridZoomLevel.Day) }
+    }
     Scaffold(
         modifier = Modifier.fillMaxSize(),
         topBar = {
@@ -1068,6 +1084,7 @@ private fun SearchResultsScreen(
                     count = selection.ids.size,
                     onClear = onClearSelection,
                     onSelectUntagged = onSelectUntagged,
+                    onSelectAll = onSelectAll,
                     onFavourite = onFavourite,
                     onRename = onRename,
                     onMove = onMove,
@@ -1154,8 +1171,8 @@ private fun SearchResultsScreen(
                         badges = badges,
                         revealItemId = revealItemId,
                         selection = selection,
-                        level = zoomLevel,
-                        onLevel = { zoomLevel = it },
+                        level = zoomLevel.value,
+                        onLevel = { zoomLevel.value = it },
                         onOpenItem = onOpenItem,
                         onToggleItem = onToggleItem,
                         onLongPressItem = onLongPressItem,

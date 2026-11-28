@@ -111,10 +111,11 @@ fun Modifier.photoDragSelect(
                         pressSink.value(id)
                         return true
                     }
-                    val isActiveSelection = selectionActiveSink.value
                     while (true) {
                         // A finger held still sends no events, so the long-press fires on timeout.
-                        val event = if (armed || isActiveSelection) {
+                        // Even when items are already selected, a normal 1-finger drag must still
+                        // scroll; arming drag-to-select always requires holding past [timeout].
+                        val event = if (armed) {
                             awaitPointerEvent(PointerEventPass.Initial)
                         } else {
                             val left = (down.uptimeMillis + timeout - heldAt).coerceAtLeast(0L)
@@ -134,21 +135,12 @@ fun Modifier.photoDragSelect(
                         // Window movement. A layout shift moves local and root by opposite amounts.
                         val distance = (point - origin).getDistance()
                         if (!armed) {
-                            if (isActiveSelection) {
-                                if (distance > slop) {
-                                    if (!arm(adjusted(origin))) break
-                                    change.consume()
-                                } else {
-                                    continue
-                                }
-                            } else {
-                                if (distance > slop * 2.0f) break
-                                held = change.position
-                                heldAt = change.uptimeMillis
-                                if (heldAt - down.uptimeMillis < timeout) continue
-                                if (!arm(adjusted(origin))) break
-                                change.consume()
-                            }
+                            if (distance > slop * 2.0f) break
+                            held = change.position
+                            heldAt = change.uptimeMillis
+                            if (heldAt - down.uptimeMillis < timeout) continue
+                            if (!arm(adjusted(origin))) break
+                            change.consume()
                         } else {
                             change.consume()
                             last = point

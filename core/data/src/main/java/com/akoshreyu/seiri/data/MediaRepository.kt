@@ -85,9 +85,18 @@ class MediaRepository(
     private val indexer = LibraryIndexer(database, FileSidecarStore) { block ->
         writeGate.withLock { block() }
     }
-    private val editor = SidecarEditor(database, FileSidecarStore) { block ->
-        writeGate.withLock { block() }
-    }
+    private val editor = SidecarEditor(
+        database = database,
+        sidecars = FileSidecarStore,
+        gate = { block -> writeGate.withLock { block() } },
+        openReferenceTsv = {
+            try {
+                appContext.assets.open(REFERENCE_TAGS_ASSET)
+            } catch (_: Exception) {
+                null
+            }
+        },
+    )
     private val fileActions = FileActions(
         index = RoomActionIndex(database, editor),
         files = JavaPairIo(),
@@ -144,6 +153,7 @@ class MediaRepository(
             }
             prefsApplied = true
             ready.complete(Unit)
+            editor.ensureReferenceTagsSeeded()
         }
     }
 
@@ -314,6 +324,20 @@ class MediaRepository(
             }
         }
 
+    suspend fun allIdsInAlbum(albumKey: String): List<Long> =
+        withContext(Dispatchers.IO) {
+            try {
+                mediaStore.allIdsInAlbum(albumKey, snapshot().hidden)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                Log.e(TAG, "Album full id query failed", error)
+                emptyList()
+            }
+        }
+
+    suspend fun trashItemIds(): List<Long> = allIdsInAlbum(AlbumSources.TRASH)
+
     suspend fun idsPresent(ids: Collection<Long>, trashed: Boolean): Set<Long> =
         withContext(Dispatchers.IO) {
             try {
@@ -371,6 +395,17 @@ class MediaRepository(
             }
 
     suspend fun searchCount(query: BoundQuery): Long = searchRunner.count(query)
+
+    suspend fun allSearchIds(query: BoundQuery): List<Long> = withContext(Dispatchers.IO) {
+        try {
+            searchRunner.list(query).map { it.id }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            Log.e(TAG, "Search id query failed", error)
+            emptyList()
+        }
+    }
 
     /** Folders the destination picker can offer. Hidden folders are left out. */
     suspend fun destinationFolders(): List<LibraryFolder> = kotlinx.coroutines.withContext(Dispatchers.IO) {
@@ -627,6 +662,12 @@ class MediaRepository(
 
     suspend fun suggestTags(category: String, prefix: String, limit: Int = 8): List<TagSuggestion> =
         editor.suggest(category, prefix, limit)
+
+    suspend fun suggestCategorizedTags(
+        category: String,
+        prefix: String,
+        excludedNames: Set<String> = emptySet(),
+    ): CategorizedTagSuggestions = editor.suggestCategorized(category, prefix, excludedNames)
 
     /** Tags and their cover items. Reads Room off the main thread. */
     suspend fun tagCatalog(): List<TagCatalogEntry> = kotlinx.coroutines.withContext(Dispatchers.IO) {
@@ -951,6 +992,7 @@ class MediaRepository(
         const val TAG = "SeiriMedia"
         const val REFRESH_DEBOUNCE_MS = 300L
         const val PAGE_SIZE = 100
+        const val REFERENCE_TAGS_ASSET = "danbooru_tags.tsv"
     }
 }
 

@@ -76,6 +76,17 @@ data class TagEntity(
 )
 
 @Entity(
+    tableName = "reference_tags",
+    primaryKeys = ["name", "category"],
+    indices = [Index(value = ["category", "post_count"])],
+)
+data class ReferenceTagEntity(
+    val name: String,
+    val category: String,
+    @ColumnInfo(name = "post_count") val postCount: Int,
+)
+
+@Entity(
     tableName = "item_tags",
     primaryKeys = ["item_id", "tag_id"],
     indices = [Index(value = ["tag_id"])],

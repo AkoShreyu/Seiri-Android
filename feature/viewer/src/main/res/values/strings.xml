@@ -46,6 +46,12 @@
     <string name="tag_bad_rating">Unknown rating. Use g, s, q, e, or the full name.</string>
     <string name="tag_cancel">Cancel</string>
     <string name="tag_suggestions">Suggestions</string>
+    <string name="animated_image_label">Animated</string>
+    <string name="tag_category_existing">Existing</string>
+    <string name="tag_category_tags_db">From Tags DB</string>
+    <string name="tag_category_new">New</string>
+    <string name="tag_modal_hint">Search or type a tag...</string>
+    <string name="clear_search">Clear</string>
     <string name="save">Save</string>
     <string name="name_copied">Name copied to clipboard</string>
     <string name="path_copied">Path copied to clipboard</string>

@@ -44,6 +44,7 @@ import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.RestartAlt
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.Shield
+import androidx.compose.material.icons.outlined.SmartDisplay
 import androidx.compose.material.icons.outlined.Tag
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material.icons.outlined.Wallpaper
@@ -128,6 +129,7 @@ private fun infoSectionIcon(key: String): ImageVector = when (key) {
 fun ViewerSettingsScreen(
     videoMuted: Boolean,
     confirmTrash: Boolean,
+    animatedImageControlsEnabled: Boolean,
     viewerHideTitle: Boolean,
     viewerHideInfoFilename: Boolean,
     viewerQuickActions: List<String>,
@@ -135,6 +137,7 @@ fun ViewerSettingsScreen(
     viewerInfoOrder: List<String>,
     onVideoMuted: (Boolean) -> Unit,
     onConfirmTrash: (Boolean) -> Unit,
+    onAnimatedImageControlsEnabled: (Boolean) -> Unit,
     onViewerHideTitle: (Boolean) -> Unit,
     onViewerHideInfoFilename: (Boolean) -> Unit,
     onUpdateViewerQuickActions: (List<String>) -> Unit,
@@ -545,6 +548,14 @@ fun ViewerSettingsScreen(
                         checked = videoMuted,
                         onCheckedChange = onVideoMuted,
                         icon = Icons.AutoMirrored.Outlined.VolumeMute,
+                    )
+                    SettingsDivider()
+                    SettingsSwitchItem(
+                        title = stringResource(R.string.settings_viewer_animated_controls),
+                        summary = stringResource(R.string.settings_viewer_animated_controls_detail),
+                        checked = animatedImageControlsEnabled,
+                        onCheckedChange = onAnimatedImageControlsEnabled,
+                        icon = Icons.Outlined.SmartDisplay,
                     )
                     SettingsDivider()
                     SettingsSwitchItem(

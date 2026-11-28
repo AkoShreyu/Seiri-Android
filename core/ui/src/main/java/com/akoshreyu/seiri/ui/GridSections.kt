@@ -330,7 +330,7 @@ fun layoutMasonrySections(
             val rawAspect = aspects.getOrElse(itemIdx) { 1f }
             val aspect = if (rawAspect.isFinite() && rawAspect > 0f) rawAspect.coerceIn(0.5f, 2.0f) else 1f
             val itemHeight = colWidth / aspect
-            val itemTop = colHeights[bestLane] + gapPx
+            val itemTop = if (colHeights[bestLane] > 0f) colHeights[bestLane] + gapPx else 0f
             val left = bestLane * (colWidth + gapPx)
             val rect = GridRect(left, itemTop, colWidth, itemHeight)
             writer.addCell(index, itemIdx, rect, itemTop)

@@ -117,7 +117,21 @@ class SettingsViewModel(private val preferences: UserPreferences) : ViewModel() 
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), UserPreferences.DEFAULT_VIEWER_INFO_ORDER)
 
     val zoomedInLayout: StateFlow<String> = preferences.zoomedInLayout
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), UserPreferences.ZOOMED_IN_RIVER)
+        .stateIn(viewModelScope, SharingStarted.Eagerly, UserPreferences.ZOOMED_IN_RIVER)
+
+    val startTab: StateFlow<String> = preferences.startTab
+        .stateIn(viewModelScope, SharingStarted.Eagerly, UserPreferences.START_TAB_PHOTOS)
+
+    val animatedImageControlsEnabled: StateFlow<Boolean> = preferences.animatedImageControlsEnabled
+        .stateIn(viewModelScope, SharingStarted.Eagerly, false)
+
+    fun setStartTab(tab: String) {
+        viewModelScope.launch { preferences.setStartTab(tab) }
+    }
+
+    fun setAnimatedImageControlsEnabled(enabled: Boolean) {
+        viewModelScope.launch { preferences.setAnimatedImageControlsEnabled(enabled) }
+    }
 
     fun setThemePalette(palette: String) {
         viewModelScope.launch { preferences.setThemePalette(palette) }

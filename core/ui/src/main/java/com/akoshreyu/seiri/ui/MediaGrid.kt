@@ -179,11 +179,10 @@ fun rememberPagingRevealState(
     val gridState = rememberLazyGridState()
     val gate = remember { RevealGate() }
     val indexOfState = rememberUpdatedState(indexOf)
-    LaunchedEffect(revealItemId) {
+    LaunchedEffect(revealItemId, pages.itemCount) {
         val id = revealItemId ?: return@LaunchedEffect
-        if (!gate.allow(id)) return@LaunchedEffect
         val index = pages.itemSnapshotList.indexOfFirst { it?.id == id }
-        if (index < 0) return@LaunchedEffect
+        if (index < 0 || !gate.allow(id)) return@LaunchedEffect
         gridState.revealLoaded(indexOfState.value(index).coerceAtLeast(0))
     }
     return gridState
@@ -198,11 +197,10 @@ fun rememberPagingStaggeredGridRevealState(
     val gridState = rememberLazyStaggeredGridState()
     val gate = remember { RevealGate() }
     val indexOfState = rememberUpdatedState(indexOf)
-    LaunchedEffect(revealItemId) {
+    LaunchedEffect(revealItemId, pages.itemCount) {
         val id = revealItemId ?: return@LaunchedEffect
-        if (!gate.allow(id)) return@LaunchedEffect
         val index = pages.itemSnapshotList.indexOfFirst { it?.id == id }
-        if (index < 0) return@LaunchedEffect
+        if (index < 0 || !gate.allow(id)) return@LaunchedEffect
         gridState.revealLoaded(indexOfState.value(index).coerceAtLeast(0))
     }
     return gridState
@@ -217,11 +215,10 @@ fun rememberPagingListRevealState(
     val listState = rememberLazyListState()
     val gate = remember { RevealGate() }
     val indexOfState = rememberUpdatedState(indexOf)
-    LaunchedEffect(revealItemId) {
+    LaunchedEffect(revealItemId, pages.itemCount) {
         val id = revealItemId ?: return@LaunchedEffect
-        if (!gate.allow(id)) return@LaunchedEffect
         val index = pages.itemSnapshotList.indexOfFirst { it?.id == id }
-        if (index < 0) return@LaunchedEffect
+        if (index < 0 || !gate.allow(id)) return@LaunchedEffect
         listState.revealLoaded(indexOfState.value(index).coerceAtLeast(0))
     }
     return listState

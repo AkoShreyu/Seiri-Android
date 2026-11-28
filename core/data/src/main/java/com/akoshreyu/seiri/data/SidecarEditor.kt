@@ -13,15 +13,23 @@ import androidx.room.withTransaction
 import com.akoshreyu.seiri.data.db.IndexedSidecar
 import com.akoshreyu.seiri.data.db.ItemTagEntity
 import com.akoshreyu.seiri.data.db.LibraryDao
+import com.akoshreyu.seiri.data.db.ReferenceTagEntity
 import com.akoshreyu.seiri.data.db.SeiriDatabase
 import com.akoshreyu.seiri.data.db.TagEntity
 import com.akoshreyu.seiri.data.db.TagSuggestion
 import com.akoshreyu.seiri.tags.ParsedSidecar
 import com.akoshreyu.seiri.tags.SidecarParser
 import com.akoshreyu.seiri.tags.TagCategory
+import com.akoshreyu.seiri.tags.TagNormalizer
+import com.akoshreyu.seiri.tags.search.SearchSql
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import java.io.BufferedReader
 import java.io.IOException
+import java.io.InputStream
+import java.io.InputStreamReader
 
 sealed interface SidecarSaveResult {
     data class Saved(val parsed: ParsedSidecar, val stat: SidecarStat, val text: String) : SidecarSaveResult
@@ -33,6 +41,11 @@ data class LoadedSidecar(
     val text: String?,
     val parsed: ParsedSidecar,
     val hasFile: Boolean,
+)
+
+data class CategorizedTagSuggestions(
+    val existing: List<TagSuggestion> = emptyList(),
+    val reference: List<TagSuggestion> = emptyList(),
 )
 
 /** Index stamp matches the file currently on disk. */
@@ -66,7 +79,11 @@ class SidecarEditor(
     private val database: SeiriDatabase,
     private val sidecars: SidecarStore,
     private val gate: suspend (suspend () -> Unit) -> Unit = { block -> block() },
+    private val openReferenceTsv: (() -> InputStream?)? = null,
 ) {
+    private val referenceSeedMutex = Mutex()
+    @Volatile private var referenceSeeded = false
+
     suspend fun load(mediaPath: String): LoadedSidecar = withContext(Dispatchers.IO) {
         val stat = sidecars.stat(mediaPath)
         if (!stat.exists) {
@@ -76,10 +93,90 @@ class SidecarEditor(
         LoadedSidecar(text = text, parsed = SidecarParser.parse(text), hasFile = true)
     }
 
+    suspend fun ensureReferenceTagsSeeded() {
+        if (referenceSeeded) return
+        val opener = openReferenceTsv ?: return
+        withContext(Dispatchers.IO) {
+            referenceSeedMutex.withLock {
+                if (referenceSeeded) return@withLock
+                val dao = database.library()
+                if (dao.referenceTagCount() > 0) {
+                    referenceSeeded = true
+                    return@withLock
+                }
+                val stream = try {
+                    opener()
+                } catch (_: IOException) {
+                    null
+                } ?: run {
+                    referenceSeeded = true
+                    return@withLock
+                }
+                val batch = ArrayList<ReferenceTagEntity>(REFERENCE_BATCH_SIZE)
+                database.withTransaction {
+                    BufferedReader(InputStreamReader(stream, Charsets.UTF_8)).useLines { lines ->
+                        for (line in lines) {
+                            val parts = line.split('\t')
+                            if (parts.size < 3) continue
+                            val name = TagNormalizer.normalize(parts[0])
+                            val category = parts[1].trim()
+                            val count = parts[2].toIntOrNull() ?: 0
+                            if (name.isEmpty() || category.isEmpty()) continue
+                            batch.add(ReferenceTagEntity(name = name, category = category, postCount = count))
+                            if (batch.size >= REFERENCE_BATCH_SIZE) {
+                                dao.insertReferenceTags(batch.toList())
+                                batch.clear()
+                            }
+                        }
+                    }
+                    if (batch.isNotEmpty()) {
+                        dao.insertReferenceTags(batch)
+                    }
+                }
+                referenceSeeded = true
+            }
+        }
+    }
+
     suspend fun suggest(category: String, prefix: String, limit: Int = 8): List<TagSuggestion> =
         withContext(Dispatchers.IO) {
-            database.library().tagsWithPrefix(category, tagLikePrefix(prefix), limit)
+            val (prefixLike, wordLike) = SearchSql.suggestionLikes(TagNormalizer.normalize(prefix))
+            database.library().tagsWithPrefix(category, prefixLike, wordLike, limit)
         }
+
+    suspend fun suggestCategorized(
+        category: String,
+        prefix: String,
+        excludedNames: Set<String> = emptySet(),
+        existingLimit: Int = 12,
+        referenceLimit: Int = 16,
+    ): CategorizedTagSuggestions = withContext(Dispatchers.IO) {
+        val normalized = TagNormalizer.normalize(prefix)
+        val (prefixLike, wordLike) = SearchSql.suggestionLikes(normalized)
+        val dao = database.library()
+        val existing = dao.tagsWithPrefix(
+            category = category,
+            prefixLike = prefixLike,
+            wordLike = wordLike,
+            limit = (existingLimit + excludedNames.size).coerceAtMost(MAX_SUGGEST_QUERY),
+        ).filterNot { it.name in excludedNames }
+            .take(existingLimit)
+        if (normalized.isEmpty()) {
+            return@withContext CategorizedTagSuggestions(existing = existing, reference = emptyList())
+        }
+        ensureReferenceTagsSeeded()
+        val seen = HashSet<String>(excludedNames.size + existing.size)
+        seen.addAll(excludedNames)
+        for (item in existing) seen.add(item.name)
+        val reference = dao.referenceTagsMatching(
+            category = category,
+            prefixLike = prefixLike,
+            wordLike = wordLike,
+            limit = (referenceLimit + seen.size).coerceAtMost(MAX_SUGGEST_QUERY),
+        ).filterNot { it.name in seen }
+            .take(referenceLimit)
+        CategorizedTagSuggestions(existing = existing, reference = reference)
+    }
 
     suspend fun save(itemId: Long, mediaPath: String, text: String): SidecarSaveResult =
         withContext(Dispatchers.IO) {
@@ -181,6 +278,8 @@ class SidecarEditor(
     }
 
     private companion object {
+        const val REFERENCE_BATCH_SIZE = 1000
+        const val MAX_SUGGEST_QUERY = 48
         val EMPTY = ParsedSidecar(
             rating = null,
             ratingLabel = null,

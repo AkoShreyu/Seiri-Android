@@ -23,10 +23,12 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -34,6 +36,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.outlined.AspectRatio
 import androidx.compose.material.icons.outlined.CalendarToday
 import androidx.compose.material.icons.outlined.ContentCopy
@@ -91,6 +94,7 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import com.akoshreyu.seiri.data.CategorizedTagSuggestions
 import com.akoshreyu.seiri.data.FileSize
 import com.akoshreyu.seiri.data.MediaItem
 import com.akoshreyu.seiri.data.MediaRepository
@@ -133,7 +137,8 @@ data class TagSheetUiState(
     val characters: List<String> = emptyList(),
     val general: List<String> = emptyList(),
     val query: String = "",
-    val suggestions: List<TagSuggestion> = emptyList(),
+    val existingSuggestions: List<TagSuggestion> = emptyList(),
+    val referenceSuggestions: List<TagSuggestion> = emptyList(),
 )
 
 sealed interface TagSheetEvent {
@@ -164,14 +169,21 @@ class TagInfoViewModel(
         viewModelScope.launch {
             // Re-query when the sidecar loads or changes, so owned tags drop out of the list.
             combine(
-                draft.debounce(SUGGEST_DEBOUNCE_MS),
+                draft.debounce { raw -> if (raw.isBlank()) 0L else SUGGEST_DEBOUNCE_MS },
                 targetCategory,
                 documentKeys,
             ) { raw, category, _ -> raw to category }.mapLatest { (raw, category) ->
                 raw to suggestionsFor(raw, category)
             }.collect { (raw, suggestions) ->
                 _state.update { current ->
-                    if (current.query != raw) current else current.copy(suggestions = suggestions)
+                    if (current.query != raw) {
+                        current
+                    } else {
+                        current.copy(
+                            existingSuggestions = suggestions.existing,
+                            referenceSuggestions = suggestions.reference,
+                        )
+                    }
                 }
             }
         }
@@ -288,19 +300,18 @@ class TagInfoViewModel(
         }
     }
 
-    private suspend fun suggestionsFor(raw: String, forcedCategory: String? = null): List<TagSuggestion> {
-        val query = if (forcedCategory != null) {
-            val prefix = TagNormalizer.normalize(raw.substringAfterLast(','))
-            if (prefix.isEmpty() && raw.isBlank()) return emptyList()
-            TagPrefix(forcedCategory, prefix)
-        } else {
-            TagInput.suggestionQuery(raw) ?: return emptyList()
-        }
-        val owned = ownedNames(query.category)
-        // Room fills from the top of the index. Ask for the owned names as well so filtering
-        // them out still leaves a full page.
-        val fetched = repository.suggestTags(query.category, query.prefix, SUGGEST_LIMIT + owned.size)
-        return fetched.filterNot { it.name in owned }.take(SUGGEST_LIMIT)
+    private suspend fun suggestionsFor(
+        raw: String,
+        forcedCategory: String? = null,
+    ): CategorizedTagSuggestions {
+        val category = forcedCategory ?: return CategorizedTagSuggestions()
+        val prefix = TagNormalizer.normalize(raw)
+        val owned = ownedNames(category)
+        return repository.suggestCategorizedTags(
+            category = category,
+            prefix = prefix,
+            excludedNames = owned,
+        )
     }
 
     private fun ownedNames(category: String): Set<String> = when (category) {
@@ -334,7 +345,13 @@ class TagInfoViewModel(
 
     private fun clearQuery() {
         draft.value = ""
-        _state.update { it.copy(query = "", suggestions = emptyList()) }
+        _state.update {
+            it.copy(
+                query = "",
+                existingSuggestions = emptyList(),
+                referenceSuggestions = emptyList(),
+            )
+        }
     }
 
     companion object {
@@ -758,8 +775,10 @@ private fun TagInfoContent(
         AddTagModal(
             title = stringResource(R.string.add_character_tags_title),
             query = state.query,
+            ownedTags = remember(state.characters) { state.characters.toSet() },
             onQueryChange = { q -> onQueryChange(q, TagCategory.CHARACTER) },
-            suggestions = state.suggestions,
+            existingSuggestions = state.existingSuggestions,
+            referenceSuggestions = state.referenceSuggestions,
             onDismiss = {
                 showAddCharacterModal = false
                 onQueryChange("", null)
@@ -778,8 +797,10 @@ private fun TagInfoContent(
         AddTagModal(
             title = stringResource(R.string.add_tags_title),
             query = state.query,
-            onQueryChange = { q -> onQueryChange(q, null) },
-            suggestions = state.suggestions,
+            ownedTags = remember(state.general) { state.general.toSet() },
+            onQueryChange = { q -> onQueryChange(q, TagCategory.GENERAL) },
+            existingSuggestions = state.existingSuggestions,
+            referenceSuggestions = state.referenceSuggestions,
             onDismiss = {
                 showAddTagModal = false
                 onQueryChange("", null)
@@ -890,12 +911,41 @@ private fun NoTagsCreateCard(
 private fun AddTagModal(
     title: String = stringResource(R.string.add_tags_title),
     query: String,
+    ownedTags: Set<String>,
     onQueryChange: (String) -> Unit,
-    suggestions: List<TagSuggestion>,
+    existingSuggestions: List<TagSuggestion>,
+    referenceSuggestions: List<TagSuggestion>,
     onDismiss: () -> Unit,
     onSave: (List<String>) -> Unit,
 ) {
     var stagedTags by remember { mutableStateOf(setOf<String>()) }
+    val keyboardController = LocalSoftwareKeyboardController.current
+
+    LaunchedEffect(Unit) {
+        onQueryChange("")
+    }
+
+    val filteredExisting = remember(existingSuggestions, stagedTags) {
+        existingSuggestions.filterNot { it.name in stagedTags }
+    }
+    val filteredReference = remember(referenceSuggestions, stagedTags, filteredExisting) {
+        val existingNames = filteredExisting.mapTo(HashSet()) { it.name }
+        referenceSuggestions.filterNot { it.name in stagedTags || it.name in existingNames }
+    }
+    val newCandidate = remember(query, ownedTags, stagedTags, existingSuggestions, referenceSuggestions) {
+        resolveNewTagCandidate(
+            rawQuery = query,
+            ownedTags = ownedTags,
+            stagedTags = stagedTags,
+            existingNames = existingSuggestions.mapTo(HashSet()) { it.name },
+            referenceNames = referenceSuggestions.mapTo(HashSet()) { it.name },
+        )
+    }
+
+    val selectChip: (String) -> Unit = { tagName ->
+        stagedTags = stagedTags + tagName
+        onQueryChange("")
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -910,104 +960,86 @@ private fun AddTagModal(
                     onValueChange = onQueryChange,
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true,
-                    placeholder = { Text(stringResource(R.string.tag_add_hint)) },
+                    placeholder = { Text(stringResource(R.string.tag_modal_hint)) },
                     trailingIcon = {
-                        if (query.isNotBlank()) {
-                            IconButton(onClick = {
-                                val normalized = query.trim().lowercase()
-                                if (normalized.isNotEmpty()) {
-                                    stagedTags = stagedTags + normalized
-                                    onQueryChange("")
-                                }
-                            }) {
-                                Icon(Icons.Filled.Add, contentDescription = "Add custom tag")
+                        if (query.isNotEmpty()) {
+                            IconButton(onClick = { onQueryChange("") }) {
+                                Icon(
+                                    Icons.Filled.Close,
+                                    contentDescription = stringResource(R.string.clear_search),
+                                )
                             }
                         }
                     },
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                    keyboardActions = KeyboardActions(onDone = {
-                        val normalized = query.trim().lowercase()
-                        if (normalized.isNotEmpty()) {
-                            stagedTags = stagedTags + normalized
-                            onQueryChange("")
-                        }
-                    }),
+                    keyboardActions = KeyboardActions(onDone = { keyboardController?.hide() }),
                 )
 
-                if (stagedTags.isNotEmpty()) {
-                    Text(
-                        text = stringResource(R.string.tags_to_add, stagedTags.size),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.primary,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        for (tag in stagedTags) {
-                            FilterChip(
-                                selected = true,
-                                onClick = {
-                                    stagedTags = stagedTags - tag
-                                },
-                                label = { Text(tag) },
-                                trailingIcon = {
-                                    Icon(
-                                        imageVector = Icons.Filled.Check,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(16.dp),
-                                    )
-                                },
-                            )
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 320.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    if (stagedTags.isNotEmpty()) {
+                        Text(
+                            text = stringResource(R.string.tags_to_add, stagedTags.size),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            for (tag in stagedTags) {
+                                FilterChip(
+                                    selected = true,
+                                    onClick = { stagedTags = stagedTags - tag },
+                                    label = { Text(tag) },
+                                    trailingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Filled.Check,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp),
+                                        )
+                                    },
+                                )
+                            }
                         }
                     }
-                }
 
-                if (suggestions.isNotEmpty()) {
-                    Text(
-                        text = stringResource(R.string.tag_suggestions),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        for (suggestion in suggestions) {
-                            val isSelected = suggestion.name in stagedTags
-                            FilterChip(
-                                selected = isSelected,
-                                onClick = {
-                                    stagedTags = if (isSelected) {
-                                        stagedTags - suggestion.name
-                                    } else {
-                                        stagedTags + suggestion.name
-                                    }
-                                },
-                                label = { Text(suggestion.name) },
-                                trailingIcon = {
-                                    Icon(
-                                        imageVector = if (isSelected) Icons.Filled.Check else Icons.Filled.Add,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(16.dp),
-                                    )
-                                },
-                            )
-                        }
+                    if (filteredExisting.isNotEmpty()) {
+                        SuggestionSection(
+                            label = stringResource(R.string.tag_category_existing),
+                            names = filteredExisting.map { it.name },
+                            onSelect = selectChip,
+                        )
+                    }
+
+                    if (filteredReference.isNotEmpty()) {
+                        SuggestionSection(
+                            label = stringResource(R.string.tag_category_tags_db),
+                            names = filteredReference.map { it.name },
+                            onSelect = selectChip,
+                        )
+                    }
+
+                    if (newCandidate != null) {
+                        SuggestionSection(
+                            label = stringResource(R.string.tag_category_new),
+                            names = listOf(newCandidate),
+                            onSelect = selectChip,
+                        )
                     }
                 }
             }
         },
         confirmButton = {
             Button(
-                onClick = {
-                    val finalTags = stagedTags.toMutableSet()
-                    val typed = query.trim().lowercase()
-                    if (typed.isNotEmpty()) finalTags += typed
-                    onSave(finalTags.toList())
-                },
-                enabled = stagedTags.isNotEmpty() || query.isNotBlank(),
+                onClick = { onSave(stagedTags.toList()) },
+                enabled = stagedTags.isNotEmpty(),
             ) {
                 Text(stringResource(R.string.save))
             }
@@ -1018,6 +1050,55 @@ private fun AddTagModal(
             }
         },
     )
+}
+
+@Composable
+private fun SuggestionSection(
+    label: String,
+    names: List<String>,
+    onSelect: (String) -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            fontWeight = FontWeight.SemiBold,
+        )
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            for (name in names) {
+                FilterChip(
+                    selected = false,
+                    onClick = { onSelect(name) },
+                    label = { Text(name) },
+                    trailingIcon = {
+                        Icon(
+                            imageVector = Icons.Filled.Add,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    },
+                )
+            }
+        }
+    }
+}
+
+internal fun resolveNewTagCandidate(
+    rawQuery: String,
+    ownedTags: Set<String>,
+    stagedTags: Set<String>,
+    existingNames: Set<String>,
+    referenceNames: Set<String>,
+): String? {
+    val normalized = TagNormalizer.normalize(rawQuery)
+    if (normalized.isEmpty()) return null
+    if (normalized in ownedTags || normalized in stagedTags) return null
+    if (normalized in existingNames || normalized in referenceNames) return null
+    return normalized
 }
 
 @Composable

@@ -69,8 +69,6 @@ class LibraryIndexer(
             if (item.isTrashed) trashed += item
             else if (FolderRules.isPathVisible(item.path, hidden)) visible += item
         }
-        val total = visible.size
-        onProgress(0, total, true)
         val dao = database.library()
         val existing = dao.fingerprints().associateBy { it.id }
         val seen = HashSet<Long>(visible.size + trashed.size)
@@ -120,8 +118,8 @@ class LibraryIndexer(
                 folderIds.putAll(ensureFolders(dao, visible + newTrash, hidden))
             }
         }
-        var indexed = total - full.size
-        if (full.isEmpty()) {
+        val pendingTotal = full.size
+        if (pendingTotal == 0) {
             gate {
                 database.withTransaction {
                     refreshFolders(dao, sync, seen)
@@ -129,10 +127,11 @@ class LibraryIndexer(
                     dao.deleteUnusedTags()
                 }
             }
-            onProgress(total, total, false)
+            onProgress(0, 0, false)
             return
         }
-        onProgress(indexed, total, true)
+        var indexed = 0
+        onProgress(0, pendingTotal, true)
         val tagCache = dao.tagKeys().associate { (it.name to it.category) to it.id }.toMutableMap()
         for (chunk in full.chunked(BATCH)) {
             val batch = chunk.filter(include)
@@ -159,7 +158,7 @@ class LibraryIndexer(
             if (live.isNotEmpty()) onBadges(badgesOf(live))
             indexed += chunk.size
             yield()
-            onProgress(indexed, total, true)
+            onProgress(indexed, pendingTotal, true)
         }
         gate {
             database.withTransaction {
@@ -168,7 +167,7 @@ class LibraryIndexer(
                 dao.deleteUnusedTags()
             }
         }
-        onProgress(total, total, false)
+        onProgress(pendingTotal, pendingTotal, false)
     }
 
     private fun badgesOf(prepared: List<Prepared>): Map<Long, TagBadge> = prepared.associate { row ->

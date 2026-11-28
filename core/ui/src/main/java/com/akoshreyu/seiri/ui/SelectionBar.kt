@@ -57,6 +57,7 @@ fun SelectionBar(
     onClear: () -> Unit,
     onSelectUntagged: () -> Unit,
     modifier: Modifier = Modifier,
+    onSelectAll: (() -> Unit)? = null,
     onFavourite: () -> Unit = {},
     onRename: (() -> Unit)? = null,
     onMove: () -> Unit = {},
@@ -105,6 +106,15 @@ fun SelectionBar(
                     Icon(Icons.Filled.MoreVert, contentDescription = stringResource(R.string.action_more))
                 }
                 DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                    if (onSelectAll != null) {
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.selection_all)) },
+                            onClick = {
+                                menuOpen = false
+                                onSelectAll()
+                            },
+                        )
+                    }
                     DropdownMenuItem(
                         text = { Text(stringResource(R.string.selection_untagged)) },
                         onClick = {

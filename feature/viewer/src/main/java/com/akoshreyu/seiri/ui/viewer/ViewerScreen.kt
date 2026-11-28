@@ -298,6 +298,7 @@ fun ViewerScreen(
     val viewerHideTitle by graph.preferences.viewerHideTitle.collectAsStateWithLifecycle(true)
     val viewerHideInfoFilename by graph.preferences.viewerHideInfoFilename.collectAsStateWithLifecycle(false)
     val viewerInfoOrder by graph.preferences.viewerInfoOrder.collectAsStateWithLifecycle(UserPreferences.DEFAULT_VIEWER_INFO_ORDER)
+    val animatedImageControlsEnabled by graph.preferences.animatedImageControlsEnabled.collectAsStateWithLifecycle(false)
     var restoreGeneration by remember { mutableIntStateOf(0) }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -372,6 +373,7 @@ fun ViewerScreen(
         quickActions = quickActions,
         overflowActions = overflowActions,
         hideTitle = viewerHideTitle,
+        animatedImageControlsEnabled = animatedImageControlsEnabled,
         onPageItem = { page ->
             current = page
             onVisibleItem(page.id)
@@ -670,6 +672,7 @@ fun ViewerContent(
     quickActions: List<String> = listOf("share", "favorite", "delete", "copy"),
     overflowActions: List<String> = UserPreferences.DEFAULT_VIEWER_OVERFLOW_ACTIONS,
     hideTitle: Boolean = false,
+    animatedImageControlsEnabled: Boolean = false,
     onPageItem: (MediaItem) -> Unit = {},
     videoMuted: Boolean = false,
     onToggleMute: (Boolean) -> Unit = {},
@@ -730,6 +733,11 @@ fun ViewerContent(
     val player = rememberViewerPlayer()
     BindViewerPlayback(player, pageItem, pageSettled, videoMuted)
     val inPip = rememberViewerPictureInPicture(player, pageItem, pageSettled)
+    val animatedController = rememberAnimatedMediaController(
+        item = pageItem,
+        enabled = animatedImageControlsEnabled,
+        settled = pageSettled,
+    )
     val showChrome = chromeVisible && !inPip && !isInfoOpen
     val bridge = LocalGalleryViewerBridge.current
     val originRect = bridge.originBounds
@@ -789,7 +797,7 @@ fun ViewerContent(
         if (isExiting) return
         val currentItem = items.getOrNull(pagerState.currentPage) ?: pageItem
         exitTargetPose = calculateTargetPose(currentItem)
-        exitStartPose = (fromPose ?: dismissPose).copy(alpha = 1f)
+        exitStartPose = fromPose ?: dismissPose.copy(alpha = 1f)
         isExiting = true
         scope.launch {
             exitProgress.animateTo(
@@ -989,7 +997,15 @@ fun ViewerContent(
                             thumbnail = thumbnail,
                         )
                     } else {
-                        image(item, Modifier.fillMaxSize(), shareKey, onToggleChrome)
+                        Box(Modifier.fillMaxSize()) {
+                            image(item, Modifier.fillMaxSize(), shareKey, onToggleChrome)
+                            if (page == pagerState.currentPage && animatedController != null && atFit && !dismissing && !isExiting && !isPredictiveActive) {
+                                AnimatedMediaPageOverlay(
+                                    controller = animatedController,
+                                    onToggleChrome = onToggleChrome,
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -1009,6 +1025,8 @@ fun ViewerContent(
                             isMuted = videoMuted,
                             onToggleMute = onToggleMute,
                         )
+                    } else if (animatedController != null) {
+                        AnimatedMediaControlsBar(controller = animatedController)
                     }
                     ViewerBottomBar(
                         item = pageItem,

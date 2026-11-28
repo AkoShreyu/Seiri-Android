@@ -11,6 +11,9 @@ package com.akoshreyu.seiri.data
 
 import android.app.Application
 import androidx.room.Room
+import androidx.sqlite.db.SupportSQLiteDatabase
+import androidx.sqlite.db.SupportSQLiteOpenHelper
+import androidx.sqlite.db.framework.FrameworkSQLiteOpenHelperFactory
 import androidx.test.core.app.ApplicationProvider
 import com.akoshreyu.seiri.data.db.SeiriDatabase
 import com.akoshreyu.seiri.tags.SidecarDocument
@@ -26,6 +29,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.io.ByteArrayInputStream
 import java.io.IOException
 
 @RunWith(RobolectricTestRunner::class)
@@ -152,6 +156,63 @@ class SidecarEditorTest {
         assertEquals("rating: sensitive\n1girl\n", store.read(item.path))
         assertEquals(before, itemRow(item.id))
         assertEquals(setOf("sensitive" to TagCategory.RATING, "1girl" to TagCategory.GENERAL), tagsFor(item.id))
+    }
+
+    @Test
+    fun suggestCategorizedSeedsReferenceTagsAndDedupesAgainstExisting() = runBlocking {
+        val tsv = """
+            ganyu (genshin impact)	character	16652
+            gawr gura	character	11448
+            1girl	general	500000
+        """.trimIndent()
+        val seededEditor = SidecarEditor(
+            database = database,
+            sidecars = store,
+            openReferenceTsv = { ByteArrayInputStream(tsv.toByteArray(Charsets.UTF_8)) },
+        )
+        val item = media(6, "/storage/emulated/0/Pictures/Album/f.jpg")
+        store.set(item.path, "character: ganyu_(genshin_impact)\nblue_hair\n", 9, 32)
+        LibraryIndexer(database, store).index(listOf(item), FolderSync(emptySet(), emptyList()))
+
+        val suggestions = seededEditor.suggestCategorized(TagCategory.CHARACTER, "ga")
+        assertEquals(listOf("ganyu (genshin impact)"), suggestions.existing.map { it.name })
+        assertEquals(listOf("gawr gura"), suggestions.reference.map { it.name })
+
+        val filtered = seededEditor.suggestCategorized(
+            category = TagCategory.CHARACTER,
+            prefix = "ga",
+            excludedNames = setOf("gawr gura"),
+        )
+        assertEquals(listOf("ganyu (genshin impact)"), filtered.existing.map { it.name })
+        assertTrue(filtered.reference.isEmpty())
+    }
+
+    @Test
+    fun migration1To2CreatesReferenceTagsTable() {
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        val helper = FrameworkSQLiteOpenHelperFactory().create(
+            SupportSQLiteOpenHelper.Configuration.builder(context)
+                .name(null)
+                .callback(object : SupportSQLiteOpenHelper.Callback(1) {
+                    override fun onCreate(db: SupportSQLiteDatabase) {
+                        db.execSQL("CREATE TABLE IF NOT EXISTS tags (id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, name TEXT NOT NULL)")
+                    }
+
+                    override fun onUpgrade(db: SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+                })
+                .build(),
+        )
+        helper.use {
+            val db = it.writableDatabase
+            SeiriDatabase.MIGRATION_1_2.migrate(db)
+            db.execSQL("INSERT INTO reference_tags (name, category, post_count) VALUES ('gawr gura', 'character', 11448)")
+            db.query("SELECT name, category, post_count FROM reference_tags").use { cursor ->
+                assertTrue(cursor.moveToFirst())
+                assertEquals("gawr gura", cursor.getString(0))
+                assertEquals("character", cursor.getString(1))
+                assertEquals(11448, cursor.getInt(2))
+            }
+        }
     }
 
     private fun media(id: Long, path: String) = ScannedMedia(

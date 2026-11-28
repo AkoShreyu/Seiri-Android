@@ -12,6 +12,7 @@ package com.akoshreyu.seiri.data.db
 import androidx.room.ColumnInfo
 import androidx.room.Dao
 import androidx.room.Insert
+import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.RawQuery
 import androidx.room.Update
@@ -293,12 +294,51 @@ interface LibraryDao {
         """
         SELECT name, category, usage_count
         FROM tags
-        WHERE category = :category AND name LIKE :like ESCAPE '\'
-        ORDER BY usage_count DESC, name ASC
+        WHERE category = :category AND usage_count > 0
+          AND (
+            name LIKE :prefixLike ESCAPE '\'
+            OR name LIKE :wordLike ESCAPE '\'
+          )
+        ORDER BY CASE WHEN name LIKE :prefixLike ESCAPE '\' THEN 0 ELSE 1 END ASC,
+                 usage_count DESC,
+                 name ASC
         LIMIT :limit
         """,
     )
-    suspend fun tagsWithPrefix(category: String, like: String, limit: Int): List<TagSuggestion>
+    suspend fun tagsWithPrefix(
+        category: String,
+        prefixLike: String,
+        wordLike: String,
+        limit: Int,
+    ): List<TagSuggestion>
+
+    @Query("SELECT COUNT(*) FROM reference_tags")
+    suspend fun referenceTagCount(): Int
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertReferenceTags(rows: List<ReferenceTagEntity>)
+
+    @Query(
+        """
+        SELECT name, category, post_count AS usage_count
+        FROM reference_tags
+        WHERE category = :category
+          AND (
+            name LIKE :prefixLike ESCAPE '\'
+            OR name LIKE :wordLike ESCAPE '\'
+          )
+        ORDER BY CASE WHEN name LIKE :prefixLike ESCAPE '\' THEN 0 ELSE 1 END ASC,
+                 post_count DESC,
+                 name ASC
+        LIMIT :limit
+        """,
+    )
+    suspend fun referenceTagsMatching(
+        category: String,
+        prefixLike: String,
+        wordLike: String,
+        limit: Int,
+    ): List<TagSuggestion>
 
     @Query(
         """

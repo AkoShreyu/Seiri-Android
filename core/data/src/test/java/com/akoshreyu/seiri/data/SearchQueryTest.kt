@@ -156,8 +156,8 @@ class SearchQueryTest {
         val smileTrash = runner.suggest(TagCategory.GENERAL, "smile", 8, SearchScope.Trash)
             .first { it.name == "smile" }
         assertEquals(1, smileTrash.usageCount)
-        val editor = database.library().tagsWithPrefix(TagCategory.GENERAL, "blue%", 8).map { it.name }
-        assertEquals(listOf("blue eyes"), editor)
+        val editor = database.library().tagsWithPrefix(TagCategory.GENERAL, "blue%", "% blue%", 8).map { it.name }
+        assertEquals(listOf("blue eyes", "long blue hair"), editor)
 
         var lookups = 0
         val blocked = runner.prepare(
