@@ -344,6 +344,7 @@ fun SeiriNavHost(
                                 revealItemId = revealed?.takeIf { it.first == AlbumSources.ALL }?.second,
                                 onSearch = { navController.navigate(searchRoute()) },
                                 onOpenSettings = { navController.navigate(SettingsRoute) },
+                                initialZoomedInLayout = zoomedInLayout,
                                 onOpenItem = { index, itemId, sortKey ->
                                     revealed = null
                                     activeViewer = ViewerRoute(AlbumSources.ALL, index, sort = sortKey, initialItemId = itemId)
@@ -530,6 +531,7 @@ fun SeiriNavHost(
                                 albumKey = route.albumKey,
                                 onBack = { navController.popBackStack() },
                                 revealItemId = revealed?.takeIf { it.first == route.albumKey }?.second,
+                                initialZoomedInLayout = zoomedInLayout,
                                 onSearch = {
                                     navController.navigate(searchRoute(scope = route.albumKey, albumKey = route.albumKey))
                                 },

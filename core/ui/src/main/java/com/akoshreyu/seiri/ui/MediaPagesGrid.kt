@@ -55,7 +55,6 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -289,42 +288,44 @@ fun MediaPagesGrid(
         zoomedInMode,
         grouping,
     ) { Any() }
-    val modeGeometries = remember { mutableStateMapOf<GalleryLayoutMode, SectionGeometry>() }
-    val modeSignatures = remember { mutableStateMapOf<GalleryLayoutMode, Any>() }
+    val localGeometries = remember { HashMap<GalleryLayoutMode, Pair<Any, SectionGeometry>>() }
+    var bgGeometryTick by remember { mutableIntStateOf(0) }
     val currentLayoutSignature by rememberUpdatedState(layoutSignature)
     val currentComputeGeometry by rememberUpdatedState(::computeGeometry)
 
     fun geometryFor(mode: GalleryLayoutMode): SectionGeometry {
         if (pageCount <= 0 || viewportWidth <= 0f) return SectionGeometry.Empty
         val sig = currentLayoutSignature
-        val existing = modeGeometries[mode]
-        if (existing != null && modeSignatures[mode] === sig) return existing
+        val cached = localGeometries[mode]
+        if (cached != null && cached.first === sig) return cached.second
         val computed = currentComputeGeometry(mode)
-        modeGeometries[mode] = computed
-        modeSignatures[mode] = sig
+        localGeometries[mode] = sig to computed
         return computed
     }
 
     LaunchedEffect(currentMode, layoutSignature) {
         if (pageCount <= 0 || viewportWidth <= 0f) return@LaunchedEffect
-        if (modeSignatures[currentMode] === layoutSignature) return@LaunchedEffect
+        val cached = localGeometries[currentMode]
+        if (cached != null && cached.first === layoutSignature) return@LaunchedEffect
         val computed = withContext(Dispatchers.Default) {
             currentComputeGeometry(currentMode)
         }
-        modeGeometries[currentMode] = computed
-        modeSignatures[currentMode] = layoutSignature
+        localGeometries[currentMode] = layoutSignature to computed
+        bgGeometryTick++
     }
 
-    val geometry = if (pageCount <= 0 || viewportWidth <= 0f) {
-        SectionGeometry.Empty
-    } else if (modeSignatures[currentMode] === layoutSignature) {
-        modeGeometries[currentMode] ?: geometryFor(currentMode)
-    } else {
-        val existing = modeGeometries[currentMode]
-        if (existing == null || existing.cellRects.isEmpty() || pageCount <= 400) {
-            geometryFor(currentMode)
+    val geometry = remember(currentMode, layoutSignature, bgGeometryTick) {
+        if (pageCount <= 0 || viewportWidth <= 0f) {
+            SectionGeometry.Empty
         } else {
-            existing
+            val cached = localGeometries[currentMode]
+            if (cached != null && cached.first === layoutSignature) {
+                cached.second
+            } else if (cached == null || cached.second.cellRects.isEmpty() || pageCount <= 400) {
+                computeGeometry(currentMode).also { localGeometries[currentMode] = layoutSignature to it }
+            } else {
+                cached.second
+            }
         }
     }
     val currentShown by rememberUpdatedState(shown)
@@ -949,7 +950,7 @@ fun MediaPagesGrid(
                     }
                 }
             } else {
-                val modeGeom = geometryFor(activeGridMode)
+                val modeGeom = if (activeGridMode == currentMode) geometry else geometryFor(activeGridMode)
                 val modeSpans = spansFor(activeGridMode)
                 when (activeGridMode) {
                     GalleryLayoutMode.COMPACT_GRID -> {

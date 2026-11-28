@@ -484,6 +484,7 @@ fun AlbumScreen(
     onSelectionActiveChange: (Boolean) -> Unit = {},
     bottomContentPadding: Dp = 0.dp,
     onOpenSettings: (() -> Unit)? = null,
+    initialZoomedInLayout: String? = null,
 ) {
     val graph = LocalSeiriGraph.current
     val context = LocalContext.current
@@ -504,12 +505,10 @@ fun AlbumScreen(
     val badges by viewModel.badges.collectAsStateWithLifecycle()
     val selection by viewModel.selection.collectAsStateWithLifecycle()
     val scrubTimes by viewModel.scrubTimes.collectAsStateWithLifecycle()
-    val observedZoomedInLayout by preferences.zoomedInLayout.collectAsStateWithLifecycle(initialValue = null)
-    var cachedZoomedInLayout by rememberSaveable { mutableStateOf<String?>(null) }
-    val zoomedInLayout = observedZoomedInLayout ?: cachedZoomedInLayout ?: return
-    if (observedZoomedInLayout != null && observedZoomedInLayout != cachedZoomedInLayout) {
-        cachedZoomedInLayout = observedZoomedInLayout
-    }
+    val observedZoomedInLayout by preferences.zoomedInLayout.collectAsStateWithLifecycle(
+        initialValue = initialZoomedInLayout ?: UserPreferences.ZOOMED_IN_RIVER,
+    )
+    val zoomedInLayout = observedZoomedInLayout
     LaunchedEffect(selection.active) { onSelectionActiveChange(selection.active) }
     DisposableEffect(Unit) {
         onDispose { onSelectionActiveChange(false) }
