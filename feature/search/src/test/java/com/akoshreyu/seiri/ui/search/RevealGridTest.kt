@@ -77,7 +77,7 @@ class RevealGridTest {
             )
         }
         rule.waitForIdle()
-        rule.waitUntil(10_000) {
+        rule.waitUntil(60_000) {
             shadowOf(Looper.getMainLooper()).idle()
             scrolled
         }

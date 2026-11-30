@@ -52,6 +52,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -241,7 +242,7 @@ fun DateScrubber(
     val inboard = with(density) { GridHeaderMotion.SCRUBBER_BUBBLE_INBOARD_DP.dp.toPx() }
     val edgePadPx = with(density) { 8.dp.toPx() }
     val slide by animateDpAsState(
-        targetValue = if (visible) 0.dp else activeWidthDp,
+        targetValue = if (visible || frozenThumbTop != null) 0.dp else activeWidthDp,
         animationSpec = spring(dampingRatio = 0.85f, stiffness = 420f),
         label = "scrubber-slide",
     )
@@ -338,6 +339,35 @@ fun DateScrubber(
         val trackState = rememberUpdatedState(trackHeight)
         val freezeState = rememberUpdatedState<(Float?) -> Unit> { frozenThumbTop = it }
         val fractionState = rememberUpdatedState(fraction)
+        val thumbShape = RoundedCornerShape(topStart = 20.dp, bottomStart = 20.dp)
+        Box(
+            Modifier
+                .align(Alignment.CenterEnd)
+                .fillMaxHeight()
+                .width(activeWidthDp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .offset {
+                        val travel = scrubberTravelPx(trackHeight, thumbHeight, inset)
+                        val thumbTop = fraction().coerceIn(0f, 1f) * travel
+                        IntOffset(slide.roundToPx(), thumbTop.roundToInt())
+                    }
+                    .size(thumbWidthDp, thumbHeightDp)
+                    .shadow(if (dragging) 6.dp else 3.dp, thumbShape, clip = false)
+                    .clip(thumbShape)
+                    .background(thumbBg),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.UnfoldMore,
+                    contentDescription = null,
+                    tint = thumbFg,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+        }
         if (visible || frozenThumbTop != null) {
             Box(
                 Modifier
@@ -358,6 +388,7 @@ fun DateScrubber(
                             val down = first.changes.firstOrNull { it.pressed && !it.previousPressed }
                                 ?: return@awaitEachGesture
                             if (!visibleState.value) return@awaitEachGesture
+                            down.consume()
                             val travelPx = scrubberTravelPx(trackState.value, thumb, insetPx)
                             val currentTop = fractionState.value().coerceIn(0f, 1f) * travelPx
                             val anchorTop = frozenThumbTop ?: currentTop
@@ -367,7 +398,7 @@ fun DateScrubber(
                             val originY = down.position.y
                             try {
                                 while (true) {
-                                    val event = awaitPointerEvent()
+                                    val event = awaitPointerEvent(PointerEventPass.Initial)
                                     val change = event.changes.firstOrNull { it.id == down.id } ?: break
                                     if (!change.pressed) {
                                         if (armed) endState.value()
@@ -390,36 +421,6 @@ fun DateScrubber(
                         }
                     },
             )
-        }
-        Box(
-            Modifier
-                .align(Alignment.CenterEnd)
-                .fillMaxHeight()
-                .width(activeWidthDp),
-        ) {
-            Surface(
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .offset {
-                        val travel = scrubberTravelPx(trackHeight, thumbHeight, inset)
-                        val thumbTop = fraction().coerceIn(0f, 1f) * travel
-                        IntOffset(slide.roundToPx(), thumbTop.roundToInt())
-                    }
-                    .size(thumbWidthDp, thumbHeightDp),
-                shape = RoundedCornerShape(topStart = 20.dp, bottomStart = 20.dp),
-                color = thumbBg,
-                shadowElevation = if (dragging) 6.dp else 3.dp,
-                tonalElevation = 2.dp,
-            ) {
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = Icons.Filled.UnfoldMore,
-                        contentDescription = null,
-                        tint = thumbFg,
-                        modifier = Modifier.size(18.dp),
-                    )
-                }
-            }
         }
     }
 }

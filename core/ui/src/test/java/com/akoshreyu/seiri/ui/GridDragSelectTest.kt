@@ -42,6 +42,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -199,5 +200,41 @@ class GridDragSelectTest {
             click(Offset(width - 8f, height - 20f))
         }
         assertEquals(1, clicks)
+    }
+
+    @Test
+    fun visibleScrubberDragsDownAndUp() {
+        var dragging by mutableStateOf(false)
+        var fraction by mutableStateOf(0f)
+        var startCount = 0
+        var endCount = 0
+        rule.setContent {
+            Box(Modifier.fillMaxSize().testTag("grid")) {
+                DateScrubber(
+                    visible = true,
+                    dragging = dragging,
+                    fraction = { fraction },
+                    bubble = "Nov 2026",
+                    onDragStart = {
+                        dragging = true
+                        fraction = it
+                        startCount += 1
+                    },
+                    onDrag = { fraction = it },
+                    onDragEnd = {
+                        dragging = false
+                        endCount += 1
+                    },
+                )
+            }
+        }
+        rule.onNodeWithTag("grid").performTouchInput {
+            down(Offset(width - 12f, 24f))
+            moveBy(Offset(0f, height * 0.5f))
+            up()
+        }
+        assertEquals(1, startCount)
+        assertEquals(1, endCount)
+        assertTrue(fraction > 0.3f)
     }
 }
