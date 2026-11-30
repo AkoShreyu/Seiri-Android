@@ -9,6 +9,8 @@
 
 package com.akoshreyu.seiri.ui.search
 
+import android.os.Looper
+import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -22,13 +24,14 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.unit.dp
 import androidx.paging.PagingData
 import androidx.paging.compose.collectAsLazyPagingItems
 import androidx.paging.compose.itemKey
 import com.akoshreyu.seiri.data.MediaItem
 import com.akoshreyu.seiri.ui.rememberPagingRevealState
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.flowOf
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -36,13 +39,15 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = "w360dp-h640dp-mdpi")
 class RevealGridTest {
+    @Suppress("DEPRECATION")
     @get:Rule
-    val rule = createComposeRule()
+    val rule = createAndroidComposeRule<ComponentActivity>()
 
     @Test
     fun visibleRevealKeepsTheIndexAndOffset() {
@@ -64,10 +69,18 @@ class RevealGridTest {
         lateinit var state: LazyGridState
         var scrolled by mutableStateOf(false)
         rule.setContent {
-            RevealGrid(rows, reveal, onState = { state = it }, onScrolled = { scrolled = true })
+            RevealGrid(
+                rows = rows,
+                reveal = reveal,
+                onState = { state = it },
+                onScrolled = { scrolled = true },
+            )
         }
         rule.waitForIdle()
-        rule.waitUntil(60_000) { scrolled }
+        rule.waitUntil(10_000) {
+            shadowOf(Looper.getMainLooper()).idle()
+            scrolled
+        }
         rule.waitForIdle()
         reveal = revealId
         rule.waitForIdle()
@@ -96,7 +109,7 @@ private fun RevealGrid(
     onState: (LazyGridState) -> Unit,
     onScrolled: () -> Unit,
 ) {
-    val pages = remember { flowOf(PagingData.from(rows)) }.collectAsLazyPagingItems()
+    val pages = remember { flowOf(PagingData.from(rows)) }.collectAsLazyPagingItems(Dispatchers.Main.immediate)
     val gridState = rememberPagingRevealState(reveal, pages)
     onState(gridState)
     var didScroll by remember { mutableStateOf(false) }

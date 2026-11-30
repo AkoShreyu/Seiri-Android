@@ -9,10 +9,13 @@
 
 package com.akoshreyu.seiri.ui
 
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -33,6 +36,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.UnfoldMore
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -40,6 +44,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -49,10 +54,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -217,20 +224,54 @@ fun DateScrubber(
     modifier: Modifier = Modifier,
 ) {
     val density = LocalDensity.current
+    val haptic = LocalHapticFeedback.current
     val visibleState = rememberUpdatedState(visible)
     val startState = rememberUpdatedState(onDragStart)
     val dragState = rememberUpdatedState(onDrag)
     val endState = rememberUpdatedState(onDragEnd)
     var trackHeight by remember { mutableFloatStateOf(0f) }
+    var bubbleHeightPx by remember { mutableIntStateOf(0) }
     var frozenThumbTop by remember { mutableStateOf<Float?>(null) }
-    val thumbHeight = with(density) { GridHeaderMotion.SCRUBBER_THUMB_HEIGHT_DP.dp.toPx() }
-    val thumbWidth = with(density) { GridHeaderMotion.SCRUBBER_THUMB_WIDTH_DP.dp.toPx() }
+    val thumbHeightDp = 52.dp
+    val restingWidthDp = 36.dp
+    val activeWidthDp = 42.dp
+    val thumbHeight = with(density) { thumbHeightDp.toPx() }
+    val activeWidth = with(density) { activeWidthDp.toPx() }
     val inset = with(density) { GridHeaderMotion.SCRUBBER_BOTTOM_INSET_DP.dp.toPx() }
     val inboard = with(density) { GridHeaderMotion.SCRUBBER_BUBBLE_INBOARD_DP.dp.toPx() }
+    val edgePadPx = with(density) { 8.dp.toPx() }
     val slide by animateDpAsState(
-        targetValue = if (visible) 0.dp else GridHeaderMotion.SCRUBBER_THUMB_WIDTH_DP.dp,
-        animationSpec = tween(GridHeaderMotion.SCRUBBER_SLIDE_MS, easing = LinearEasing),
+        targetValue = if (visible) 0.dp else activeWidthDp,
+        animationSpec = spring(dampingRatio = 0.85f, stiffness = 420f),
         label = "scrubber-slide",
+    )
+    val thumbWidthDp by animateDpAsState(
+        targetValue = if (dragging) activeWidthDp else restingWidthDp,
+        animationSpec = spring(dampingRatio = 0.8f, stiffness = 460f),
+        label = "scrubber-width",
+    )
+    val thumbBg by animateColorAsState(
+        targetValue = if (dragging) {
+            MaterialTheme.colorScheme.primaryContainer
+        } else {
+            MaterialTheme.colorScheme.secondaryContainer
+        },
+        animationSpec = tween(150),
+        label = "scrubber-bg",
+    )
+    val thumbFg by animateColorAsState(
+        targetValue = if (dragging) {
+            MaterialTheme.colorScheme.onPrimaryContainer
+        } else {
+            MaterialTheme.colorScheme.onSecondaryContainer
+        },
+        animationSpec = tween(150),
+        label = "scrubber-fg",
+    )
+    val trackAlpha by animateFloatAsState(
+        targetValue = if (dragging) 0.35f else 0f,
+        animationSpec = tween(150),
+        label = "scrubber-track",
     )
     val bubbleAlpha by animateFloatAsState(
         targetValue = if (dragging && !bubble.isNullOrEmpty()) 1f else 0f,
@@ -240,7 +281,7 @@ fun DateScrubber(
             } else {
                 GridHeaderMotion.SCRUBBER_BUBBLE_OUT_MS
             },
-            easing = LinearEasing,
+            easing = FastOutSlowInEasing,
         ),
         label = "scrubber-bubble",
     )
@@ -249,30 +290,50 @@ fun DateScrubber(
             .fillMaxSize()
             .onSizeChanged { trackHeight = it.height.toFloat() },
     ) {
+        if (trackAlpha > 0.01f) {
+            Box(
+                Modifier
+                    .align(Alignment.CenterEnd)
+                    .padding(end = 3.dp, top = 8.dp, bottom = GridHeaderMotion.SCRUBBER_BOTTOM_INSET_DP.dp)
+                    .fillMaxHeight()
+                    .width(2.dp)
+                    .graphicsLayer { alpha = trackAlpha }
+                    .background(MaterialTheme.colorScheme.outlineVariant, CircleShape),
+            )
+        }
         if (bubbleAlpha > 0.01f && !bubble.isNullOrEmpty()) {
-            Text(
-                text = bubble,
+            Surface(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
+                    .onSizeChanged { bubbleHeightPx = it.height }
                     .offset {
                         val travel = scrubberTravelPx(trackHeight, thumbHeight, inset)
                         val thumbTop = fraction().coerceIn(0f, 1f) * travel
+                        val maxY = (trackHeight - bubbleHeightPx - edgePadPx).coerceAtLeast(edgePadPx)
+                        val centeredY = (thumbTop + thumbHeight / 2f - bubbleHeightPx / 2f)
+                            .coerceIn(edgePadPx, maxY)
                         IntOffset(
-                            x = -(thumbWidth + inboard).roundToInt(),
-                            y = (thumbTop + thumbHeight / 2f).roundToInt() - 20,
+                            x = -(activeWidth + inboard).roundToInt(),
+                            y = centeredY.roundToInt(),
                         )
                     }
-                    .graphicsLayer { alpha = bubbleAlpha }
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                    .padding(horizontal = 16.dp, vertical = 8.dp),
-                style = TextStyle(
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Medium,
-                    fontFeatureSettings = "tnum",
-                    color = MaterialTheme.colorScheme.onSurface,
-                ),
-            )
+                    .graphicsLayer { alpha = bubbleAlpha },
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                shadowElevation = 4.dp,
+                tonalElevation = 2.dp,
+            ) {
+                Text(
+                    text = bubble,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                    style = TextStyle(
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium,
+                        fontFeatureSettings = "tnum",
+                        color = MaterialTheme.colorScheme.onSurface,
+                    ),
+                )
+            }
         }
         val trackState = rememberUpdatedState(trackHeight)
         val freezeState = rememberUpdatedState<(Float?) -> Unit> { frozenThumbTop = it }
@@ -287,13 +348,10 @@ fun DateScrubber(
                         val hitTop = frozenThumbTop ?: thumbTop
                         IntOffset(slide.roundToPx(), hitTop.roundToInt())
                     }
-                    .size(
-                        GridHeaderMotion.SCRUBBER_THUMB_WIDTH_DP.dp,
-                        GridHeaderMotion.SCRUBBER_THUMB_HEIGHT_DP.dp,
-                    )
+                    .size(activeWidthDp, thumbHeightDp)
                     .pointerInput(Unit) {
                         val slop = GridHeaderMotion.SCRUBBER_SLOP_DP.dp.toPx()
-                        val thumb = GridHeaderMotion.SCRUBBER_THUMB_HEIGHT_DP.dp.toPx()
+                        val thumb = thumbHeightDp.toPx()
                         val insetPx = GridHeaderMotion.SCRUBBER_BOTTOM_INSET_DP.dp.toPx()
                         awaitEachGesture {
                             val first = awaitPointerEvent(PointerEventPass.Initial)
@@ -315,14 +373,16 @@ fun DateScrubber(
                                         if (armed) endState.value()
                                         break
                                     }
-                                    val trackY = anchorTop + change.position.y
+                                    val deltaY = change.position.y - originY
+                                    val targetFraction = ((anchorTop + deltaY) / travelPx).coerceIn(0f, 1f)
                                     if (!armed) {
-                                        if (scrubberIgnoresMove(abs(change.position.y - originY), slop)) continue
+                                        if (scrubberIgnoresMove(abs(deltaY), slop)) continue
                                         armed = true
-                                        startState.value(scrubberFraction(trackY, 0f, thumb, travelPx))
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        startState.value(targetFraction)
                                     }
                                     change.consume()
-                                    dragState.value(scrubberFraction(trackY, 0f, thumb, travelPx))
+                                    dragState.value(targetFraction)
                                 }
                             } finally {
                                 freezeState.value(null)
@@ -335,22 +395,31 @@ fun DateScrubber(
             Modifier
                 .align(Alignment.CenterEnd)
                 .fillMaxHeight()
-                .width(GridHeaderMotion.SCRUBBER_THUMB_WIDTH_DP.dp),
+                .width(activeWidthDp),
         ) {
-            Box(
-                Modifier
+            Surface(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
                     .offset {
                         val travel = scrubberTravelPx(trackHeight, thumbHeight, inset)
                         val thumbTop = fraction().coerceIn(0f, 1f) * travel
                         IntOffset(slide.roundToPx(), thumbTop.roundToInt())
                     }
-                    .size(
-                        GridHeaderMotion.SCRUBBER_THUMB_WIDTH_DP.dp,
-                        GridHeaderMotion.SCRUBBER_THUMB_HEIGHT_DP.dp,
+                    .size(thumbWidthDp, thumbHeightDp),
+                shape = RoundedCornerShape(topStart = 20.dp, bottomStart = 20.dp),
+                color = thumbBg,
+                shadowElevation = if (dragging) 6.dp else 3.dp,
+                tonalElevation = 2.dp,
+            ) {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Filled.UnfoldMore,
+                        contentDescription = null,
+                        tint = thumbFg,
+                        modifier = Modifier.size(18.dp),
                     )
-                    .clip(RoundedCornerShape(topStart = 12.dp, bottomStart = 12.dp))
-                    .background(MaterialTheme.colorScheme.secondaryContainer),
-            )
+                }
+            }
         }
     }
 }

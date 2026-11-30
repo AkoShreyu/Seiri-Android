@@ -90,6 +90,7 @@ import com.akoshreyu.seiri.data.TagBadge
 import com.akoshreyu.seiri.data.UserPreferences
 import com.akoshreyu.seiri.ui.justified.comfortableAspect
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
@@ -1248,6 +1249,17 @@ fun MediaPagesGrid(
                 )
             }
         }
+        val scrubChannel = remember { Channel<Int>(Channel.CONFLATED) }
+        LaunchedEffect(scrubChannel, activeGridMode) {
+            for (slot in scrubChannel) {
+                when (activeGridMode) {
+                    GalleryLayoutMode.COMPACT_GRID -> gridState5.scrollToItem(slot)
+                    GalleryLayoutMode.COMFORTABLE_GRID -> gridState3.scrollToItem(slot)
+                    GalleryLayoutMode.MASONRY_GRID -> staggeredGridState.scrollToItem(slot)
+                    GalleryLayoutMode.RIVER_GRID -> listState.scrollToItem(slot)
+                }
+            }
+        }
         AlbumDateChrome(
             geometry = geometryFor(activeGridMode),
             scrollY = { contentScrollY() },
@@ -1264,14 +1276,11 @@ fun MediaPagesGrid(
             scrubTimes = scrubTimes,
             zone = zone,
             onScrub = { media ->
-                val slot = geometryFor(activeGridMode).mediaSlot.getOrElse(media) { media }
-                scope.launch {
-                    when (activeGridMode) {
-                        GalleryLayoutMode.COMPACT_GRID -> gridState5.scrollToItem(slot)
-                        GalleryLayoutMode.COMFORTABLE_GRID -> gridState3.scrollToItem(slot)
-                        GalleryLayoutMode.MASONRY_GRID -> staggeredGridState.scrollToItem(slot)
-                        GalleryLayoutMode.RIVER_GRID -> listState.scrollToItem(slot)
-                    }
+                val activeGeom = geometryFor(activeGridMode)
+                if (activeGeom.slots.isNotEmpty()) {
+                    val slot = activeGeom.mediaSlot.getOrElse(media) { media }
+                        .coerceIn(0, activeGeom.slots.lastIndex)
+                    scrubChannel.trySend(slot)
                 }
             },
         )

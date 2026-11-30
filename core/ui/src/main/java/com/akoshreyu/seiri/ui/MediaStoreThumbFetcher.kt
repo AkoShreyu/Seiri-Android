@@ -21,6 +21,7 @@ import coil3.fetch.Fetcher
 import coil3.fetch.ImageFetchResult
 import coil3.request.Options
 import coil3.size.Dimension
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlin.math.max
@@ -40,31 +41,44 @@ class MediaStoreThumbFetcher(
     override suspend fun fetch(): ImageFetchResult = withContext(Dispatchers.IO) {
         val edge = edgePx(options.size)
         val uri = model.contentUri.toUri()
-        val bitmap = runCatching {
-            context.contentResolver.loadThumbnail(uri, Size(edge, edge), null)
-        }.getOrNull()
-            ?: runCatching { decodeBounded(edge) }.getOrNull()
-            ?: runCatching {
+        val bitmap = tryLoadThumbnail(uri, edge)
+            ?: decodeBounded(edge)
+            ?: run {
                 kotlinx.coroutines.delay(40)
-                context.contentResolver.loadThumbnail(uri, Size(edge, edge), null)
-            }.getOrNull()
+                tryLoadThumbnail(uri, edge)
+            }
         val image = bitmap ?: error("No thumbnail for ${model.contentUri}")
         ImageFetchResult(image.asImage(), isSampled = true, dataSource = DataSource.DISK)
     }
 
-    private fun decodeBounded(edge: Int): Bitmap? = runCatching {
+    private fun tryLoadThumbnail(uri: android.net.Uri, edge: Int): Bitmap? = try {
+        context.contentResolver.loadThumbnail(uri, Size(edge, edge), null)
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (_: Exception) {
+        null
+    }
+
+    private fun decodeBounded(edge: Int): Bitmap? = try {
         val uri = model.contentUri.toUri()
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         context.contentResolver.openInputStream(uri)?.use { stream ->
             BitmapFactory.decodeStream(stream, null, bounds)
         }
-        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@runCatching null
-        val sample = sampleSize(bounds.outWidth, bounds.outHeight, edge)
-        val decode = BitmapFactory.Options().apply { inSampleSize = sample }
-        context.contentResolver.openInputStream(uri)?.use { stream ->
-            BitmapFactory.decodeStream(stream, null, decode)
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
+            null
+        } else {
+            val sample = sampleSize(bounds.outWidth, bounds.outHeight, edge)
+            val decode = BitmapFactory.Options().apply { inSampleSize = sample }
+            context.contentResolver.openInputStream(uri)?.use { stream ->
+                BitmapFactory.decodeStream(stream, null, decode)
+            }
         }
-    }.getOrNull()
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (_: Exception) {
+        null
+    }
 
     class Factory(context: Context) : Fetcher.Factory<MediaStoreThumb> {
         private val appContext = context.applicationContext
