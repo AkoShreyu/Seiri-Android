@@ -292,15 +292,16 @@ fun MediaPagesGrid(
     val localGeometries = remember { HashMap<GalleryLayoutMode, Pair<Any, SectionGeometry>>() }
     var bgGeometryTick by remember { mutableIntStateOf(0) }
     val currentLayoutSignature by rememberUpdatedState(layoutSignature)
-    val currentComputeGeometry by rememberUpdatedState(::computeGeometry)
 
     fun geometryFor(mode: GalleryLayoutMode): SectionGeometry {
         if (pageCount <= 0 || viewportWidth <= 0f) return SectionGeometry.Empty
         val sig = currentLayoutSignature
         val cached = localGeometries[mode]
         if (cached != null && cached.first === sig) return cached.second
-        val computed = currentComputeGeometry(mode)
-        localGeometries[mode] = sig to computed
+        val computed = computeGeometry(mode)
+        if (computed.slots.isNotEmpty()) {
+            localGeometries[mode] = sig to computed
+        }
         return computed
     }
 
@@ -309,10 +310,12 @@ fun MediaPagesGrid(
         val cached = localGeometries[currentMode]
         if (cached != null && cached.first === layoutSignature) return@LaunchedEffect
         val computed = withContext(Dispatchers.Default) {
-            currentComputeGeometry(currentMode)
+            computeGeometry(currentMode)
         }
-        localGeometries[currentMode] = layoutSignature to computed
-        bgGeometryTick++
+        if (computed.slots.isNotEmpty()) {
+            localGeometries[currentMode] = layoutSignature to computed
+            bgGeometryTick++
+        }
     }
 
     val geometry = remember(currentMode, layoutSignature, bgGeometryTick) {

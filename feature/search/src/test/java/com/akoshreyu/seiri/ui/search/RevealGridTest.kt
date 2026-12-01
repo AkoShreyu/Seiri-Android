@@ -77,10 +77,13 @@ class RevealGridTest {
             )
         }
         rule.waitForIdle()
-        rule.waitUntil(60_000) {
+        val deadline = System.currentTimeMillis() + 30_000
+        while (!scrolled && System.currentTimeMillis() < deadline) {
             shadowOf(Looper.getMainLooper()).idle()
-            scrolled
+            rule.mainClock.advanceTimeByFrame()
+            Thread.sleep(20)
         }
+        assertTrue("Timed out waiting for grid initial scroll", scrolled)
         rule.waitForIdle()
         reveal = revealId
         rule.waitForIdle()
