@@ -273,4 +273,21 @@ class ViewerGesturesTest {
         assertEquals(840f, mid.cropWidth, 1e-4f)
         assertEquals(1500f, mid.cropHeight, 1e-4f)
     }
+
+    @Test
+    fun thumbnailDismissPoseCropsClampedAspectMasonryThumbnailAccurately() {
+        // Clamped Masonry thumbnail: 2:1 box (500 x 1000 => 0.5) for ultra-tall 1:4 image (500 x 2000 => 0.25)
+        val clampedThumb = Rect(left = 0f, top = 100f, right = 500f, bottom = 1100f)
+        val pose = thumbnailDismissPose(
+            thumb = clampedThumb,
+            viewportWidth = 1080f,
+            viewportHeight = 2400f,
+            imageWidth = 500f,
+            imageHeight = 2000f,
+        )
+        // Fitted 1:4 in 1080x2400 is 600x2400. To fill 500x1000 via ContentScale.Crop: 500/600 = 0.83333
+        assertEquals(500f / 600f, pose.scale, 1e-4f)
+        assertEquals(600f, pose.cropWidth, 1e-2f)
+        assertEquals(1200f, pose.cropHeight, 1e-2f)
+    }
 }

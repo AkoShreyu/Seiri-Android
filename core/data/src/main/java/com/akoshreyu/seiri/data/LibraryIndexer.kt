@@ -233,16 +233,43 @@ class LibraryIndexer(
     ) {
         val ids = prepared.map { it.media.id }
         dao.deleteItemTags(ids)
+        val missingKeys = LinkedHashSet<Pair<String, String>>()
+        val preparedTags = ArrayList<Pair<Prepared, List<TagRef>>>(prepared.size)
+        for (row in prepared) {
+            val refs = tagRefs(row.parsed)
+            preparedTags += row to refs
+            for (ref in refs) {
+                val key = ref.name to ref.category
+                if (key !in tagCache) missingKeys += key
+            }
+        }
+        if (missingKeys.isNotEmpty()) {
+            val missingEntities = missingKeys.map { (name, category) ->
+                TagEntity(name = name, displayName = name, category = category, usageCount = 0)
+            }
+            missingEntities.chunked(BATCH).forEach { chunk ->
+                val insertedIds = dao.insertTagsIgnore(chunk)
+                for (index in chunk.indices) {
+                    val entity = chunk[index]
+                    val key = entity.name to entity.category
+                    val rowId = insertedIds.getOrNull(index) ?: -1L
+                    val resolvedId = if (rowId > 0L) rowId else dao.findTag(entity.name, entity.category)
+                    if (resolvedId != null) {
+                        tagCache[key] = resolvedId
+                    }
+                }
+            }
+        }
         val entities = ArrayList<ItemEntity>(prepared.size)
         val links = ArrayList<ItemTagEntity>()
-        for (row in prepared) {
+        for ((row, tags) in preparedTags) {
             val parent = AlbumGrouping.parentFolderPath(row.media.path) ?: continue
             val folderId = folderIds[parent] ?: continue
             val parsed = row.parsed
-            val tags = tagRefs(parsed)
             entities += row.media.toEntity(folderId, row.stat, parsed, tags.size)
             for (ref in tags) {
-                val tagId = tagId(dao, tagCache, ref.name, ref.category)
+                val tagId = tagCache[ref.name to ref.category]
+                    ?: tagId(dao, tagCache, ref.name, ref.category)
                 links += ItemTagEntity(itemId = row.media.id, tagId = tagId)
             }
         }

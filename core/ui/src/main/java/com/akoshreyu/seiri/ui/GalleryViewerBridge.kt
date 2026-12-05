@@ -20,8 +20,14 @@ import androidx.compose.ui.geometry.Rect
  * with the viewer overlay to drive fluid shared-element expand and shrink animations.
  */
 class GalleryViewerBridge {
-    /** The window bounding box of the thumbnail that was tapped to open the viewer. */
+    /** The window bounding box of the thumbnail in its grid slot (used for enter fallback and exit shrink). */
     var originBounds by mutableStateOf<Rect?>(null)
+
+    /** Optional live-scaled window bounds when handing off mid-pinch into the viewer. */
+    var enterBounds by mutableStateOf<Rect?>(null)
+
+    /** Corner radius (in dp) of the origin thumbnail slot (e.g. 12.dp in Masonry, 0.dp otherwise). */
+    var originCornerDp by mutableStateOf(0f)
 
     /** Map of active thumbnail IDs to their window coordinates. */
     private val thumbnailBounds = mutableMapOf<Long, Rect>()

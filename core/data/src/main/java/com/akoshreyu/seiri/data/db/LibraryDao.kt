@@ -66,6 +66,9 @@ interface LibraryDao {
     @Insert
     suspend fun insertTag(tag: TagEntity): Long
 
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertTagsIgnore(tags: List<TagEntity>): List<Long>
+
     @Insert
     suspend fun insertFolder(folder: FolderEntity): Long
 
@@ -159,8 +162,8 @@ interface LibraryDao {
     suspend fun tagCount(): Int
 
     /**
-     * Every tag still in use, with the newest non-trashed item that carries it.
-     * Newest follows capture time, then id, matching [com.akoshreyu.seiri.data.MediaItem.sortTimeMillis].
+     * Every tag still in use, ordered by usage descending then name.
+     * Reads strictly from `tags` so large libraries do not execute per-tag subqueries.
      */
     @Query(
         """
@@ -169,16 +172,10 @@ interface LibraryDao {
                tags.display_name AS display_name,
                tags.category AS category,
                tags.usage_count AS usage_count,
-               (
-                   SELECT items.id FROM item_tags
-                   INNER JOIN items ON items.id = item_tags.item_id
-                   WHERE item_tags.tag_id = tags.id AND items.is_trashed = 0
-                   ORDER BY CASE WHEN items.date_taken > 0 THEN items.date_taken ELSE items.date_modified END DESC,
-                            items.id DESC
-                   LIMIT 1
-               ) AS cover_item_id
+               NULL AS cover_item_id
         FROM tags
         WHERE tags.usage_count > 0
+        ORDER BY tags.usage_count DESC, tags.name ASC
         """,
     )
     suspend fun tagCatalog(): List<TagCatalogRow>

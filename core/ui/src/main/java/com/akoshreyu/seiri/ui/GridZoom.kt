@@ -80,6 +80,9 @@ object GridZoomMotion {
     const val RUBBER_REST = 0.3333333f
     const val RUBBER_HOLD_MS = 600
     const val RUBBER_RETURN_MS = 200
+    const val PINCH_GRAB_OPEN_SCALE = 1.10f
+    const val PINCH_GRAB_RELEASE_SCALE = 1.04f
+    const val PINCH_VERTICAL_GIVE_DP = 6f
     const val SW_MEDIUM_DP = 400
     const val SW_LARGE_DP = 700
 }
@@ -307,4 +310,89 @@ fun pointerSpan(points: List<Pair<Float, Float>>): Float {
         sum += kotlin.math.sqrt(dx * dx + dy * dy)
     }
     return 2f * sum / points.size
+}
+
+/** Smoothly damps vertical pan offset into [-maxGivePx, +maxGivePx] with zero horizontal drift. */
+fun dampPinchVerticalGive(rawDeltaY: Float, maxGivePx: Float): Float {
+    if (!rawDeltaY.isFinite() || maxGivePx <= 0f) return 0f
+    val absDelta = abs(rawDeltaY)
+    return maxGivePx * (rawDeltaY / (absDelta + maxGivePx * 2f))
+}
+
+/**
+ * Maps a target scroll offset [targetScrollY] into the `(slotIndex, nonNegativeOffsetPx)` pair
+ * in [slotTops] so `LazyGridState`/`LazyStaggeredGridState`/`LazyListState.scrollToItem`
+ * places the viewport without relying on large negative item offsets.
+ */
+fun slotPositionForScrollY(slotTops: List<Float>, targetScrollY: Float): Pair<Int, Int> {
+    if (slotTops.isEmpty() || targetScrollY <= 0f) return 0 to 0
+    var lo = 0
+    var hi = slotTops.lastIndex
+    var best = 0
+    while (lo <= hi) {
+        val mid = (lo + hi) ushr 1
+        if (slotTops[mid] <= targetScrollY) {
+            best = mid
+            lo = mid + 1
+        } else {
+            hi = mid - 1
+        }
+    }
+    val rowTop = slotTops[best]
+    while (best > 0 && slotTops[best - 1] == rowTop) {
+        best--
+    }
+    val offset = (targetScrollY - rowTop).roundToInt().coerceAtLeast(0)
+    return best to offset
+}
+
+/**
+ * Selects which media item to grab & zoom when pinching out from Masonry/River:
+ * - Both fingers on the same pic -> choose that pic.
+ * - Two fingers on different pics -> choose the one whose finger moved further past [tieSlopPx],
+ *   or pick randomly between the two if movement is effectively equal.
+ * - One finger on a pic -> choose it.
+ * - Otherwise resolve using nearest visible candidates under either finger.
+ */
+fun selectPinchOpenMediaIndex(
+    firstHit: Int?,
+    firstMovePx: Float,
+    secondHit: Int?,
+    secondMovePx: Float,
+    tieSlopPx: Float = 2f,
+    fallbackFirstNearest: Int? = null,
+    fallbackSecondNearest: Int? = null,
+    randomChoice: () -> Boolean = { kotlin.random.Random.nextBoolean() },
+): Int? {
+    if (firstHit != null && secondHit != null) {
+        if (firstHit == secondHit) return firstHit
+        return pickByMovementOrRandom(firstHit, firstMovePx, secondHit, secondMovePx, tieSlopPx, randomChoice)
+    }
+    if (firstHit != null) return firstHit
+    if (secondHit != null) return secondHit
+    if (fallbackFirstNearest != null && fallbackSecondNearest != null) {
+        if (fallbackFirstNearest == fallbackSecondNearest) return fallbackFirstNearest
+        return pickByMovementOrRandom(
+            fallbackFirstNearest,
+            firstMovePx,
+            fallbackSecondNearest,
+            secondMovePx,
+            tieSlopPx,
+            randomChoice,
+        )
+    }
+    return fallbackFirstNearest ?: fallbackSecondNearest
+}
+
+private fun pickByMovementOrRandom(
+    first: Int,
+    firstMovePx: Float,
+    second: Int,
+    secondMovePx: Float,
+    tieSlopPx: Float,
+    randomChoice: () -> Boolean,
+): Int = when {
+    firstMovePx > secondMovePx + tieSlopPx -> first
+    secondMovePx > firstMovePx + tieSlopPx -> second
+    else -> if (randomChoice()) first else second
 }

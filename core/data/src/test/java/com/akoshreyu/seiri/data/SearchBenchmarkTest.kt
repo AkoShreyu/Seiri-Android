@@ -121,6 +121,31 @@ class SearchBenchmarkTest {
         assertTrue("suggest took ${suggestMs}ms", suggestMs < 300)
     }
 
+    @Test(timeout = 60_000)
+    fun tagCatalogQueryScalesQuicklyToTenThousandTags() = runBlocking {
+        val dao = database.library()
+        database.withTransaction {
+            for (index in 0 until 10_000) {
+                dao.insertTag(
+                    TagEntity(
+                        name = "tag_catalog_$index",
+                        displayName = "Tag Catalog $index",
+                        category = if (index % 10 == 0) TagCategory.CHARACTER else TagCategory.GENERAL,
+                        usageCount = 10_000 - index,
+                    ),
+                )
+            }
+        }
+        val started = System.nanoTime()
+        val catalog = dao.tagCatalog()
+        val catalogMs = elapsedMs(started)
+        println("SEIRI_BENCH tagCatalog_10k=${catalogMs}ms size=${catalog.size}")
+        assertEquals(10_000, catalog.size)
+        assertEquals("tag_catalog_0", catalog.first().name)
+        assertEquals(10_000, catalog.first().usageCount)
+        assertTrue("10k tagCatalog took ${catalogMs}ms", catalogMs < 1_000)
+    }
+
     private suspend fun lexicon(): SearchLexicon {
         val tags = database.library().tagKeys().map { SearchLexicon.TagHit(it.name, it.category) }
         val folders = database.library().allFolders().filter { !it.hidden }.map { it.name }

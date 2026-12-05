@@ -9,8 +9,6 @@
 
 package com.akoshreyu.seiri.ui.search
 
-import android.os.Looper
-import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -24,7 +22,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.unit.dp
 import androidx.paging.PagingData
 import androidx.paging.compose.collectAsLazyPagingItems
@@ -32,22 +30,39 @@ import androidx.paging.compose.itemKey
 import com.akoshreyu.seiri.data.MediaItem
 import com.akoshreyu.seiri.ui.rememberPagingRevealState
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.setMain
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
-import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
+@OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = "w360dp-h640dp-mdpi")
 class RevealGridTest {
-    @Suppress("DEPRECATION")
     @get:Rule
-    val rule = createAndroidComposeRule<ComponentActivity>()
+    val rule = createComposeRule()
+
+    @Before
+    fun setUp() {
+        // Other test classes run in earlier Robolectric sandboxes and pin Dispatchers.Main's
+        // cached Handler to their Looper; reset it per test so PagingDataPresenter delivers
+        // snapshots on the active test thread instead of a stale sandbox Looper.
+        Dispatchers.setMain(Dispatchers.Unconfined)
+    }
+
+    @After
+    fun tearDown() {
+        Dispatchers.resetMain()
+    }
 
     @Test
     fun visibleRevealKeepsTheIndexAndOffset() {
@@ -76,14 +91,7 @@ class RevealGridTest {
                 onScrolled = { scrolled = true },
             )
         }
-        rule.waitForIdle()
-        val deadline = System.currentTimeMillis() + 30_000
-        while (!scrolled && System.currentTimeMillis() < deadline) {
-            shadowOf(Looper.getMainLooper()).idle()
-            rule.mainClock.advanceTimeByFrame()
-            Thread.sleep(20)
-        }
-        assertTrue("Timed out waiting for grid initial scroll", scrolled)
+        rule.waitUntil(5_000) { scrolled }
         rule.waitForIdle()
         reveal = revealId
         rule.waitForIdle()

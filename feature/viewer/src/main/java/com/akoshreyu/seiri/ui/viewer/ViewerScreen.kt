@@ -741,6 +741,14 @@ fun ViewerContent(
     val showChrome = chromeVisible && !inPip && !isInfoOpen
     val bridge = LocalGalleryViewerBridge.current
     val originRect = bridge.originBounds
+    val liveEnterPair = remember(initialItemId) {
+        val live = bridge.enterBounds
+        bridge.enterBounds = null
+        live to (live != null)
+    }
+    val enterRect = liveEnterPair.first ?: originRect
+    val hasLivePinchEnter = liveEnterPair.second
+    val originCornerDp = remember(initialItemId) { bridge.originCornerDp }
     val configuration = LocalConfiguration.current
     val density = LocalDensity.current
     val defaultWidthPx = with(density) { configuration.screenWidthDp.dp.toPx() }
@@ -759,9 +767,9 @@ fun ViewerContent(
     var dismissPose by remember { mutableStateOf(DismissPoseRest) }
     var dismissing by remember { mutableStateOf(false) }
 
-    val enterProgress = remember { Animatable(if (originRect != null) 0f else 1f) }
-    LaunchedEffect(originRect, screenWidthPx, screenHeightPx) {
-        if (originRect != null && screenWidthPx > 0f && screenHeightPx > 0f && enterProgress.value == 0f) {
+    val enterProgress = remember { Animatable(if (enterRect != null) 0f else 1f) }
+    LaunchedEffect(enterRect, screenWidthPx, screenHeightPx) {
+        if (enterRect != null && screenWidthPx > 0f && screenHeightPx > 0f && enterProgress.value == 0f) {
             enterProgress.animateTo(
                 targetValue = 1f,
                 animationSpec = spring(dampingRatio = 0.8f, stiffness = 380f),
@@ -893,17 +901,18 @@ fun ViewerContent(
         activeClipFraction = p
         activeTargetCropW = if (exitTargetPose!!.cropWidth > 0f) exitTargetPose!!.cropWidth else screenWidthPx
         activeTargetCropH = if (exitTargetPose!!.cropHeight > 0f) exitTargetPose!!.cropHeight else screenHeightPx
-    } else if (enterProgress.value < 1f && originRect != null && screenWidthPx > 0f && screenHeightPx > 0f) {
+    } else if (enterProgress.value < 1f && enterRect != null && screenWidthPx > 0f && screenHeightPx > 0f) {
         val p = enterProgress.value
         val startPose = thumbnailDismissPose(
-            thumb = originRect,
+            thumb = enterRect,
             viewportWidth = screenWidthPx,
             viewportHeight = screenHeightPx,
             imageWidth = pageItem.width.toFloat(),
             imageHeight = pageItem.height.toFloat(),
         )
         activePose = lerpPose(startPose, DismissPoseRest, p)
-        activeBgAlpha = p
+        val startBg = if (hasLivePinchEnter) 0.45f else 0f
+        activeBgAlpha = startBg + (1f - startBg) * p
         activeChromeAlpha = if (p > 0.7f) (p - 0.7f) / 0.3f else 0f
         activeClipFraction = 1f - p
         activeTargetCropW = if (startPose.cropWidth > 0f) startPose.cropWidth else screenWidthPx
@@ -950,7 +959,12 @@ fun ViewerContent(
                 LocalDismissPose provides activePose,
                 LocalBakeDismissPose provides bakePose,
             ) {
-                val hasCrop = (activeTargetCropW < screenWidthPx - 1f || activeTargetCropH < screenHeightPx - 1f) && activeClipFraction > 0.001f
+                val cornerRadiusPx = if (originCornerDp > 0f) {
+                    with(density) { originCornerDp.dp.toPx() } / activePose.scale.coerceAtLeast(0.1f)
+                } else {
+                    0f
+                }
+                val hasCrop = (activeTargetCropW < screenWidthPx - 1f || activeTargetCropH < screenHeightPx - 1f || cornerRadiusPx > 0.5f) && activeClipFraction > 0.001f
                 val hasTransform = activePose != DismissPoseRest || kotlin.math.abs(infoOffsetY) > 0.5f || hasCrop
                 HorizontalPager(
                     state = pagerState,
@@ -977,7 +991,7 @@ fun ViewerContent(
                                             fraction = activeClipFraction,
                                             targetCropWidth = activeTargetCropW,
                                             targetCropHeight = activeTargetCropH,
-                                            cornerRadiusPx = 0f,
+                                            cornerRadiusPx = cornerRadiusPx,
                                         )
                                     }
                                 }

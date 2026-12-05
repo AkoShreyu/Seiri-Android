@@ -18,12 +18,15 @@ import com.akoshreyu.seiri.data.MediaItem
 import com.akoshreyu.seiri.data.MediaRepository
 import com.akoshreyu.seiri.data.TagCatalogEntry
 import com.akoshreyu.seiri.data.UserPreferences
+import com.akoshreyu.seiri.tags.TagCategory
 import com.akoshreyu.seiri.tags.search.ChipPolarity
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -46,7 +49,11 @@ data class TagsUiState(
     val query: String = "",
     val sort: TagSort = TagSort.Count,
     val tiles: List<TagTile> = emptyList(),
+    val ratingTiles: List<TagTile> = emptyList(),
+    val characterTiles: List<TagTile> = emptyList(),
+    val generalTiles: List<TagTile> = emptyList(),
     val selected: Map<TagKey, ChipPolarity> = emptyMap(),
+    val selectedLabels: Map<TagKey, String> = emptyMap(),
     val charactersCollapsed: Boolean = false,
     val showCounts: Boolean = true,
     val groupByCategory: Boolean = true,
@@ -70,32 +77,73 @@ class TagsViewModel(
     private val charactersCollapsed = MutableStateFlow(false)
     private val showCounts = MutableStateFlow(true)
     private val groupByCategory = MutableStateFlow(true)
-    private val loading = MutableStateFlow(true)
-    private var loadedOnce = false
+    private val loading = MutableStateFlow(repository.tagCatalogFlow.value == null)
+    private var loadedOnce = repository.tagCatalogFlow.value != null
+    private var refreshJob: Job? = null
+
+    init {
+        repository.tagCatalogFlow.value?.let { cached ->
+            catalog.value = cached.map { it.toTile() }
+        }
+    }
 
     private val displayConfig = combine(sort, charactersCollapsed, showCounts, groupByCategory) { s, c, sc, g ->
         TagDisplayConfig(s, c, sc, g)
     }
 
     val ui: StateFlow<TagsUiState> = combine(catalog, query, selected, displayConfig, loading) { tags, text, chosen, config, busy ->
-        val view = TagDirectory.present(tags.map { it.toRef() }, text, config.sort)
-        val byKey = tags.associateBy { it.key }
+        val needle = text.trim()
+        val filtered = ArrayList<TagTile>(tags.size)
+        for (tag in tags) {
+            if (tag.count <= 0) continue
+            if (needle.isEmpty() || TagDirectory.matchesQuery(tag.displayName, tag.name, needle)) {
+                filtered.add(tag)
+            }
+        }
+        val sortedTiles = when (config.sort) {
+            TagSort.Count -> filtered.sortedWith(tileByCount)
+            TagSort.Name -> filtered.sortedWith(tileByName)
+        }
+        val rating = ArrayList<TagTile>()
+        val characters = ArrayList<TagTile>()
+        val general = ArrayList<TagTile>()
+        val chosenLabels = if (chosen.isEmpty()) emptyMap() else HashMap<TagKey, String>(chosen.size)
+        for (tile in sortedTiles) {
+            if (chosen.isNotEmpty() && tile.key in chosen) {
+                (chosenLabels as MutableMap)[tile.key] = tile.displayName
+            }
+            when (tile.category) {
+                TagCategory.RATING -> rating.add(tile)
+                TagCategory.CHARACTER -> characters.add(tile)
+                else -> general.add(tile)
+            }
+        }
         TagsUiState(
             loading = busy && !loadedOnce,
             query = text,
             sort = config.sort,
-            tiles = view.tiles.mapNotNull { byKey[TagKey(it.name, it.category)] },
+            tiles = sortedTiles,
+            ratingTiles = rating,
+            characterTiles = characters,
+            generalTiles = general,
             selected = chosen,
+            selectedLabels = chosenLabels,
             charactersCollapsed = config.charactersCollapsed,
             showCounts = config.showCounts,
             groupByCategory = config.groupByCategory,
         )
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), TagsUiState())
+    }.flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), TagsUiState(loading = !loadedOnce))
 
     init {
         viewModelScope.launch {
-            // Viewer saves publish a new badge map. Reload without flashing the spinner.
-            repository.tagBadges.drop(1).collect { refresh() }
+            repository.tagCatalogFlow.collect { cached ->
+                if (cached != null) {
+                    catalog.value = cached.map { it.toTile() }
+                    loadedOnce = true
+                    loading.value = false
+                }
+            }
         }
         if (preferences != null) {
             viewModelScope.launch {
@@ -119,11 +167,12 @@ class TagsViewModel(
                 preferences.tagGroupByCategory.collect { groupByCategory.value = it }
             }
         }
-        refresh()
+        if (!loadedOnce) refresh()
     }
 
     fun refresh() {
-        viewModelScope.launch {
+        if (refreshJob?.isActive == true) return
+        refreshJob = viewModelScope.launch {
             if (!loadedOnce) loading.value = true
             catalog.value = repository.tagCatalog().map { it.toTile() }
             loadedOnce = true
@@ -196,7 +245,31 @@ class TagsViewModel(
         cover = cover,
     )
 
+    private fun TagTile.label(): String = displayName.ifBlank { name }
+
     companion object {
+        private val tileByCount = Comparator<TagTile> { a, b ->
+            val countCmp = b.count.compareTo(a.count)
+            if (countCmp != 0) return@Comparator countCmp
+            val labelA = a.displayName.ifBlank { a.name }
+            val labelB = b.displayName.ifBlank { b.name }
+            val labelCmp = String.CASE_INSENSITIVE_ORDER.compare(labelA, labelB)
+            if (labelCmp != 0) return@Comparator labelCmp
+            val catCmp = a.category.compareTo(b.category)
+            if (catCmp != 0) return@Comparator catCmp
+            a.name.compareTo(b.name)
+        }
+
+        private val tileByName = Comparator<TagTile> { a, b ->
+            val labelA = a.displayName.ifBlank { a.name }
+            val labelB = b.displayName.ifBlank { b.name }
+            val labelCmp = String.CASE_INSENSITIVE_ORDER.compare(labelA, labelB)
+            if (labelCmp != 0) return@Comparator labelCmp
+            val catCmp = a.category.compareTo(b.category)
+            if (catCmp != 0) return@Comparator catCmp
+            a.name.compareTo(b.name)
+        }
+
         fun factory(repository: MediaRepository, preferences: UserPreferences? = null): ViewModelProvider.Factory = viewModelFactory {
             initializer { TagsViewModel(repository, preferences) }
         }

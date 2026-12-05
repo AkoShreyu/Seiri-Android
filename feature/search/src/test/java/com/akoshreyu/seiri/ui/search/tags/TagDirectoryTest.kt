@@ -107,6 +107,25 @@ class TagDirectoryTest {
         assertEquals(first, second)
     }
 
+    @Test
+    fun tenThousandTagsPresentAndSortQuickly() {
+        val many = List(10_000) { i ->
+            TagRef(
+                name = "bulk_tag_${10_000 - i}",
+                displayName = "Bulk Tag ${10_000 - i}",
+                category = "general",
+                count = (i % 500) + 1,
+            )
+        }
+        val started = System.nanoTime()
+        val view = TagDirectory.present(many, "", TagSort.Name, chipLimit = 12)
+        val elapsedMs = (System.nanoTime() - started) / 1_000_000
+        assertEquals(10_000, view.tiles.size)
+        assertEquals(12, view.chips.size)
+        assertTrue("Expected mostUsed chip count 500", view.chips.first().count == 500)
+        assertTrue("10k TagDirectory.present took ${elapsedMs}ms", elapsedMs < 1_000)
+    }
+
     private fun sample() = listOf(solo, miku, hair, sky)
 
     private fun ref(name: String, display: String, category: String, count: Int) =

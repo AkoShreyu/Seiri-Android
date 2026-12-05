@@ -65,7 +65,10 @@ data class ItemEntity(
 
 @Entity(
     tableName = "tags",
-    indices = [Index(value = ["name", "category"], unique = true)],
+    indices = [
+        Index(value = ["name", "category"], unique = true),
+        Index(value = ["usage_count"]),
+    ],
 )
 data class TagEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,

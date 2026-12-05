@@ -11,6 +11,7 @@ package com.akoshreyu.seiri.ui.search.tags
 
 import com.akoshreyu.seiri.tags.search.ChipPolarity
 import com.akoshreyu.seiri.tags.search.SearchGrammar
+import java.util.PriorityQueue
 
 /** A tag the directory can filter, sort, and turn into a search token. */
 data class TagRef(
@@ -43,7 +44,8 @@ object TagDirectory {
         sort: TagSort,
         chipLimit: Int = CHIP_LIMIT,
     ): TagDirectoryView {
-        val filtered = filter(tags.filter { it.count > 0 }, query)
+        val positive = if (tags.all { it.count > 0 }) tags else tags.filter { it.count > 0 }
+        val filtered = filter(positive, query)
         return TagDirectoryView(
             chips = mostUsed(filtered, chipLimit),
             tiles = sorted(filtered, sort),
@@ -51,13 +53,16 @@ object TagDirectory {
     }
 
     fun filter(tags: List<TagRef>, query: String): List<TagRef> {
-        val needle = query.trim().lowercase()
+        val needle = query.trim()
         if (needle.isEmpty()) return tags
-        return tags.filter { tag ->
-            label(tag).lowercase().contains(needle) ||
-                tag.name.lowercase().contains(needle) ||
-                tag.name.replace('_', ' ').lowercase().contains(needle)
-        }
+        return tags.filter { tag -> matchesQuery(tag.displayName, tag.name, needle) }
+    }
+
+    internal fun matchesQuery(displayName: String, name: String, needle: String): Boolean {
+        val shown = displayName.ifBlank { name }
+        if (shown.contains(needle, ignoreCase = true)) return true
+        if (name != shown && name.contains(needle, ignoreCase = true)) return true
+        return name.contains('_') && name.replace('_', ' ').contains(needle, ignoreCase = true)
     }
 
     fun sorted(tags: List<TagRef>, sort: TagSort): List<TagRef> = when (sort) {
@@ -66,8 +71,21 @@ object TagDirectory {
     }
 
     fun mostUsed(tags: List<TagRef>, limit: Int): List<TagRef> {
-        if (limit <= 0) return emptyList()
-        return tags.sortedWith(byCount).take(limit)
+        if (limit <= 0 || tags.isEmpty()) return emptyList()
+        if (tags.size <= limit) return tags.sortedWith(byCount)
+        val heap = PriorityQueue(limit, byCount.reversed())
+        for (tag in tags) {
+            if (heap.size < limit) {
+                heap.add(tag)
+            } else {
+                val worst = heap.peek()
+                if (worst != null && byCount.compare(tag, worst) < 0) {
+                    heap.poll()
+                    heap.add(tag)
+                }
+            }
+        }
+        return heap.sortedWith(byCount)
     }
 
     /** Stable AND query. Category, then name, so the same set always produces the same text. */
@@ -92,12 +110,21 @@ object TagDirectory {
 
     private fun label(tag: TagRef): String = tag.displayName.ifBlank { tag.name }
 
-    private val byCount = compareByDescending<TagRef> { it.count }
-        .thenBy { label(it).lowercase() }
-        .thenBy { it.category }
-        .thenBy { it.name }
+    private val byCount = Comparator<TagRef> { a, b ->
+        val countCmp = b.count.compareTo(a.count)
+        if (countCmp != 0) return@Comparator countCmp
+        val labelCmp = String.CASE_INSENSITIVE_ORDER.compare(label(a), label(b))
+        if (labelCmp != 0) return@Comparator labelCmp
+        val catCmp = a.category.compareTo(b.category)
+        if (catCmp != 0) return@Comparator catCmp
+        a.name.compareTo(b.name)
+    }
 
-    private val byName = compareBy<TagRef> { label(it).lowercase() }
-        .thenBy { it.category }
-        .thenBy { it.name }
+    private val byName = Comparator<TagRef> { a, b ->
+        val labelCmp = String.CASE_INSENSITIVE_ORDER.compare(label(a), label(b))
+        if (labelCmp != 0) return@Comparator labelCmp
+        val catCmp = a.category.compareTo(b.category)
+        if (catCmp != 0) return@Comparator catCmp
+        a.name.compareTo(b.name)
+    }
 }

@@ -25,7 +25,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         ItemTagEntity::class,
         TagFtsEntity::class,
     ],
-    version = 2,
+    version = 3,
     exportSchema = true,
 )
 abstract class SeiriDatabase : RoomDatabase() {
@@ -50,9 +50,15 @@ abstract class SeiriDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_2_3: Migration = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_tags_usage_count` ON `tags` (`usage_count`)")
+            }
+        }
+
         fun create(context: Context): SeiriDatabase =
             Room.databaseBuilder(context.applicationContext, SeiriDatabase::class.java, "seiri-index.db")
-                .addMigrations(MIGRATION_1_2)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                 .build()
     }
 }

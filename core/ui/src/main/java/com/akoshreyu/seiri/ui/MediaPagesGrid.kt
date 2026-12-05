@@ -67,13 +67,18 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerId
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
@@ -135,6 +140,8 @@ fun MediaPagesGrid(
     val view = LocalView.current
     val config = LocalConfiguration.current
     val density = LocalDensity.current
+    val bridge = LocalGalleryViewerBridge.current
+    val graph = LocalSeiriGraph.current
     val widthPx = with(density) { config.screenWidthDp.dp.roundToPx() }
     val heightPx = with(density) { config.screenHeightDp.dp.roundToPx() }
     val mapped = gridLevelForAlbumColumns(fixedColumns, config.smallestScreenWidthDp)
@@ -144,6 +151,7 @@ fun MediaPagesGrid(
     var pinchScale by remember { mutableFloatStateOf(1f) }
     var pinchCentroid by remember { mutableStateOf(Offset.Zero) }
     var isPinching by remember { mutableStateOf(false) }
+    var multiTouchLock by remember { mutableStateOf(false) }
     var indicatorVisible by remember { mutableStateOf(false) }
     val animatedPinchScale by animateFloatAsState(
         targetValue = if (isPinching) pinchScale else 1f,
@@ -166,6 +174,12 @@ fun MediaPagesGrid(
     var morphSourceGeometry by remember { mutableStateOf(SectionGeometry.Empty) }
     var morphDestGeometry by remember { mutableStateOf<SectionGeometry?>(null) }
     var skipNextModeScroll by remember { mutableStateOf(false) }
+    var isGrabOpening by remember { mutableStateOf(false) }
+    var grabbedItem by remember { mutableStateOf<MediaItem?>(null) }
+    var grabbedLocalRect by remember { mutableStateOf<Rect?>(null) }
+    var grabbedScale by remember { mutableFloatStateOf(1f) }
+    var grabbedCornerDp by remember { mutableFloatStateOf(0f) }
+    var gridRootCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
     var viewportWidth by remember { mutableFloatStateOf(widthPx.toFloat()) }
     var viewportHeight by remember { mutableFloatStateOf(heightPx.toFloat()) }
     val gapPx = with(density) { gridSpacing.dp.toPx() }
@@ -571,8 +585,14 @@ fun MediaPagesGrid(
             } else {
                 val anchorMedia = snapshot.anchorMediaIndex
                 val targetGeometry = geometryFor(targetMode)
-                val anchorSlot = targetGeometry.mediaSlot.getOrElse(anchorMedia) { anchorMedia }
-                val targetScrollOffset = scrollOffsetForViewportTop(snapshot.anchorViewportY)
+                val anchorDest = targetGeometry.cellRects.getOrNull(anchorMedia)
+                val (anchorSlot, targetScrollOffset) = if (anchorDest == null) {
+                    targetGeometry.mediaSlot.getOrElse(anchorMedia) { anchorMedia } to scrollOffsetForViewportTop(snapshot.anchorViewportY)
+                } else {
+                    val maxDestScroll = (targetGeometry.contentHeight - viewportHeight).coerceAtLeast(0f)
+                    val destScrollY = (anchorDest.top - snapshot.anchorViewportY).coerceIn(0f, maxDestScroll)
+                    slotPositionForScrollY(targetGeometry.slotTops, destScrollY)
+                }
                 when (targetMode) {
                     GalleryLayoutMode.COMPACT_GRID -> gridState5.scrollToItem(anchorSlot, targetScrollOffset)
                     GalleryLayoutMode.COMFORTABLE_GRID -> gridState3.scrollToItem(anchorSlot, targetScrollOffset)
@@ -684,6 +704,164 @@ fun MediaPagesGrid(
         return mediaId(media)
     }
 
+    fun exactHitMediaAt(mode: GalleryLayoutMode, geom: SectionGeometry, position: Offset): Int? {
+        return when (mode) {
+            GalleryLayoutMode.MASONRY_GRID -> {
+                val hit = staggeredGridState.layoutInfo.visibleItemsInfo.firstOrNull { info ->
+                    position.x >= info.offset.x &&
+                        position.x < info.offset.x + info.size.width &&
+                        position.y >= info.offset.y &&
+                        position.y < info.offset.y + info.size.height
+                }
+                hit?.index?.let { cellMediaAt(geom.slots, it) }
+            }
+            GalleryLayoutMode.RIVER_GRID -> {
+                val hitRow = listState.layoutInfo.visibleItemsInfo.firstOrNull { info: LazyListItemInfo ->
+                    position.y >= info.offset.toFloat() && position.y < (info.offset + info.size).toFloat()
+                }
+                val slot = hitRow?.index?.let { geom.slots.getOrNull(it) } as? GridSlot.Row ?: return null
+                for (m in slot.media) {
+                    val rect = geom.cellRects.getOrNull(m) ?: continue
+                    if (position.x >= rect.left && position.x < rect.right) return m
+                }
+                null
+            }
+            GalleryLayoutMode.COMPACT_GRID,
+            GalleryLayoutMode.COMFORTABLE_GRID -> null
+        }
+    }
+
+    fun nearestMediaAt(mode: GalleryLayoutMode, geom: SectionGeometry, position: Offset): Int? {
+        return when (mode) {
+            GalleryLayoutMode.MASONRY_GRID -> {
+                staggeredGridState.layoutInfo.visibleItemsInfo
+                    .mapNotNull { info ->
+                        val media = cellMediaAt(geom.slots, info.index) ?: return@mapNotNull null
+                        val cx = info.offset.x + info.size.width / 2f
+                        val cy = info.offset.y + info.size.height / 2f
+                        val dx = position.x - cx
+                        val dy = position.y - cy
+                        media to (dx * dx + dy * dy)
+                    }
+                    .minByOrNull { it.second }
+                    ?.first
+            }
+            GalleryLayoutMode.RIVER_GRID -> {
+                var bestMedia: Int? = null
+                var bestDistSq = Float.MAX_VALUE
+                for (info in listState.layoutInfo.visibleItemsInfo) {
+                    val slot = geom.slots.getOrNull(info.index) as? GridSlot.Row ?: continue
+                    val cy = info.offset + info.size / 2f
+                    val dy = position.y - cy
+                    for (m in slot.media) {
+                        val rect = geom.cellRects.getOrNull(m) ?: continue
+                        val cx = rect.left + rect.width / 2f
+                        val dx = position.x - cx
+                        val distSq = dx * dx + dy * dy
+                        if (distSq < bestDistSq) {
+                            bestDistSq = distSq
+                            bestMedia = m
+                        }
+                    }
+                }
+                bestMedia
+            }
+            GalleryLayoutMode.COMPACT_GRID,
+            GalleryLayoutMode.COMFORTABLE_GRID -> null
+        }
+    }
+
+    fun resolveTileBounds(
+        mode: GalleryLayoutMode,
+        geom: SectionGeometry,
+        mediaIndex: Int,
+        item: MediaItem,
+    ): Pair<Rect, Rect> {
+        val rootOrigin = gridRootCoords?.takeIf { it.isAttached }?.positionInRoot() ?: Offset.Zero
+        val trackedRoot = bridge.getThumbnailBounds(item.id)
+        if (trackedRoot != null) {
+            val local = Rect(
+                left = trackedRoot.left - rootOrigin.x,
+                top = trackedRoot.top - rootOrigin.y,
+                right = trackedRoot.right - rootOrigin.x,
+                bottom = trackedRoot.bottom - rootOrigin.y,
+            )
+            return local to trackedRoot
+        }
+        val visibleRect = when (mode) {
+            GalleryLayoutMode.MASONRY_GRID -> {
+                val slot = geom.mediaSlot.getOrNull(mediaIndex)
+                val info = slot?.let { s -> staggeredGridState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == s } }
+                info?.let {
+                    Rect(
+                        left = it.offset.x.toFloat(),
+                        top = it.offset.y.toFloat(),
+                        right = (it.offset.x + it.size.width).toFloat(),
+                        bottom = (it.offset.y + it.size.height).toFloat(),
+                    )
+                }
+            }
+            GalleryLayoutMode.RIVER_GRID -> {
+                val slot = geom.mediaSlot.getOrNull(mediaIndex)
+                val rowInfo = slot?.let { s -> listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == s } }
+                val cell = geom.cellRects.getOrNull(mediaIndex)
+                if (rowInfo != null && cell != null) {
+                    Rect(
+                        left = cell.left,
+                        top = rowInfo.offset.toFloat(),
+                        right = cell.right,
+                        bottom = rowInfo.offset.toFloat() + cell.height,
+                    )
+                } else {
+                    null
+                }
+            }
+            GalleryLayoutMode.COMPACT_GRID,
+            GalleryLayoutMode.COMFORTABLE_GRID -> null
+        }
+        val fallbackLocal = visibleRect ?: run {
+            val cell = geom.cellRects.getOrNull(mediaIndex) ?: GridRect(0f, 0f, viewportWidth / 2f, viewportWidth / 2f)
+            val scrollY = contentScrollY()
+            val top = cell.top - scrollY
+            Rect(cell.left, top, cell.right, top + cell.height)
+        }
+        val rootRect = Rect(
+            left = fallbackLocal.left + rootOrigin.x,
+            top = fallbackLocal.top + rootOrigin.y,
+            right = fallbackLocal.right + rootOrigin.x,
+            bottom = fallbackLocal.bottom + rootOrigin.y,
+        )
+        return fallbackLocal to rootRect
+    }
+
+    fun commitGrabOpen(
+        mediaIndex: Int,
+        item: MediaItem,
+        originRootRect: Rect,
+        liveScale: Float,
+        cornerDp: Float,
+    ) {
+        val cx = originRootRect.left + originRootRect.width / 2f
+        val cy = originRootRect.top + originRootRect.height / 2f
+        val halfW = originRootRect.width * liveScale / 2f
+        val halfH = originRootRect.height * liveScale / 2f
+        val liveRootRect = Rect(cx - halfW, cy - halfH, cx + halfW, cy + halfH)
+        bridge.originBounds = originRootRect
+        bridge.enterBounds = liveRootRect
+        bridge.originCornerDp = cornerDp
+        graph.repository.seedItem(item)
+        view.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
+        currentOnOpenItem(mediaIndex, item.id)
+        scope.launch {
+            withFrameNanos { }
+            withFrameNanos { }
+            isGrabOpening = false
+            grabbedItem = null
+            grabbedLocalRect = null
+            grabbedScale = 1f
+        }
+    }
+
     val dragModifier = Modifier.photoDragSelect(
         itemAt = ::itemAt,
         viewportHeightPx = { viewportHeight },
@@ -702,6 +880,7 @@ fun MediaPagesGrid(
     )
 
     val gridModifier = modifier
+        .onGloballyPositioned { gridRootCoords = it }
         .onSizeChanged {
             viewportWidth = it.width.toFloat()
             viewportHeight = it.height.toFloat()
@@ -709,229 +888,334 @@ fun MediaPagesGrid(
         .pointerInput(fixedColumns == null) {
             if (fixedColumns != null) return@pointerInput
             awaitEachGesture {
+                val downPositions = HashMap<PointerId, Offset>()
                 var startSpan = 0f
                 var lastSpan = 0f
                 var currentZoom = 1f
                 var activePinch = false
+                var hadMultiTouch = false
+                var grabOpeningActive = false
+                var grabCommitted = false
+                var grabMediaIdx = -1
+                var grabItemObj: MediaItem? = null
+                var grabRootRectObj: Rect? = null
+                var grabCorner = 0f
                 var gestureCentroid = Offset.Zero
                 var startCentroid = Offset.Zero
                 val slop = viewConfiguration.touchSlop
+                val maxGivePx = with(density) { GridZoomMotion.PINCH_VERTICAL_GIVE_DP.dp.toPx() }
                 var currentSourceMode = activeGridMode
                 var currentTargetMode: GalleryLayoutMode? = null
                 var activeSourceGeom: SectionGeometry? = null
                 var activeDestGeom: SectionGeometry? = null
 
-                while (true) {
-                    val event = awaitPointerEvent(PointerEventPass.Initial)
-                    val pressed = event.changes.filter { it.pressed }
-                    if (pressed.size < 2) {
-                        if (activePinch) break
-                        if (pressed.isEmpty()) break
-                        startSpan = 0f
-                        continue
-                    }
-                    val points = pressed.map { it.position.x to it.position.y }
-                    val span = pointerSpan(points)
-                    gestureCentroid = Offset(
-                        pressed.sumOf { it.position.x.toDouble() }.toFloat() / pressed.size,
-                        pressed.sumOf { it.position.y.toDouble() }.toFloat() / pressed.size,
-                    )
-                    if (!activePinch) {
-                        if (startSpan == 0f) startSpan = span
-                        if (kotlin.math.abs(span - startSpan) >= slop) {
-                            currentSourceMode = currentActiveGridMode
-                            val sourceGeom = geometryFor(currentSourceMode)
-                            if (sourceGeom.cellRects.isEmpty()) {
-                                return@awaitEachGesture
+                try {
+                    while (true) {
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                        for (change in event.changes) {
+                            if (change.pressed && !change.previousPressed) {
+                                downPositions[change.id] = change.position
                             }
-                            activePinch = true
-                            isPinching = true
-                            isMorphing = true
-                            indicatorVisible = true
-                            lastSpan = span
-                            currentZoom = if (startSpan > 0f) span / startSpan else 1f
-                            startCentroid = gestureCentroid
-                            morphPanOffset = Offset.Zero
-
-                            morphSourceMode = currentSourceMode
-
-                            val towardLarger = span >= startSpan
-                            val targetLevel = gridLevelNeighbour(currentSourceMode.toZoomLevel(), towardLarger)
-                            val targetLayout = targetLevel?.toLayoutMode(currentZoomedInLayout)
-                            currentTargetMode = targetLayout
-                            morphDestMode = targetLayout
-
-                            val snapshot = snapshotActiveGrid(currentSourceMode, gestureCentroid)
-                            morphAnchorIndex = snapshot.anchorMediaIndex
-                            morphAnchorViewportY = snapshot.anchorViewportY
-                            morphVisibleIndices = snapshot.visibleMediaIndices
-                            morphSourceScrollY = snapshot.scrollY
-
-                            activeSourceGeom = sourceGeom
-                            morphSourceGeometry = activeSourceGeom
-
-                            if (targetLayout != null) {
-                                activeDestGeom = geometryFor(targetLayout)
-                                morphDestGeometry = activeDestGeom
-                                val p = if (towardLarger) {
-                                    ((currentZoom - 1f) / 0.5f).coerceIn(0f, 1f)
-                                } else {
-                                    ((1f - currentZoom) / 0.4f).coerceIn(0f, 1f)
+                        }
+                        val pressed = event.changes.filter { it.pressed }
+                        if (pressed.size < 2) {
+                            if (activePinch) break
+                            if (pressed.isEmpty()) break
+                            if (hadMultiTouch) {
+                                event.changes.forEach { it.consume() }
+                                continue
+                            }
+                            startSpan = 0f
+                            continue
+                        }
+                        hadMultiTouch = true
+                        multiTouchLock = true
+                        val points = pressed.map { it.position.x to it.position.y }
+                        val span = pointerSpan(points)
+                        gestureCentroid = Offset(
+                            pressed.sumOf { it.position.x.toDouble() }.toFloat() / pressed.size,
+                            pressed.sumOf { it.position.y.toDouble() }.toFloat() / pressed.size,
+                        )
+                        if (!activePinch) {
+                            event.changes.forEach { it.consume() }
+                            if (startSpan == 0f) startSpan = span
+                            if (kotlin.math.abs(span - startSpan) >= slop) {
+                                currentSourceMode = currentActiveGridMode
+                                val sourceGeom = geometryFor(currentSourceMode)
+                                if (sourceGeom.cellRects.isEmpty()) {
+                                    break
                                 }
-                                morphGestureProgress = p
-                                morphRubberScale = 1f
+                                activePinch = true
+                                isPinching = true
+                                lastSpan = span
+                                currentZoom = if (startSpan > 0f) span / startSpan else 1f
+                                startCentroid = gestureCentroid
+                                val towardLarger = span >= startSpan
+
+                                if (towardLarger && (currentSourceMode == GalleryLayoutMode.MASONRY_GRID || currentSourceMode == GalleryLayoutMode.RIVER_GRID)) {
+                                    val p0 = pressed[0]
+                                    val p1 = pressed[1]
+                                    val d0 = downPositions[p0.id] ?: p0.position
+                                    val d1 = downPositions[p1.id] ?: p1.position
+                                    val move0 = (p0.position - d0).getDistance()
+                                    val move1 = (p1.position - d1).getDistance()
+                                    val hit0 = exactHitMediaAt(currentSourceMode, sourceGeom, d0)
+                                        ?: exactHitMediaAt(currentSourceMode, sourceGeom, p0.position)
+                                    val hit1 = exactHitMediaAt(currentSourceMode, sourceGeom, d1)
+                                        ?: exactHitMediaAt(currentSourceMode, sourceGeom, p1.position)
+                                    val near0 = if (hit0 == null) nearestMediaAt(currentSourceMode, sourceGeom, p0.position) else null
+                                    val near1 = if (hit1 == null) nearestMediaAt(currentSourceMode, sourceGeom, p1.position) else null
+                                    val chosenIndex = selectPinchOpenMediaIndex(
+                                        firstHit = hit0,
+                                        firstMovePx = move0,
+                                        secondHit = hit1,
+                                        secondMovePx = move1,
+                                        fallbackFirstNearest = near0,
+                                        fallbackSecondNearest = near1,
+                                    )
+                                    val chosenItem = chosenIndex?.let { pages.peek(it) ?: snapshot.getOrNull(it) }
+                                    if (chosenIndex != null && chosenItem != null) {
+                                        val (localRect, rootRect) = resolveTileBounds(currentSourceMode, sourceGeom, chosenIndex, chosenItem)
+                                        grabOpeningActive = true
+                                        grabMediaIdx = chosenIndex
+                                        grabItemObj = chosenItem
+                                        grabRootRectObj = rootRect
+                                        grabCorner = if (currentSourceMode == GalleryLayoutMode.MASONRY_GRID) 12f else 0f
+                                        grabbedItem = chosenItem
+                                        grabbedLocalRect = localRect
+                                        grabbedCornerDp = grabCorner
+                                        grabbedScale = currentZoom.coerceAtLeast(1f)
+                                        isGrabOpening = true
+                                        if (grabbedScale >= GridZoomMotion.PINCH_GRAB_OPEN_SCALE) {
+                                            grabCommitted = true
+                                            commitGrabOpen(grabMediaIdx, chosenItem, rootRect, grabbedScale, grabCorner)
+                                        }
+                                        continue
+                                    }
+                                }
+
+                                isMorphing = true
+                                indicatorVisible = true
+                                morphPanOffset = Offset.Zero
+                                morphSourceMode = currentSourceMode
+
+                                val targetLevel = gridLevelNeighbour(currentSourceMode.toZoomLevel(), towardLarger)
+                                val targetLayout = targetLevel?.toLayoutMode(currentZoomedInLayout)
+                                currentTargetMode = targetLayout
+                                morphDestMode = targetLayout
+
+                                val snapshot = snapshotActiveGrid(currentSourceMode, gestureCentroid)
+                                morphAnchorIndex = snapshot.anchorMediaIndex
+                                morphAnchorViewportY = snapshot.anchorViewportY
+                                morphVisibleIndices = snapshot.visibleMediaIndices
+                                morphSourceScrollY = snapshot.scrollY
+
+                                activeSourceGeom = sourceGeom
+                                morphSourceGeometry = activeSourceGeom
+
+                                if (targetLayout != null) {
+                                    activeDestGeom = geometryFor(targetLayout)
+                                    morphDestGeometry = activeDestGeom
+                                    val p = if (towardLarger) {
+                                        ((currentZoom - 1f) / 0.5f).coerceIn(0f, 1f)
+                                    } else {
+                                        ((1f - currentZoom) / 0.4f).coerceIn(0f, 1f)
+                                    }
+                                    morphGestureProgress = p
+                                    morphRubberScale = 1f
+                                } else {
+                                    activeDestGeom = null
+                                    morphDestGeometry = null
+                                    morphGestureProgress = 0f
+                                    morphRubberScale = gridRubberBand(currentZoom)
+                                }
+                            }
+                        } else if (lastSpan > 0f && span > 0f) {
+                            currentZoom *= span / lastSpan
+                            lastSpan = span
+                            if (grabOpeningActive) {
+                                if (!grabCommitted) {
+                                    grabbedScale = currentZoom.coerceIn(0.92f, 1.35f)
+                                    val itemObj = grabItemObj
+                                    val rootRectObj = grabRootRectObj
+                                    if (grabbedScale >= GridZoomMotion.PINCH_GRAB_OPEN_SCALE && itemObj != null && rootRectObj != null && grabMediaIdx >= 0) {
+                                        grabCommitted = true
+                                        commitGrabOpen(grabMediaIdx, itemObj, rootRectObj, grabbedScale, grabCorner)
+                                    }
+                                }
                             } else {
-                                activeDestGeom = null
-                                morphDestGeometry = null
-                                morphGestureProgress = 0f
-                                morphRubberScale = gridRubberBand(currentZoom)
+                                morphPanOffset = Offset(0f, dampPinchVerticalGive(gestureCentroid.y - startCentroid.y, maxGivePx))
+
+                                val towardLarger = currentZoom >= 1f
+                                val targetLevel = gridLevelNeighbour(currentSourceMode.toZoomLevel(), towardLarger)
+                                val targetLayout = targetLevel?.toLayoutMode(currentZoomedInLayout)
+
+                                if (targetLayout != currentTargetMode) {
+                                    currentTargetMode = targetLayout
+                                    morphDestMode = targetLayout
+                                    if (targetLayout != null) {
+                                        activeDestGeom = geometryFor(targetLayout)
+                                        morphDestGeometry = activeDestGeom
+                                    } else {
+                                        activeDestGeom = null
+                                        morphDestGeometry = null
+                                    }
+                                }
+
+                                if (targetLayout != null) {
+                                    val p = if (towardLarger) {
+                                        ((currentZoom - 1f) / 0.5f).coerceIn(0f, 1f)
+                                    } else {
+                                        ((1f - currentZoom) / 0.4f).coerceIn(0f, 1f)
+                                    }
+                                    morphGestureProgress = p
+                                    morphRubberScale = 1f
+                                } else {
+                                    morphGestureProgress = 0f
+                                    morphRubberScale = gridRubberBand(currentZoom)
+                                }
                             }
                         }
-                    } else if (lastSpan > 0f && span > 0f) {
-                        currentZoom *= span / lastSpan
-                        lastSpan = span
-                        morphPanOffset = gestureCentroid - startCentroid
-
-                        val towardLarger = currentZoom >= 1f
-                        val targetLevel = gridLevelNeighbour(currentSourceMode.toZoomLevel(), towardLarger)
-                        val targetLayout = targetLevel?.toLayoutMode(currentZoomedInLayout)
-
-                        if (targetLayout != currentTargetMode) {
-                            currentTargetMode = targetLayout
-                            morphDestMode = targetLayout
-                            if (targetLayout != null) {
-                                activeDestGeom = geometryFor(targetLayout)
-                                morphDestGeometry = activeDestGeom
-                            } else {
-                                activeDestGeom = null
-                                morphDestGeometry = null
-                            }
-                        }
-
-                        if (targetLayout != null) {
-                            val p = if (towardLarger) {
-                                ((currentZoom - 1f) / 0.5f).coerceIn(0f, 1f)
-                            } else {
-                                ((1f - currentZoom) / 0.4f).coerceIn(0f, 1f)
-                            }
-                            morphGestureProgress = p
-                            morphRubberScale = 1f
-                        } else {
-                            morphGestureProgress = 0f
-                            morphRubberScale = gridRubberBand(currentZoom)
-                        }
-                    }
-                    if (activePinch) {
                         event.changes.forEach { it.consume() }
                     }
-                }
-                if (activePinch) {
-                    isPinching = false
-                    val finalScale = currentZoom
-                    val targetMode = currentTargetMode
-                    val isRubberBanding = targetMode == null
-                    val currentP = morphGestureProgress
 
-                    if (isRubberBanding) {
-                        if (finalScale > 1.25f && (currentSourceMode == GalleryLayoutMode.RIVER_GRID || currentSourceMode == GalleryLayoutMode.MASONRY_GRID)) {
-                            val hitItem = when (currentSourceMode) {
-                                GalleryLayoutMode.MASONRY_GRID -> staggeredGridState.layoutInfo.visibleItemsInfo.firstOrNull { info ->
-                                    gestureCentroid.x >= info.offset.x &&
-                                        gestureCentroid.x < info.offset.x + info.size.width &&
-                                        gestureCentroid.y >= info.offset.y &&
-                                        gestureCentroid.y < info.offset.y + info.size.height
-                                }?.index
-                                GalleryLayoutMode.RIVER_GRID -> listState.layoutInfo.visibleItemsInfo.firstOrNull { info: LazyListItemInfo ->
-                                    gestureCentroid.y >= info.offset.toFloat() && gestureCentroid.y < (info.offset + info.size).toFloat()
-                                }?.index
-                                GalleryLayoutMode.COMPACT_GRID,
-                                GalleryLayoutMode.COMFORTABLE_GRID -> null
-                            }
-                            val slotIndex = hitItem
-                            val mediaIndex = slotIndex?.let { cellMediaAt(currentGeometry.slots, it) }
-                                ?: cellAt(currentGeometry.cellRects, gestureCentroid.x, gestureCentroid.y + contentScrollY())
-                            val item = mediaIndex?.let { pages.peek(it) }
-                            if (mediaIndex != null && item != null) {
-                                view.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
-                                currentOnOpenItem(mediaIndex, item.id)
-                            }
-                        }
-                        scope.launch {
-                            animate(
-                                initialValue = morphRubberScale,
-                                targetValue = 1f,
-                                animationSpec = tween(150, easing = LinearOutSlowInEasing),
-                            ) { value, _ ->
-                                morphRubberScale = value
-                            }
-                            isMorphing = false
-                            morphGestureProgress = 0f
-                        }
-                    } else if (currentP >= 0.25f || finalScale > 1.15f || finalScale < 0.85f) {
-                        isSettling = true
-                        scope.launch {
-                            morphProgress.snapTo(morphGestureProgress)
-                            morphProgress.animateTo(
-                                targetValue = 1f,
-                                animationSpec = spring(
-                                    dampingRatio = Spring.DampingRatioNoBouncy,
-                                    stiffness = Spring.StiffnessMediumLow,
-                                ),
-                            )
-                            view.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
-
-                            val destGeom = activeDestGeom ?: geometryFor(targetMode)
-                            val anchorSlot = destGeom.mediaSlot.getOrElse(morphAnchorIndex) { morphAnchorIndex }
-                            val targetScrollOffset = scrollOffsetForViewportTop(morphAnchorViewportY + morphPanOffset.y)
-
-                            skipNextModeScroll = true
-                            activeGridMode = targetMode
-                            currentOnLevel(targetMode.toZoomLevel())
-                            if (targetMode == GalleryLayoutMode.COMPACT_GRID) {
-                                currentOnGrouping(AlbumGrouping.Month)
-                            } else if (grouping == AlbumGrouping.Month && (targetMode == GalleryLayoutMode.COMFORTABLE_GRID || targetMode == GalleryLayoutMode.RIVER_GRID || targetMode == GalleryLayoutMode.MASONRY_GRID)) {
-                                currentOnGrouping(AlbumGrouping.Day)
-                            }
-
-                            when (targetMode) {
-                                GalleryLayoutMode.COMPACT_GRID -> gridState5.scrollToItem(anchorSlot, targetScrollOffset)
-                                GalleryLayoutMode.COMFORTABLE_GRID -> gridState3.scrollToItem(anchorSlot, targetScrollOffset)
-                                GalleryLayoutMode.MASONRY_GRID -> staggeredGridState.scrollToItem(anchorSlot, targetScrollOffset)
-                                GalleryLayoutMode.RIVER_GRID -> listState.scrollToItem(anchorSlot, targetScrollOffset)
-                            }
-
-                            if (destGeom.slots.isNotEmpty()) {
-                                kotlinx.coroutines.withTimeoutOrNull(180L) {
-                                    snapshotFlow { hasVisibleSlots(targetMode) }.first { it }
+                    if (activePinch) {
+                        isPinching = false
+                        if (grabOpeningActive) {
+                            if (!grabCommitted) {
+                                val itemObj = grabItemObj
+                                val rootRectObj = grabRootRectObj
+                                if (grabbedScale >= GridZoomMotion.PINCH_GRAB_RELEASE_SCALE && itemObj != null && rootRectObj != null && grabMediaIdx >= 0) {
+                                    grabCommitted = true
+                                    commitGrabOpen(grabMediaIdx, itemObj, rootRectObj, grabbedScale, grabCorner)
+                                } else {
+                                    scope.launch {
+                                        animate(
+                                            initialValue = grabbedScale,
+                                            targetValue = 1f,
+                                            animationSpec = tween(150, easing = LinearOutSlowInEasing),
+                                        ) { value, _ ->
+                                            grabbedScale = value
+                                        }
+                                        isGrabOpening = false
+                                        grabbedItem = null
+                                        grabbedLocalRect = null
+                                        grabbedScale = 1f
+                                    }
                                 }
                             }
-                            withFrameNanos { }
-                            withFrameNanos { }
-                            isSettling = false
-                            isMorphing = false
-                            morphGestureProgress = 0f
-                            morphProgress.snapTo(0f)
+                        } else {
+                            val finalScale = currentZoom
+                            val targetMode = currentTargetMode
+                            val isRubberBanding = targetMode == null
+                            val currentP = morphGestureProgress
+                            val startPanY = morphPanOffset.y
+
+                            if (isRubberBanding) {
+                                scope.launch {
+                                    animate(
+                                        initialValue = morphRubberScale,
+                                        targetValue = 1f,
+                                        animationSpec = tween(150, easing = LinearOutSlowInEasing),
+                                    ) { value, _ ->
+                                        morphRubberScale = value
+                                    }
+                                    isMorphing = false
+                                    morphGestureProgress = 0f
+                                    morphPanOffset = Offset.Zero
+                                }
+                            } else if (currentP >= 0.25f || finalScale > 1.15f || finalScale < 0.85f) {
+                                isSettling = true
+                                scope.launch {
+                                    morphProgress.snapTo(morphGestureProgress)
+                                    val spanRemaining = (1f - morphGestureProgress).coerceAtLeast(1e-3f)
+                                    morphProgress.animateTo(
+                                        targetValue = 1f,
+                                        animationSpec = spring(
+                                            dampingRatio = Spring.DampingRatioNoBouncy,
+                                            stiffness = Spring.StiffnessMediumLow,
+                                        ),
+                                    ) {
+                                        val settleT = ((value - morphGestureProgress) / spanRemaining).coerceIn(0f, 1f)
+                                        morphPanOffset = Offset(0f, startPanY * (1f - settleT))
+                                    }
+                                    morphPanOffset = Offset.Zero
+                                    view.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
+
+                                    val destGeom = activeDestGeom ?: geometryFor(targetMode)
+                                    val anchorDest = destGeom.cellRects.getOrNull(morphAnchorIndex)
+                                    val (targetSlot, targetScrollOffset) = if (morphSourceScrollY <= 1f || anchorDest == null) {
+                                        0 to 0
+                                    } else {
+                                        val maxDestScroll = (destGeom.contentHeight - viewportHeight).coerceAtLeast(0f)
+                                        val destScrollY = (anchorDest.top - morphAnchorViewportY).coerceIn(0f, maxDestScroll)
+                                        slotPositionForScrollY(destGeom.slotTops, destScrollY)
+                                    }
+
+                                    skipNextModeScroll = true
+                                    activeGridMode = targetMode
+                                    currentOnLevel(targetMode.toZoomLevel())
+                                    if (targetMode == GalleryLayoutMode.COMPACT_GRID) {
+                                        currentOnGrouping(AlbumGrouping.Month)
+                                    } else if (grouping == AlbumGrouping.Month && (targetMode == GalleryLayoutMode.COMFORTABLE_GRID || targetMode == GalleryLayoutMode.RIVER_GRID || targetMode == GalleryLayoutMode.MASONRY_GRID)) {
+                                        currentOnGrouping(AlbumGrouping.Day)
+                                    }
+
+                                    when (targetMode) {
+                                        GalleryLayoutMode.COMPACT_GRID -> gridState5.scrollToItem(targetSlot, targetScrollOffset)
+                                        GalleryLayoutMode.COMFORTABLE_GRID -> gridState3.scrollToItem(targetSlot, targetScrollOffset)
+                                        GalleryLayoutMode.MASONRY_GRID -> staggeredGridState.scrollToItem(targetSlot, targetScrollOffset)
+                                        GalleryLayoutMode.RIVER_GRID -> listState.scrollToItem(targetSlot, targetScrollOffset)
+                                    }
+
+                                    if (destGeom.slots.isNotEmpty()) {
+                                        kotlinx.coroutines.withTimeoutOrNull(180L) {
+                                            snapshotFlow { hasVisibleSlots(targetMode) }.first { it }
+                                        }
+                                    }
+                                    withFrameNanos { }
+                                    withFrameNanos { }
+                                    isSettling = false
+                                    isMorphing = false
+                                    morphGestureProgress = 0f
+                                    morphProgress.snapTo(0f)
+                                }
+                            } else {
+                                isSettling = true
+                                scope.launch {
+                                    morphProgress.snapTo(morphGestureProgress)
+                                    val spanRemaining = morphGestureProgress.coerceAtLeast(1e-3f)
+                                    morphProgress.animateTo(
+                                        targetValue = 0f,
+                                        animationSpec = spring(
+                                            dampingRatio = Spring.DampingRatioNoBouncy,
+                                            stiffness = Spring.StiffnessMediumLow,
+                                        ),
+                                    ) {
+                                        val cancelT = ((morphGestureProgress - value) / spanRemaining).coerceIn(0f, 1f)
+                                        morphPanOffset = Offset(0f, startPanY * (1f - cancelT))
+                                    }
+                                    morphPanOffset = Offset.Zero
+                                    isSettling = false
+                                    isMorphing = false
+                                    morphGestureProgress = 0f
+                                }
+                            }
+                            scope.launch {
+                                delay(800L)
+                                indicatorVisible = false
+                            }
                         }
-                    } else {
-                        isSettling = true
-                        scope.launch {
-                            morphProgress.snapTo(morphGestureProgress)
-                            morphProgress.animateTo(
-                                targetValue = 0f,
-                                animationSpec = spring(
-                                    dampingRatio = Spring.DampingRatioNoBouncy,
-                                    stiffness = Spring.StiffnessMediumLow,
-                                ),
-                            )
-                            isSettling = false
-                            isMorphing = false
-                            morphGestureProgress = 0f
+
+                        // Drain until all fingers lift so releasing one finger first never scrolls the grid.
+                        while (currentEvent.changes.any { it.pressed }) {
+                            val tail = awaitPointerEvent(PointerEventPass.Initial)
+                            tail.changes.forEach { it.consume() }
                         }
                     }
-                    scope.launch {
-                        delay(800L)
-                        indicatorVisible = false
-                    }
+                } finally {
+                    multiTouchLock = false
+                    isPinching = false
                 }
             }
         }
@@ -956,11 +1240,13 @@ fun MediaPagesGrid(
             } else {
                 val modeGeom = if (activeGridMode == currentMode) geometry else geometryFor(activeGridMode)
                 val modeSpans = spansFor(activeGridMode)
+                val scrollEnabled = !multiTouchLock && !isPinching && !isMorphing && !isGrabOpening
                 when (activeGridMode) {
                     GalleryLayoutMode.COMPACT_GRID -> {
                         LazyVerticalGrid(
                             columns = GridCells.Fixed(5),
                             state = gridState5,
+                            userScrollEnabled = scrollEnabled,
                             modifier = Modifier.fillMaxSize().then(dragModifier),
                             contentPadding = PaddingValues(bottom = bottomContentPadding),
                             horizontalArrangement = Arrangement.spacedBy(2.dp),
@@ -1013,6 +1299,7 @@ fun MediaPagesGrid(
                         LazyVerticalGrid(
                             columns = GridCells.Fixed(3),
                             state = gridState3,
+                            userScrollEnabled = scrollEnabled,
                             modifier = Modifier.fillMaxSize().then(dragModifier),
                             contentPadding = PaddingValues(bottom = bottomContentPadding),
                             horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -1065,6 +1352,7 @@ fun MediaPagesGrid(
                         LazyVerticalStaggeredGrid(
                             columns = StaggeredGridCells.Fixed(2),
                             state = staggeredGridState,
+                            userScrollEnabled = scrollEnabled,
                             modifier = Modifier.fillMaxSize().then(dragModifier),
                             contentPadding = PaddingValues(bottom = bottomContentPadding),
                             verticalItemSpacing = 6.dp,
@@ -1107,8 +1395,9 @@ fun MediaPagesGrid(
                                                 .aspectRatio(aspect)
                                                 .clip(RoundedCornerShape(12.dp)),
                                         ) {
+                                            val item = pages[slot.mediaIndex]
                                             PagingCell(
-                                                item = pages[slot.mediaIndex],
+                                                item = item,
                                                 index = slot.mediaIndex,
                                                 badges = badges,
                                                 selection = selection,
@@ -1118,6 +1407,8 @@ fun MediaPagesGrid(
                                                 square = false,
                                                 showUntagged = showUntagged,
                                                 showCountBadges = showCountBadges,
+                                                originCornerDp = 12f,
+                                                hidden = isGrabOpening && item != null && item.id == grabbedItem?.id,
                                             )
                                         }
                                     }
@@ -1129,6 +1420,7 @@ fun MediaPagesGrid(
                     GalleryLayoutMode.RIVER_GRID -> {
                         LazyColumn(
                             state = listState,
+                            userScrollEnabled = scrollEnabled,
                             modifier = Modifier.fillMaxSize().then(dragModifier),
                             contentPadding = PaddingValues(bottom = bottomContentPadding),
                             verticalArrangement = Arrangement.spacedBy(GridZoomMotion.COMFORTABLE_GUTTER_DP.dp),
@@ -1165,8 +1457,9 @@ fun MediaPagesGrid(
                                                         with(density) { rect.height.toDp() },
                                                     ),
                                             ) {
+                                                val item = pages[media]
                                                 PagingCell(
-                                                    item = pages[media],
+                                                    item = item,
                                                     index = media,
                                                     badges = badges,
                                                     selection = selection,
@@ -1176,6 +1469,8 @@ fun MediaPagesGrid(
                                                     square = false,
                                                     showUntagged = showUntagged,
                                                     showCountBadges = showCountBadges,
+                                                    originCornerDp = 0f,
+                                                    hidden = isGrabOpening && item != null && item.id == grabbedItem?.id,
                                                 )
                                             }
                                         }
@@ -1227,6 +1522,36 @@ fun MediaPagesGrid(
                     )
                 },
             )
+        }
+
+        if (isGrabOpening && grabbedItem != null && grabbedLocalRect != null) {
+            val localRect = grabbedLocalRect!!
+            val scrimAlpha = ((grabbedScale - 1f) / (GridZoomMotion.PINCH_GRAB_OPEN_SCALE - 1f))
+                .coerceIn(0f, 1f) * 0.45f
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = scrimAlpha)),
+            )
+            Box(
+                Modifier
+                    .offset { IntOffset(localRect.left.roundToInt(), localRect.top.roundToInt()) }
+                    .size(
+                        width = with(density) { localRect.width.toDp() },
+                        height = with(density) { localRect.height.toDp() },
+                    )
+                    .graphicsLayer {
+                        scaleX = grabbedScale
+                        scaleY = grabbedScale
+                        transformOrigin = TransformOrigin.Center
+                        if (grabbedCornerDp > 0.5f) {
+                            shape = RoundedCornerShape(grabbedCornerDp.dp)
+                            clip = true
+                        }
+                    },
+            ) {
+                MorphThumbnailCell(item = grabbedItem)
+            }
         }
 
         AnimatedVisibility(
@@ -1437,6 +1762,8 @@ private fun PagingCell(
     clicksEnabled: Boolean = true,
     showUntagged: Boolean = false,
     showCountBadges: Boolean = false,
+    originCornerDp: Float = 0f,
+    hidden: Boolean = false,
 ) {
     if (item == null) {
         Box(
@@ -1455,38 +1782,42 @@ private fun PagingCell(
             bridge.removeThumbnailBounds(item.id)
         }
     }
-    MediaGridCell(
-        item = item,
-        square = square,
-        selectionActive = selection.active,
-        clicksEnabled = clicksEnabled,
-        onClick = {
-            if (selection.active) {
-                onToggleItem(item.id)
-            } else {
-                bridge.originBounds = coordinates?.takeIf { it.isAttached }?.boundsInRoot() ?: bridge.getThumbnailBounds(item.id)
-                graph.repository.seedItem(item)
-                onOpenItem(index, item.id)
-            }
-        },
-        onLongClick = onLongPressItem?.let { fn -> { fn(item.id) } },
-        selected = item.id in selection.ids,
-        thumbnail = { thumb, itemModifier ->
-            MediaThumbnail(
-                thumb,
-                itemModifier
-                    .onGloballyPositioned { layoutCoordinates ->
-                        coordinates = layoutCoordinates
-                        if (layoutCoordinates.isAttached) {
-                            bridge.setThumbnailBounds(thumb.id, layoutCoordinates.boundsInRoot())
+    Box(Modifier.graphicsLayer { alpha = if (hidden) 0f else 1f }) {
+        MediaGridCell(
+            item = item,
+            square = square,
+            selectionActive = selection.active,
+            clicksEnabled = clicksEnabled && !hidden,
+            onClick = {
+                if (selection.active) {
+                    onToggleItem(item.id)
+                } else {
+                    bridge.originBounds = coordinates?.takeIf { it.isAttached }?.boundsInRoot() ?: bridge.getThumbnailBounds(item.id)
+                    bridge.enterBounds = null
+                    bridge.originCornerDp = originCornerDp
+                    graph.repository.seedItem(item)
+                    onOpenItem(index, item.id)
+                }
+            },
+            onLongClick = onLongPressItem?.let { fn -> { fn(item.id) } },
+            selected = item.id in selection.ids,
+            thumbnail = { thumb, itemModifier ->
+                MediaThumbnail(
+                    thumb,
+                    itemModifier
+                        .onGloballyPositioned { layoutCoordinates ->
+                            coordinates = layoutCoordinates
+                            if (layoutCoordinates.isAttached) {
+                                bridge.setThumbnailBounds(thumb.id, layoutCoordinates.boundsInRoot())
+                            }
                         }
-                    }
-                    .sharedTransitionKey(SeiriShare.media(thumb.id)),
-            )
-        },
-        badge = badge,
-        showTags = badge != null,
-        showUntaggedStatus = showUntagged,
-        showCountBadge = showCountBadges,
-    )
+                        .sharedTransitionKey(SeiriShare.media(thumb.id)),
+                )
+            },
+            badge = badge,
+            showTags = badge != null,
+            showUntaggedStatus = showUntagged,
+            showCountBadge = showCountBadges,
+        )
+    }
 }

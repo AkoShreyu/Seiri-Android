@@ -429,17 +429,17 @@ internal fun thumbnailDismissPose(
     val fitted = visibleImageRect(viewportWidth, viewportHeight, imgW, imgH)
     val thumbAspect = thumb.width / thumb.height.coerceAtLeast(1f)
     val imgAspect = imgW / imgH.coerceAtLeast(1f)
-    val isSquareCropped = abs(thumb.width - thumb.height) < 2f && abs(thumbAspect - imgAspect) > 0.05f
+    val isCropped = abs(thumbAspect - imgAspect) > 0.05f
 
-    val scale = if (isSquareCropped) {
+    val scale = if (isCropped) {
         maxOf(thumb.width / fitted.width, thumb.height / fitted.height).coerceIn(0.02f, 2f)
     } else {
         if (fitted.width > 0f) (thumb.width / fitted.width).coerceIn(0.02f, 2f) else 0.25f
     }
     val transX = (thumb.left + thumb.width / 2f) - (viewportWidth / 2f)
     val transY = (thumb.top + thumb.height / 2f) - (viewportHeight / 2f)
-    val cropW = if (isSquareCropped) thumb.width / scale else viewportWidth
-    val cropH = if (isSquareCropped) thumb.height / scale else viewportHeight
+    val cropW = if (isCropped) thumb.width / scale else viewportWidth
+    val cropH = if (isCropped) thumb.height / scale else viewportHeight
     return DismissPose(
         translationX = transX,
         translationY = transY,

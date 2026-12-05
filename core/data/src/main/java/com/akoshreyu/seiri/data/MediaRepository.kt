@@ -132,6 +132,8 @@ class MediaRepository(
     val refreshing: StateFlow<Boolean> = _refreshing.asStateFlow()
     private val _jobMessages = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val jobMessages: SharedFlow<String> = _jobMessages.asSharedFlow()
+    private val _tagCatalog = MutableStateFlow<List<TagCatalogEntry>?>(null)
+    val tagCatalogFlow: StateFlow<List<TagCatalogEntry>?> = _tagCatalog.asStateFlow()
     private val generation = MutableStateFlow(0)
 
     private val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
@@ -164,6 +166,7 @@ class MediaRepository(
         scope.launch {
             ready.await()
             if (session.get() != ticket) return@launch
+            launch { tagCatalog() }
             reloadCatalog(invalidatePages = true)
             if (session.get() != ticket) return@launch
             launchIndex()
@@ -209,6 +212,7 @@ class MediaRepository(
             writeGate.withLock { deleteIndexedFolder(folder) }
             preferences.hideFolder(folder)
             reloadCatalog(invalidatePages = false)
+            tagCatalog()
         }
     }
 
@@ -584,6 +588,7 @@ class MediaRepository(
         _untaggedCounts.value = dao.untaggedByFolder().associate { it.path to it.count }
         searchGeneration.update { it + 1 }
         generation.update { it + 1 }
+        tagCatalog()
     }
 
     /** Untagged ids in [scope], from the search binder. Does not scan files. */
@@ -669,26 +674,19 @@ class MediaRepository(
         excludedNames: Set<String> = emptySet(),
     ): CategorizedTagSuggestions = editor.suggestCategorized(category, prefix, excludedNames)
 
-    /** Tags and their cover items. Reads Room off the main thread. */
+    /** Tags in use. Reads strictly from `tags` off the main thread and updates [tagCatalogFlow]. */
     suspend fun tagCatalog(): List<TagCatalogEntry> = kotlinx.coroutines.withContext(Dispatchers.IO) {
-        val dao = database.library()
-        val rows = dao.tagCatalog()
-        val ids = rows.mapNotNull { it.coverItemId }.distinct()
-        val covers = if (ids.isEmpty()) {
-            emptyMap()
-        } else {
-            // Chunked to stay under SQLite's bound-variable limit on large tag sets.
-            ids.chunked(900).flatMap { dao.itemsByIds(it) }.associate { it.id to it.toMediaItem() }
-        }
-        rows.map { row ->
+        val entries = database.library().tagCatalog().map { row ->
             TagCatalogEntry(
                 name = row.name,
                 displayName = row.displayName.ifBlank { row.name },
                 category = row.category,
                 count = row.usageCount,
-                cover = row.coverItemId?.let { covers[it] },
+                cover = null,
             )
         }
+        _tagCatalog.value = entries
+        entries
     }
 
     /** Writes the sidecar and publishes the new badge immediately. A failed write changes nothing. */
@@ -699,7 +697,10 @@ class MediaRepository(
             is SidecarSaveResult.Conflict -> publishEdit(itemId, result.parsed, result.stat)
             SidecarSaveResult.Failed -> Unit
         }
-        if (result !is SidecarSaveResult.Failed) searchGeneration.update { it + 1 }
+        if (result !is SidecarSaveResult.Failed) {
+            searchGeneration.update { it + 1 }
+            scope.launch { tagCatalog() }
+        }
         return result
     }
 
@@ -789,6 +790,7 @@ class MediaRepository(
         }
         if (session.get() != ticket) return
         searchGeneration.update { it + 1 }
+        tagCatalog()
         if (publishStatus && shouldStoreInitialIndex(Environment.isExternalStorageManager())) {
             preferences.setInitialIndexComplete(true)
         }

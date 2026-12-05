@@ -124,7 +124,9 @@ fun TagsScreen(
         onDispose { onSelectionActiveChange(false) }
     }
     LifecycleResumeEffect(viewModel) {
-        viewModel.refresh()
+        if (state.tiles.isEmpty() && !state.loading && state.query.isEmpty()) {
+            viewModel.refresh()
+        }
         onPauseOrDispose { }
     }
     TagsContent(
@@ -210,6 +212,7 @@ internal fun TagsContent(
             if (selecting) {
                 StickySelectionBar(
                     selected = state.selected,
+                    selectedLabels = state.selectedLabels,
                     tiles = state.tiles,
                     onSetPolarity = onSetPolarity,
                     onRemove = onRemoveSelection,
@@ -230,6 +233,9 @@ internal fun TagsContent(
                 }
                 else -> TagGrid(
                     tiles = state.tiles,
+                    ratingTiles = state.ratingTiles,
+                    characterTiles = state.characterTiles,
+                    generalTiles = state.generalTiles,
                     selected = state.selected,
                     selecting = selecting,
                     charactersCollapsed = state.charactersCollapsed,
@@ -314,13 +320,16 @@ private fun FilterRow(
 @Composable
 private fun StickySelectionBar(
     selected: Map<TagKey, ChipPolarity>,
+    selectedLabels: Map<TagKey, String>,
     tiles: List<TagTile>,
     onSetPolarity: (TagKey, ChipPolarity) -> Unit,
     onRemove: (TagKey) -> Unit,
     onSearch: () -> Unit,
     onClear: () -> Unit,
 ) {
-    val byKey = remember(tiles) { tiles.associateBy { it.key } }
+    val fallbackLabels = remember(selectedLabels, selected, tiles) {
+        if (selectedLabels.size >= selected.size) emptyMap() else tiles.associateBy { it.key }
+    }
     Surface(
         modifier = Modifier
             .fillMaxWidth()
@@ -370,7 +379,7 @@ private fun StickySelectionBar(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 selected.forEach { (key, polarity) ->
-                    val displayName = byKey[key]?.displayName ?: key.name
+                    val displayName = selectedLabels[key] ?: fallbackLabels[key]?.displayName ?: key.name
                     SelectedChipWithMenu(
                         key = key,
                         displayName = displayName,
@@ -540,6 +549,9 @@ private fun CategoryHeader(
 @Composable
 private fun TagGrid(
     tiles: List<TagTile>,
+    ratingTiles: List<TagTile>,
+    characterTiles: List<TagTile>,
+    generalTiles: List<TagTile>,
     selected: Map<TagKey, ChipPolarity>,
     selecting: Boolean,
     charactersCollapsed: Boolean,
@@ -550,9 +562,16 @@ private fun TagGrid(
     onOpen: (TagKey) -> Unit,
     bottomContentPadding: Dp,
 ) {
-    val ratingTags = remember(tiles) { tiles.filter { it.category == TagCategory.RATING } }
-    val characterTags = remember(tiles) { tiles.filter { it.category == TagCategory.CHARACTER } }
-    val generalTags = remember(tiles) { tiles.filter { it.category != TagCategory.RATING && it.category != TagCategory.CHARACTER } }
+    val hasPreSplit = ratingTiles.isNotEmpty() || characterTiles.isNotEmpty() || generalTiles.isNotEmpty()
+    val ratingTags = remember(hasPreSplit, ratingTiles, tiles) {
+        if (hasPreSplit) ratingTiles else tiles.filter { it.category == TagCategory.RATING }
+    }
+    val characterTags = remember(hasPreSplit, characterTiles, tiles) {
+        if (hasPreSplit) characterTiles else tiles.filter { it.category == TagCategory.CHARACTER }
+    }
+    val generalTags = remember(hasPreSplit, generalTiles, tiles) {
+        if (hasPreSplit) generalTiles else tiles.filter { it.category != TagCategory.RATING && it.category != TagCategory.CHARACTER }
+    }
 
     LazyVerticalGrid(
         columns = GridCells.Adaptive(minSize = 130.dp),

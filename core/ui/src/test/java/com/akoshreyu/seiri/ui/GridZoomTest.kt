@@ -148,4 +148,90 @@ class GridZoomTest {
         assertEquals(vpY, atMid.top, 1e-3f)
         assertEquals(280f, atMid.width, 1e-3f)
     }
+
+    @Test
+    fun pinchOpenSelectionRespectsSamePicMovementAndRandomTieBreak() {
+        // Same picture under both fingers always picks it even if one finger moves more.
+        assertEquals(
+            7,
+            selectPinchOpenMediaIndex(
+                firstHit = 7,
+                firstMovePx = 1f,
+                secondHit = 7,
+                secondMovePx = 90f,
+            ),
+        )
+        // Two different pictures: finger with greater movement wins immediately.
+        assertEquals(
+            12,
+            selectPinchOpenMediaIndex(
+                firstHit = 4,
+                firstMovePx = 12f,
+                secondHit = 12,
+                secondMovePx = 40f,
+            ),
+        )
+        assertEquals(
+            4,
+            selectPinchOpenMediaIndex(
+                firstHit = 4,
+                firstMovePx = 42f,
+                secondHit = 12,
+                secondMovePx = 8f,
+            ),
+        )
+        // Tied movement chooses randomly between the two finger pics.
+        assertEquals(
+            4,
+            selectPinchOpenMediaIndex(
+                firstHit = 4,
+                firstMovePx = 10f,
+                secondHit = 12,
+                secondMovePx = 11f,
+                tieSlopPx = 2f,
+                randomChoice = { true },
+            ),
+        )
+        assertEquals(
+            12,
+            selectPinchOpenMediaIndex(
+                firstHit = 4,
+                firstMovePx = 10f,
+                secondHit = 12,
+                secondMovePx = 11f,
+                tieSlopPx = 2f,
+                randomChoice = { false },
+            ),
+        )
+        // Single hit wins immediately over header/gap miss; fallback nearest handles double miss.
+        assertEquals(9, selectPinchOpenMediaIndex(firstHit = null, firstMovePx = 5f, secondHit = 9, secondMovePx = 1f))
+        assertEquals(
+            3,
+            selectPinchOpenMediaIndex(
+                firstHit = null,
+                firstMovePx = 20f,
+                secondHit = null,
+                secondMovePx = 5f,
+                fallbackFirstNearest = 3,
+                fallbackSecondNearest = 8,
+            ),
+        )
+    }
+
+    @Test
+    fun verticalGiveDampsAndBoundsWhileSlotPositionAvoidsNegativeOffsets() {
+        val maxGive = 18f
+        assertEquals(0f, dampPinchVerticalGive(0f, maxGive), 1e-4f)
+        assertTrue(dampPinchVerticalGive(500f, maxGive) < maxGive)
+        assertTrue(dampPinchVerticalGive(500f, maxGive) > 0f)
+        assertTrue(dampPinchVerticalGive(-500f, maxGive) > -maxGive)
+
+        // Header at 0 (48px), 3 items at 52px, header at 400px, 2 items at 452px
+        val slotTops = listOf(0f, 52f, 52f, 52f, 400f, 452f, 452f)
+        assertEquals(0 to 0, slotPositionForScrollY(slotTops, 0f))
+        assertEquals(0 to 0, slotPositionForScrollY(slotTops, -25f))
+        assertEquals(1 to 28, slotPositionForScrollY(slotTops, 80f))
+        assertEquals(4 to 10, slotPositionForScrollY(slotTops, 410f))
+        assertEquals(5 to 0, slotPositionForScrollY(slotTops, 452f))
+    }
 }
