@@ -82,6 +82,8 @@ import com.akoshreyu.seiri.ui.settings.SearchSettingsScreen
 import com.akoshreyu.seiri.ui.settings.ViewerSettingsScreen
 import com.akoshreyu.seiri.ui.settings.MiscSettingsScreen
 import com.akoshreyu.seiri.ui.settings.AboutSettingsScreen
+import com.akoshreyu.seiri.ui.settings.SettingsBridgeScreen
+import com.akoshreyu.seiri.ui.settings.TagOnPcScreen
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import kotlinx.coroutines.Dispatchers
@@ -114,6 +116,7 @@ private val ViewerRouteSaver = Saver<MutableState<ViewerRoute?>, List<Any>>(
 @Composable
 fun SeiriNavHost(
     modifier: Modifier = Modifier,
+    openTagOnPcSignal: Int = 0,
 ) {
     val context = LocalContext.current
     val permissionsViewModel = permissionsViewModel()
@@ -185,6 +188,16 @@ fun SeiriNavHost(
             access.ready && onPermissions -> {
                 navController.navigate(homeTabRoute) {
                     popUpTo<PermissionsRoute> { inclusive = true }
+                    launchSingleTop = true
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(openTagOnPcSignal, access.ready) {
+        if (openTagOnPcSignal > 0 && access.ready) {
+            if (navController.currentDestination?.hasRoute<TagOnPcRoute>() != true) {
+                navController.navigate(TagOnPcRoute) {
                     launchSingleTop = true
                 }
             }
@@ -366,6 +379,7 @@ fun SeiriNavHost(
                                 onOpenQuery = { query -> navController.navigate(searchRoute(query = query)) },
                                 onSelectionActiveChange = { selecting = it },
                                 contentBottomPadding = underBar,
+                                onOpenTagOnPc = { navController.navigate(TagOnPcRoute) },
                             )
                         }
                     }
@@ -395,6 +409,7 @@ fun SeiriNavHost(
                                 onNavigateToViewer = { navController.navigate(SettingsViewerRoute) },
                                 onNavigateToMisc = { navController.navigate(SettingsMiscRoute) },
                                 onNavigateToAbout = { navController.navigate(SettingsAboutRoute) },
+                                onNavigateToBridge = { navController.navigate(SettingsBridgeRoute) },
                                 onBack = { navController.popBackStack() },
                             )
                         }
@@ -521,6 +536,21 @@ fun SeiriNavHost(
                         ProvideTransition {
                             AboutSettingsScreen(
                                 onBack = { navController.popBackStack() },
+                            )
+                        }
+                    }
+                    composable<SettingsBridgeRoute> {
+                        ProvideTransition {
+                            SettingsBridgeScreen(
+                                onBack = { navController.popBackStack() },
+                            )
+                        }
+                    }
+                    composable<TagOnPcRoute> {
+                        ProvideTransition {
+                            TagOnPcScreen(
+                                onBack = { navController.popBackStack() },
+                                onOpenSettings = { navController.navigate(SettingsBridgeRoute) },
                             )
                         }
                     }
@@ -671,12 +701,14 @@ private fun NavDestination?.isSettingsSubRoute(): Boolean =
     this?.hasRoute<SettingsSearchRoute>() == true ||
     this?.hasRoute<SettingsViewerRoute>() == true ||
     this?.hasRoute<SettingsMiscRoute>() == true ||
-    this?.hasRoute<SettingsAboutRoute>() == true
+    this?.hasRoute<SettingsAboutRoute>() == true ||
+    this?.hasRoute<SettingsBridgeRoute>() == true
 
 private fun NavDestination?.isDetailRoute(): Boolean =
     this?.hasRoute<AlbumRoute>() == true ||
     this?.hasRoute<SettingsRoute>() == true ||
     this?.isSettingsSubRoute() == true ||
+    this?.hasRoute<TagOnPcRoute>() == true ||
     this?.hasRoute<HiddenFoldersRoute>() == true
 
 private fun NavDestination?.isSearchRoute(): Boolean =

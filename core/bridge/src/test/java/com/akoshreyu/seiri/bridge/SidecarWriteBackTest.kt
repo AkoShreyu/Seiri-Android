@@ -1,0 +1,206 @@
+/*
+ * Copyright (C) 2026 AkoShreyu
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ */
+
+package com.akoshreyu.seiri.bridge
+
+import android.app.Application
+import androidx.room.Room
+import androidx.test.core.app.ApplicationProvider
+import com.akoshreyu.seiri.bridge.db.BridgeDatabase
+import com.akoshreyu.seiri.bridge.db.BridgeJobChunkEntity
+import com.akoshreyu.seiri.bridge.db.BridgeJobEntity
+import com.akoshreyu.seiri.bridge.db.BridgeJobItemEntity
+import com.akoshreyu.seiri.data.FileSidecarStore
+import com.akoshreyu.seiri.data.FolderSync
+import com.akoshreyu.seiri.data.LibraryIndexer
+import com.akoshreyu.seiri.data.MediaRepository
+import com.akoshreyu.seiri.data.ScannedMedia
+import com.akoshreyu.seiri.data.UserPreferences
+import com.akoshreyu.seiri.data.db.SeiriDatabase
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import java.io.File
+import java.nio.file.Files
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], application = Application::class)
+class SidecarWriteBackTest {
+    private lateinit var tempRoot: File
+    private lateinit var indexDb: SeiriDatabase
+    private lateinit var bridgeDb: BridgeDatabase
+    private lateinit var repository: MediaRepository
+    private lateinit var writeBack: SidecarWriteBack
+
+    @Before
+    fun setUp() {
+        tempRoot = Files.createTempDirectory("seiri-wb-test").toFile()
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        val prefs = UserPreferences(context)
+        indexDb = Room.inMemoryDatabaseBuilder(context, SeiriDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        bridgeDb = Room.inMemoryDatabaseBuilder(context, BridgeDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        repository = MediaRepository(context, prefs, indexDb)
+        writeBack = SidecarWriteBack(
+            dao = bridgeDb.bridge(),
+            target = RepositorySidecarWriteTarget(repository),
+            sidecars = FileSidecarStore,
+        )
+    }
+
+    @After
+    fun tearDown() {
+        bridgeDb.close()
+        indexDb.close()
+        tempRoot.deleteRecursively()
+    }
+
+    @Test
+    fun mergePreservesOrderAndExistingRatingWhileReplaceOverwritesAndConflictSkips() = runBlocking {
+        val folder = File(tempRoot, "Album").apply { mkdirs() }
+        val fNew = File(folder, "new.jpg").apply { writeBytes(byteArrayOf(1)) }
+        val fMerge = File(folder, "merge.jpg").apply { writeBytes(byteArrayOf(2)) }
+        val fReplace = File(folder, "replace.jpg").apply { writeBytes(byteArrayOf(3)) }
+        val fConflict = File(folder, "conflict.jpg").apply { writeBytes(byteArrayOf(4)) }
+        val fEmpty = File(folder, "empty.jpg").apply { writeBytes(byteArrayOf(5)) }
+
+        FileSidecarStore.write(fMerge.absolutePath, "rating: sensitive\ncharacter: frieren\nblue eyes, staff\n")
+        FileSidecarStore.write(fReplace.absolutePath, "rating: explicit\nold tag\n")
+
+        val scanned = listOf(
+            scanned(1, fNew),
+            scanned(2, fMerge),
+            scanned(3, fReplace),
+            scanned(4, fConflict),
+            scanned(5, fEmpty),
+        )
+        LibraryIndexer(indexDb, FileSidecarStore).index(scanned, FolderSync(emptySet(), emptyList()))
+
+        val jobId = "job-1"
+        val mergeStat = FileSidecarStore.stat(fMerge.absolutePath)
+        val replaceStat = FileSidecarStore.stat(fReplace.absolutePath)
+        bridgeDb.bridge().insertFullJob(
+            job = BridgeJobEntity(
+                localJobId = jobId, pcId = "pc1", pcName = "PC", albumPath = folder.absolutePath, albumName = "Album",
+                policy = BridgePolicy.MERGE, wifiOnly = true, chargingOnly = false,
+                state = BridgeJobState.RUNNING, totalItems = 5, skippedVideos = 0, alreadyTaggedCount = 2,
+                createdAt = 1L, updatedAt = 1L,
+            ),
+            chunks = listOf(BridgeJobChunkEntity("$jobId:0", jobId, 0, "c1", "s1", BridgeJobState.RUNNING)),
+            items = listOf(
+                itemEntity(jobId, 1, fNew, "key-new", existed = false, mtime = 0L, size = 0L),
+                itemEntity(jobId, 2, fMerge, "key-merge", existed = true, mtime = mergeStat.mtimeMillis, size = mergeStat.sizeBytes),
+                itemEntity(jobId, 3, fReplace, "key-replace", existed = true, mtime = replaceStat.mtimeMillis, size = replaceStat.sizeBytes),
+                itemEntity(jobId, 4, fConflict, "key-conflict", existed = false, mtime = 0L, size = 0L),
+                itemEntity(jobId, 5, fEmpty, "key-empty", existed = false, mtime = 0L, size = 0L),
+            ),
+        )
+
+        // Simulate external tag edit on fConflict mid-job.
+        FileSidecarStore.write(fConflict.absolutePath, "rating: general\nhand_edited\n")
+
+        // Apply merge batch for items 1, 2, 4, 5
+        val outcomeMerge = writeBack.applyResults(
+            localJobId = jobId,
+            chunkIndex = 0,
+            policy = BridgePolicy.MERGE,
+            results = listOf(
+                BridgeTagResult(1, "key-new", "tagged", "rating: general\n1girl, solo\n", 3, "general", "m1"),
+                BridgeTagResult(2, "key-merge", "tagged", "rating: general\ncharacter: frieren, fern\n1girl, blue_eyes, smile\n", 6, "general", "m1"),
+                BridgeTagResult(3, "key-conflict", "tagged", "rating: general\n1girl\n", 2, "general", "m1"),
+                BridgeTagResult(4, "key-empty", "tagged", "", 0, null, "m1"),
+            ),
+        )
+        assertEquals(3, outcomeMerge.written)
+        assertEquals(1, outcomeMerge.skippedConflicts)
+        assertTrue(outcomeMerge.hadConflict)
+
+        // Check merge kept existing rating and appended unique tags at the end in order.
+        assertEquals(
+            "rating: sensitive\ncharacter: frieren, fern\nblue eyes, staff, 1girl, smile\n",
+            FileSidecarStore.read(fMerge.absolutePath),
+        )
+        // Check new file written and empty sidecar file created (not untagged anymore).
+        assertEquals("rating: general\n1girl, solo\n", FileSidecarStore.read(fNew.absolutePath))
+        assertTrue(FileSidecarStore.stat(fEmpty.absolutePath).exists)
+        assertEquals("", FileSidecarStore.read(fEmpty.absolutePath))
+        // Check conflict was NOT overwritten.
+        assertEquals("rating: general\nhand_edited\n", FileSidecarStore.read(fConflict.absolutePath))
+
+        // Check replace policy overwrites.
+        val outcomeReplace = writeBack.applyResults(
+            localJobId = jobId,
+            chunkIndex = 0,
+            policy = BridgePolicy.REPLACE,
+            results = listOf(
+                BridgeTagResult(5, "key-replace", "tagged", "rating: general\nreplaced_tag\n", 2, "general", "m1"),
+            ),
+        )
+        assertEquals(1, outcomeReplace.written)
+        assertEquals("rating: general\nreplaced_tag\n", FileSidecarStore.read(fReplace.absolutePath))
+
+        // Verify badges published to MediaRepository flows without extra refresh.
+        val badges = repository.tagBadges.value
+        assertEquals(3, badges[1L]?.tagCount)
+        assertEquals(true, badges[5L]?.hasSidecar)
+        assertEquals(0, badges[5L]?.tagCount)
+    }
+
+    private fun scanned(id: Long, file: File) = ScannedMedia(
+        id = id,
+        path = file.absolutePath,
+        displayName = file.name,
+        mimeType = "image/jpeg",
+        sizeBytes = file.length(),
+        width = 100,
+        height = 100,
+        dateTakenMillis = 1_000L,
+        dateModifiedMillis = file.lastModified(),
+        durationMillis = 0L,
+        isFavorite = false,
+        isTrashed = false,
+    )
+
+    private fun itemEntity(
+        jobId: String,
+        mediaId: Long,
+        file: File,
+        key: String,
+        existed: Boolean,
+        mtime: Long,
+        size: Long,
+    ) = BridgeJobItemEntity(
+        localJobId = jobId,
+        chunkIndex = 0,
+        mediaId = mediaId,
+        mediaPath = file.absolutePath,
+        mimeType = "image/jpeg",
+        displayName = file.name,
+        origBytes = file.length(),
+        origModifiedMillis = file.lastModified(),
+        width = 448,
+        height = 448,
+        itemKey = key,
+        proxyPath = null,
+        proxyBytes = 100L,
+        state = BridgeItemState.TAGGING,
+        sidecarExisted = existed,
+        sidecarMtime = mtime,
+        sidecarSize = size,
+    )
+}

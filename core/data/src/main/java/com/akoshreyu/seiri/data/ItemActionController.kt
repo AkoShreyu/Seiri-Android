@@ -25,6 +25,7 @@ sealed interface ActionPrompt {
     data class AskRename(val id: Long, val base: String) : ActionPrompt
     data class AskAlbumRename(val path: String, val name: String) : ActionPrompt
     data class AskFolder(val copy: Boolean, val ids: List<Long>, val folders: List<LibraryFolder>) : ActionPrompt
+    data class ConfirmTagOnPc(val ids: List<Long>, val albumPath: String, val albumName: String) : ActionPrompt
     data object RequestNotifications : ActionPrompt
 }
 
@@ -72,6 +73,14 @@ class ItemActionController(
     fun requestMove(ids: Collection<Long>) = askFolder(ids, copy = false)
 
     fun requestCopy(ids: Collection<Long>) = askFolder(ids, copy = true)
+
+    fun requestTagOnPc(ids: Collection<Long>, albumPath: String, albumName: String) {
+        val wanted = ids.toList()
+        if (wanted.isEmpty()) return
+        scope.launch {
+            channel.send(ActionPrompt.ConfirmTagOnPc(wanted, albumPath, albumName))
+        }
+    }
 
     /** One id runs on [kotlinx.coroutines.Dispatchers.IO]. More than one is a foreground worker. */
     fun relocate(ids: List<Long>, destination: String, copy: Boolean) {

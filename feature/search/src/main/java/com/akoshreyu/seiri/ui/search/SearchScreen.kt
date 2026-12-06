@@ -211,6 +211,8 @@ fun SearchScreen(
     var confirmDelete by remember { mutableStateOf(false) }
     var confirmTrashOpen by remember { mutableStateOf(false) }
     val confirmTrash by graph.preferences.confirmTrash.collectAsStateWithLifecycle(false)
+    val bridgeEnabled by graph.bridge.bridgeEnabled.collectAsStateWithLifecycle()
+    val hasPairedPc by graph.bridge.hasPairedPc.collectAsStateWithLifecycle()
 
     FileActionHost(
         prompts = viewModel.actionPrompts,
@@ -218,6 +220,7 @@ fun SearchScreen(
         onLaunchFinished = viewModel::onLaunchFinished,
         onRename = viewModel::rename,
         onRelocate = viewModel::relocate,
+        onTagOnPcStarted = viewModel::clearSelection,
     )
 
     if (confirmDelete) {
@@ -352,6 +355,11 @@ fun SearchScreen(
             },
             onDelete = { confirmDelete = true },
             onShare = viewModel::shareSelection,
+            onTagOnPc = if (bridgeEnabled && hasPairedPc && scope !is SearchScope.Trash) {
+                viewModel::requestTagOnPc
+            } else {
+                null
+            },
             inTrash = scope is SearchScope.Trash,
             snackbarHostState = snackbarHostState,
         )
@@ -1064,6 +1072,7 @@ private fun SearchResultsScreen(
     onShare: () -> Unit,
     inTrash: Boolean,
     snackbarHostState: SnackbarHostState,
+    onTagOnPc: (() -> Unit)? = null,
     zoomedInLayout: String = UserPreferences.ZOOMED_IN_RIVER,
     gridSpacingDp: Int = 3,
     preferences: UserPreferences? = null,
@@ -1093,6 +1102,7 @@ private fun SearchResultsScreen(
                     onDelete = onDelete,
                     onShare = onShare,
                     inTrash = inTrash,
+                    onTagOnPc = onTagOnPc,
                 )
             } else {
                 Column {

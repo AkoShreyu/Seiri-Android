@@ -448,6 +448,27 @@ class AlbumViewModel(
 
     fun shareSelection() = actions.share(selectionState.value.ids)
 
+    fun requestTagOnPc(albumName: String) {
+        val ids = selectionState.value.ids
+        if (ids.isEmpty()) return
+        val albumPath = AlbumSources.folderPath(albumKey).orEmpty()
+        actions.requestTagOnPc(ids, albumPath, albumName)
+    }
+
+    fun tagUntaggedOnPc(albumName: String) {
+        val scope = SearchScope.fromKey(albumKey)
+        val albumPath = AlbumSources.folderPath(albumKey).orEmpty()
+        viewModelScope.launch {
+            val ids = repository.untaggedIds(scope)
+            if (ids.isEmpty()) {
+                repository.publishJobMessage("No untagged photos in $albumName")
+                return@launch
+            }
+            selectionState.value = ItemSelection(active = true, ids = ids.toSet())
+            actions.requestTagOnPc(ids, albumPath, albumName)
+        }
+    }
+
     fun setColumns(columns: Int?) {
         val path = AlbumSources.folderPath(albumKey) ?: return
         repository.setAlbumColumns(path, columns)
@@ -521,12 +542,17 @@ fun AlbumScreen(
     val confirmTrash by graph.preferences.confirmTrash.collectAsStateWithLifecycle(false)
     val savedGridCellDp by graph.preferences.gridCellDp.collectAsStateWithLifecycle(null)
     val zoomLevel = rememberGridZoomLevel(graph.preferences, savedGridCellDp)
+    val bridgeEnabled by graph.bridge.bridgeEnabled.collectAsStateWithLifecycle()
+    val hasPairedPc by graph.bridge.hasPairedPc.collectAsStateWithLifecycle()
+    val canTagOnPc = bridgeEnabled && hasPairedPc && !viewModel.inTrash
+    val albumTitleText = header.title.text()
     FileActionHost(
         prompts = viewModel.actionPrompts,
         snackbarHostState = snackbarHostState,
         onLaunchFinished = viewModel::onLaunchFinished,
         onRename = viewModel::rename,
         onRelocate = viewModel::relocate,
+        onTagOnPcStarted = viewModel::clearSelection,
     )
     if (confirmRestoreAll) {
         val totalCount = header.fileCount.coerceAtLeast(pages.itemCount)
@@ -641,6 +667,16 @@ fun AlbumScreen(
         } else {
             null
         },
+        onTagOnPc = if (canTagOnPc) {
+            { viewModel.requestTagOnPc(albumTitleText) }
+        } else {
+            null
+        },
+        onTagUntaggedOnPc = if (canTagOnPc && showBack) {
+            { viewModel.tagUntaggedOnPc(albumTitleText) }
+        } else {
+            null
+        },
         level = zoomLevel.value,
         onLevel = { zoomLevel.value = it },
         showBack = showBack,
@@ -690,6 +726,8 @@ private fun AlbumBrowseContent(
     onDelete: () -> Unit,
     onShare: () -> Unit,
     onSetBackdrop: (() -> Unit)?,
+    onTagOnPc: (() -> Unit)? = null,
+    onTagUntaggedOnPc: (() -> Unit)? = null,
     level: GridZoomLevel,
     onLevel: (GridZoomLevel) -> Unit,
     showBack: Boolean = true,
@@ -772,10 +810,12 @@ private fun AlbumBrowseContent(
                     onShare = onShare,
                     inTrash = inTrash,
                     onSetBackdrop = onSetBackdrop,
+                    onTagOnPc = onTagOnPc,
                 )
             } else {
                 val titleAlpha = if (showBack) ((collapseFraction - 0.35f) / 0.65f).coerceIn(0f, 1f) else 1f
                 val titleTranslationY = if (showBack) (1f - collapseFraction) * with(density) { 16.dp.toPx() } else 0f
+                var albumOverflowOpen by remember { mutableStateOf(false) }
                 LibraryTopBar(
                     title = if (!showBack) stringResource(UiR.string.app_display_name) else header.title.text(),
                     onBack = if (showBack) onBack else null,
@@ -790,6 +830,28 @@ private fun AlbumBrowseContent(
                     } else {
                         IconButton(onClick = onSearch) {
                             Icon(Icons.Filled.Search, contentDescription = stringResource(UiR.string.search))
+                        }
+                        if (onTagUntaggedOnPc != null) {
+                            Box {
+                                IconButton(onClick = { albumOverflowOpen = true }) {
+                                    Icon(
+                                        Icons.Filled.MoreVert,
+                                        contentDescription = stringResource(R.string.album_more),
+                                    )
+                                }
+                                DropdownMenu(
+                                    expanded = albumOverflowOpen,
+                                    onDismissRequest = { albumOverflowOpen = false },
+                                ) {
+                                    DropdownMenuItem(
+                                        text = { Text(stringResource(UiR.string.action_tag_untagged_on_pc)) },
+                                        onClick = {
+                                            albumOverflowOpen = false
+                                            onTagUntaggedOnPc()
+                                        },
+                                    )
+                                }
+                            }
                         }
                     }
                 }

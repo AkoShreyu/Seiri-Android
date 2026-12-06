@@ -42,6 +42,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.akoshreyu.seiri.data.ActionPrompt
 import com.akoshreyu.seiri.data.LibraryFolder
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.launch
 
 @Composable
 fun FileActionHost(
@@ -51,11 +52,14 @@ fun FileActionHost(
     onRename: (id: Long, baseName: String) -> Unit,
     onRelocate: (copy: Boolean, ids: List<Long>, dest: String) -> Unit = { _, _, _ -> },
     onAlbumRename: (path: String, name: String) -> Unit = { _, _ -> },
+    onTagOnPcStarted: () -> Unit = {},
 ) {
     val context = LocalContext.current
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
     var rename by remember { mutableStateOf<ActionPrompt.AskRename?>(null) }
     var albumRename by remember { mutableStateOf<ActionPrompt.AskAlbumRename?>(null) }
     var folder by remember { mutableStateOf<ActionPrompt.AskFolder?>(null) }
+    var tagOnPc by remember { mutableStateOf<ActionPrompt.ConfirmTagOnPc?>(null) }
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { result ->
         onLaunchFinished(result.resultCode == Activity.RESULT_OK)
     }
@@ -69,6 +73,7 @@ fun FileActionHost(
                 is ActionPrompt.AskRename -> rename = prompt
                 is ActionPrompt.AskAlbumRename -> albumRename = prompt
                 is ActionPrompt.AskFolder -> folder = prompt
+                is ActionPrompt.ConfirmTagOnPc -> tagOnPc = prompt
                 ActionPrompt.RequestNotifications -> {
                     val granted = ContextCompat.checkSelfPermission(
                         context,
@@ -113,6 +118,17 @@ fun FileActionHost(
                 val request = picking
                 folder = null
                 onRelocate(false, request.ids, path)
+            },
+        )
+    }
+    val confirmTag = tagOnPc
+    if (confirmTag != null) {
+        ConfirmTagOnPcSheet(
+            prompt = confirmTag,
+            onDismiss = { tagOnPc = null },
+            onStarted = onTagOnPcStarted,
+            onMessage = { text ->
+                scope.launch { snackbarHostState.showSnackbar(text) }
             },
         )
     }

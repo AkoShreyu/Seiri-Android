@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="bridge_job_channel">Tag on PC</string>
+    <string name="bridge_job_channel_desc">Progress and completion updates for PC auto-tagging</string>
+    <string name="bridge_notif_title">Tagging on PC</string>
+    <string name="bridge_notif_preparing">Preparing images · %1$d/%2$d</string>
+    <string name="bridge_notif_progress">%1$s · %2$d/%3$d</string>
+    <string name="bridge_notif_waiting">%1$s · %2$s</string>
+    <string name="bridge_notif_cancel">Cancel</string>
+    <string name="bridge_notif_done_title">PC tagging finished</string>
+    <string name="bridge_notif_done_summary">%1$s: %2$d tagged, %3$d failed, %4$d skipped</string>
+    <string name="bridge_notif_retry_failed">Retry failed</string>
+</resources>

@@ -203,6 +203,56 @@ class UserPreferences private constructor(
         dataStore.data.map { it[VIEWER_ANIMATED_CONTROLS] == true }.distinctUntilChanged()
     }
 
+    val bridgeEnabled: Flow<Boolean> by lazy {
+        dataStore.data.map { it[BRIDGE_ENABLED] == true }.distinctUntilChanged()
+    }
+
+    val bridgeWifiOnly: Flow<Boolean> by lazy {
+        dataStore.data.map { it[BRIDGE_WIFI_ONLY] ?: true }.distinctUntilChanged()
+    }
+
+    val bridgeChargingOnly: Flow<Boolean> by lazy {
+        dataStore.data.map { it[BRIDGE_CHARGING_ONLY] == true }.distinctUntilChanged()
+    }
+
+    val bridgeDefaultPcId: Flow<String?> by lazy {
+        dataStore.data.map { it[BRIDGE_DEFAULT_PC_ID] }.distinctUntilChanged()
+    }
+
+    val bridgeRetagPolicy: Flow<String> by lazy {
+        dataStore.data.map { if (it[BRIDGE_RETAG_POLICY] == "replace") "replace" else "merge" }.distinctUntilChanged()
+    }
+
+    suspend fun setBridgeEnabled(enabled: Boolean) {
+        dataStore.edit { prefs ->
+            if (enabled) prefs[BRIDGE_ENABLED] = true else prefs.remove(BRIDGE_ENABLED)
+        }
+    }
+
+    suspend fun setBridgeWifiOnly(wifiOnly: Boolean) {
+        dataStore.edit { prefs ->
+            if (wifiOnly) prefs.remove(BRIDGE_WIFI_ONLY) else prefs[BRIDGE_WIFI_ONLY] = false
+        }
+    }
+
+    suspend fun setBridgeChargingOnly(chargingOnly: Boolean) {
+        dataStore.edit { prefs ->
+            if (chargingOnly) prefs[BRIDGE_CHARGING_ONLY] = true else prefs.remove(BRIDGE_CHARGING_ONLY)
+        }
+    }
+
+    suspend fun setBridgeDefaultPcId(pcId: String?) {
+        dataStore.edit { prefs ->
+            if (pcId.isNullOrBlank()) prefs.remove(BRIDGE_DEFAULT_PC_ID) else prefs[BRIDGE_DEFAULT_PC_ID] = pcId
+        }
+    }
+
+    suspend fun setBridgeRetagPolicy(policy: String) {
+        dataStore.edit { prefs ->
+            if (policy == "replace") prefs[BRIDGE_RETAG_POLICY] = "replace" else prefs.remove(BRIDGE_RETAG_POLICY)
+        }
+    }
+
     suspend fun currentStartTab(): String = startTab.first()
 
     suspend fun setStartTab(tab: String) {
@@ -605,6 +655,11 @@ class UserPreferences private constructor(
         private val GRID_CELL_DP = intPreferencesKey("grid_cell_dp")
         private val INDEX_COMPLETE = booleanPreferencesKey("initial_index_complete")
         private val HOME_PINS = stringPreferencesKey("home_pins")
+        private val BRIDGE_ENABLED = booleanPreferencesKey("bridge_enabled")
+        private val BRIDGE_WIFI_ONLY = booleanPreferencesKey("bridge_wifi_only")
+        private val BRIDGE_CHARGING_ONLY = booleanPreferencesKey("bridge_charging_only")
+        private val BRIDGE_DEFAULT_PC_ID = stringPreferencesKey("bridge_default_pc_id")
+        private val BRIDGE_RETAG_POLICY = stringPreferencesKey("bridge_retag_policy")
         private val SHORTCUT_KEYS = setOf(AlbumSources.ALL, AlbumSources.FAVORITES, AlbumSources.TRASH)
     }
 }

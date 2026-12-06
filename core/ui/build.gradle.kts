@@ -29,6 +29,7 @@ android {
 
 dependencies {
     api(project(":core:data"))
+    api(project(":core:bridge"))
     api(platform(libs.androidx.compose.bom))
     api(libs.androidx.compose.animation)
     api(libs.androidx.compose.foundation)

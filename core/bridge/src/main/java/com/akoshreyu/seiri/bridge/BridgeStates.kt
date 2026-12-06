@@ -1,0 +1,72 @@
+/*
+ * Copyright (C) 2026 AkoShreyu
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ */
+
+package com.akoshreyu.seiri.bridge
+
+object BridgeJobState {
+    const val PREPARING = "preparing"
+    const val UPLOADING = "uploading"
+    const val RUNNING = "running"
+    const val PAUSED = "paused"
+    const val COMPLETED = "completed"
+    const val COMPLETED_WITH_ERRORS = "completedWithErrors"
+    const val CANCELLED = "cancelled"
+    const val FAILED = "failed"
+
+    val ACTIVE_STATES = listOf(PREPARING, UPLOADING, RUNNING, PAUSED)
+    val RUNNING_STATES = listOf(PREPARING, UPLOADING, RUNNING)
+    val TERMINAL_STATES = listOf(COMPLETED, COMPLETED_WITH_ERRORS, CANCELLED, FAILED)
+}
+
+object BridgeItemState {
+    const val DECLARED = "declared"
+    const val PREPARED = "prepared"
+    const val UPLOADED = "uploaded"
+    const val QUEUED = "queued"
+    const val TAGGING = "tagging"
+    const val RESULT_READY = "result_ready"
+    const val TAGGED = "tagged"
+    const val FAILED = "failed"
+    const val SKIPPED = "skipped"
+}
+
+data class BridgeProgressUi(
+    val localJobId: String,
+    val albumName: String,
+    val pcName: String,
+    val state: String,
+    val done: Int,
+    val total: Int,
+    val waitingFor: String? = null,
+    val paused: Boolean = false,
+) {
+    val fraction: Float
+        get() = if (total > 0) (done.toFloat() / total.toFloat()).coerceIn(0f, 1f) else 0f
+}
+
+data class BridgeSelectionSummary(
+    val imageIds: List<Long>,
+    val albumPath: String,
+    val albumName: String,
+    val skippedVideos: Int,
+    val alreadyTaggedCount: Int,
+    val totalOrigBytes: Long,
+    val estimatedProxyBytes: Long,
+)
+
+data class PcLiveStatus(
+    val bridgeId: String,
+    val online: Boolean,
+    val checkedAt: Long,
+    val modelSig: String? = null,
+    val busyWith: String? = null,
+    val taggerReady: Boolean = true,
+    val revoked: Boolean = false,
+    val error: String? = null,
+)

@@ -54,6 +54,8 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.outlined.CollectionsBookmark
+import androidx.compose.material.icons.outlined.Computer
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.automirrored.outlined.LabelOff
@@ -120,6 +122,8 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.akoshreyu.seiri.albums.R
+import com.akoshreyu.seiri.bridge.BridgeController
+import com.akoshreyu.seiri.bridge.BridgeProgressUi
 import com.akoshreyu.seiri.data.Album
 import com.akoshreyu.seiri.data.AlbumSelection
 import com.akoshreyu.seiri.data.AlbumSources
@@ -135,6 +139,7 @@ import com.akoshreyu.seiri.data.UserPreferences
 import com.akoshreyu.seiri.ui.AlbumSelectionBar
 import com.akoshreyu.seiri.ui.ClearSelectionOnBack
 import com.akoshreyu.seiri.ui.FileActionHost
+import com.akoshreyu.seiri.ui.HomeProgressBar
 import com.akoshreyu.seiri.ui.LocalSeiriGraph
 import com.akoshreyu.seiri.ui.Lora
 import com.akoshreyu.seiri.ui.MediaThumbnail
@@ -151,6 +156,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -171,11 +177,14 @@ data class AlbumsHomeUiState(
     val indexStatus: IndexStatus = IndexStatus.Idle,
     val showUntaggedCounts: Boolean = false,
     val refreshing: Boolean = false,
+    val bridgeEnabled: Boolean = false,
+    val bridgeProgress: BridgeProgressUi? = null,
 )
 
 class AlbumsViewModel(
     private val repository: MediaRepository,
     private val preferences: UserPreferences,
+    private val bridge: BridgeController? = null,
 ) : ViewModel() {
     private val selectionState = MutableStateFlow(AlbumSelection())
     val selection: StateFlow<AlbumSelection> = selectionState.asStateFlow()
@@ -191,15 +200,22 @@ class AlbumsViewModel(
         repository.indexStatus,
         repository.untaggedCounts,
         repository.refreshing,
-        combine(preferences.showUntaggedCounts, preferences.hiddenShortcuts, preferences.homePins) { showUntagged, hidden, pins ->
-            Triple(showUntagged, hidden, pins)
+        combine(
+            preferences.showUntaggedCounts,
+            preferences.hiddenShortcuts,
+            preferences.homePins,
+            bridge?.bridgeEnabled ?: flowOf(false),
+            bridge?.activeProgress ?: flowOf(null),
+        ) { showUntagged, hidden, pins, bridgeEnabled, bridgeProgress ->
+            HomeExtraPrefs(showUntagged, hidden, pins, bridgeEnabled, bridgeProgress)
         },
     ) { browse, status, untagged, refreshing, prefs ->
-        val (showUntagged, hidden, storedPins) = prefs
-        mapLibrary(browse, status, untagged, hidden).copy(
-            showUntaggedCounts = showUntagged,
+        mapLibrary(browse, status, untagged, prefs.hidden).copy(
+            showUntaggedCounts = prefs.showUntagged,
             refreshing = refreshing,
-            homePins = HomePins.resolve(storedPins, browse.pinnedPaths),
+            homePins = HomePins.resolve(prefs.pins, browse.pinnedPaths),
+            bridgeEnabled = prefs.bridgeEnabled,
+            bridgeProgress = prefs.bridgeProgress,
         )
     }.stateIn(
         viewModelScope,
@@ -277,12 +293,24 @@ class AlbumsViewModel(
     }
 
     companion object {
-        fun factory(repository: MediaRepository, preferences: UserPreferences): ViewModelProvider.Factory =
+        fun factory(
+            repository: MediaRepository,
+            preferences: UserPreferences,
+            bridge: BridgeController? = null,
+        ): ViewModelProvider.Factory =
             viewModelFactory {
-                initializer { AlbumsViewModel(repository, preferences) }
+                initializer { AlbumsViewModel(repository, preferences, bridge) }
             }
     }
 }
+
+private data class HomeExtraPrefs(
+    val showUntagged: Boolean,
+    val hidden: Set<String>,
+    val pins: List<String>?,
+    val bridgeEnabled: Boolean,
+    val bridgeProgress: BridgeProgressUi?,
+)
 
 @Composable
 fun AlbumsHomeScreen(
@@ -294,10 +322,11 @@ fun AlbumsHomeScreen(
     onOpenQuery: (String) -> Unit = {},
     onSelectionActiveChange: (Boolean) -> Unit = {},
     contentBottomPadding: Dp = 0.dp,
+    onOpenTagOnPc: () -> Unit = {},
 ) {
     val graph = LocalSeiriGraph.current
     val viewModel: AlbumsViewModel = viewModel(
-        factory = AlbumsViewModel.factory(graph.repository, graph.preferences),
+        factory = AlbumsViewModel.factory(graph.repository, graph.preferences, graph.bridge),
     )
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val selection by viewModel.selection.collectAsStateWithLifecycle()
@@ -361,6 +390,7 @@ fun AlbumsHomeScreen(
         deviceAlbumsColumns = deviceAlbumsColumns,
         contentBottomPadding = contentBottomPadding,
         snackbarHostState = snackbarHostState,
+        onOpenTagOnPc = onOpenTagOnPc,
     )
 }
 
@@ -392,6 +422,7 @@ fun AlbumsHomeContent(
     contentBottomPadding: Dp = 0.dp,
     snackbarHostState: SnackbarHostState? = null,
     modifier: Modifier = Modifier,
+    onOpenTagOnPc: () -> Unit = {},
     thumbnail: @Composable (MediaItem, Modifier) -> Unit = { item, itemModifier ->
         MediaThumbnail(item, itemModifier)
     },
@@ -439,6 +470,12 @@ fun AlbumsHomeContent(
                         }
                     },
                     actions = {
+                        if (state.bridgeEnabled) {
+                            TagOnPcActionButton(
+                                progress = state.bridgeProgress,
+                                onClick = onOpenTagOnPc,
+                            )
+                        }
                         IconButton(onClick = onOpenSettings) {
                             Icon(
                                 Icons.Outlined.Settings,
@@ -458,6 +495,12 @@ fun AlbumsHomeContent(
                         )
                     },
                     actions = {
+                        if (state.bridgeEnabled) {
+                            TagOnPcActionButton(
+                                progress = state.bridgeProgress,
+                                onClick = onOpenTagOnPc,
+                            )
+                        }
                         IconButton(onClick = onOpenSettings) {
                             Icon(
                                 Icons.Outlined.Settings,
@@ -489,6 +532,7 @@ fun AlbumsHomeContent(
             } else if (showAll) {
                 Column(Modifier.fillMaxSize()) {
                     IndexProgressBar(state)
+                    TagOnPcProgressBar(state, onClick = onOpenTagOnPc)
                     LazyVerticalGrid(
                         columns = GridCells.Adaptive(148.dp),
                         modifier = Modifier.weight(1f).fillMaxWidth(),
@@ -534,6 +578,9 @@ fun AlbumsHomeContent(
                 ) {
                     item(key = "index_progress", contentType = "progress") {
                         IndexProgressBar(state)
+                    }
+                    item(key = "tag_on_pc_progress", contentType = "progress") {
+                        TagOnPcProgressBar(state, onClick = onOpenTagOnPc)
                     }
                     if (pinnedRows.isNotEmpty()) {
                         item(key = "pinned_header", contentType = "header") {
@@ -674,62 +721,72 @@ private val CoverHeight = 104.dp
 private val AlbumTextBlock = 72.dp
 
 @Composable
-private fun IndexProgressBar(state: AlbumsHomeUiState, modifier: Modifier = Modifier) {
-    val status = state.indexStatus
-    AnimatedVisibility(
-        visible = status.showLine,
-        enter = fadeIn() + expandVertically(),
-        exit = fadeOut() + shrinkVertically(),
-        modifier = modifier,
-    ) {
-        val fraction = if (status.total > 0) {
-            (status.indexed.toFloat() / status.total.toFloat()).coerceIn(0f, 1f)
-        } else {
-            0f
-        }
-        val animatedProgress by animateFloatAsState(
-            targetValue = fraction,
-            animationSpec = ProgressIndicatorDefaults.ProgressAnimationSpec,
-            label = "indexingProgress",
-        )
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 6.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = stringResource(R.string.indexing_media),
-                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
+private fun TagOnPcActionButton(
+    progress: BridgeProgressUi?,
+    onClick: () -> Unit,
+) {
+    IconButton(onClick = onClick) {
+        Box(contentAlignment = Alignment.Center) {
+            Icon(
+                imageVector = Icons.Outlined.Computer,
+                contentDescription = stringResource(UiR.string.action_tag_on_pc),
+            )
+            if (progress != null && !progress.paused) {
+                CircularProgressIndicator(
+                    modifier = Modifier
+                        .size(12.dp)
+                        .align(Alignment.BottomEnd),
+                    strokeWidth = 2.dp,
                     color = MaterialTheme.colorScheme.primary,
                 )
-                Text(
-                    text = stringResource(
-                        R.string.index_progress,
-                        FileSize.grouped(status.indexed),
-                        FileSize.grouped(status.total),
-                    ),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
             }
-            LinearProgressIndicator(
-                progress = { animatedProgress },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(6.dp)
-                    .clip(RoundedCornerShape(3.dp)),
-                color = MaterialTheme.colorScheme.primary,
-                trackColor = MaterialTheme.colorScheme.secondaryContainer,
-                strokeCap = StrokeCap.Round,
-            )
         }
     }
+}
+
+@Composable
+private fun IndexProgressBar(state: AlbumsHomeUiState, modifier: Modifier = Modifier) {
+    val status = state.indexStatus
+    val fraction = if (status.total > 0) {
+        (status.indexed.toFloat() / status.total.toFloat()).coerceIn(0f, 1f)
+    } else {
+        0f
+    }
+    HomeProgressBar(
+        label = stringResource(R.string.indexing_media),
+        countLabel = stringResource(
+            R.string.index_progress,
+            FileSize.grouped(status.indexed),
+            FileSize.grouped(status.total),
+        ),
+        fraction = fraction,
+        visible = status.showLine,
+        modifier = modifier,
+        onClick = null,
+    )
+}
+
+@Composable
+private fun TagOnPcProgressBar(
+    state: AlbumsHomeUiState,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val progress = state.bridgeProgress
+    val visible = state.bridgeEnabled && progress != null
+    val countLabel = when {
+        progress == null -> ""
+        progress.paused -> stringResource(R.string.tag_on_pc_paused_progress, progress.done, progress.total)
+        else -> stringResource(R.string.tag_on_pc_progress, progress.done, progress.total)
+    }
+    HomeProgressBar(
+        label = stringResource(R.string.tag_on_pc_progress_label),
+        countLabel = countLabel,
+        fraction = progress?.fraction ?: 0f,
+        visible = visible,
+        modifier = modifier,
+        onClick = onClick,
+    )
 }
 
 @Composable

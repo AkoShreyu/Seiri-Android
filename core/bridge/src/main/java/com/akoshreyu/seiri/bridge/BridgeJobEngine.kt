@@ -1,0 +1,761 @@
+/*
+ * Copyright (C) 2026 AkoShreyu
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ */
+
+package com.akoshreyu.seiri.bridge
+
+import android.content.Context
+import android.os.PowerManager
+import android.os.Process
+import androidx.work.WorkInfo
+import com.akoshreyu.seiri.bridge.db.BridgeDao
+import com.akoshreyu.seiri.bridge.db.BridgeJobChunkEntity
+import com.akoshreyu.seiri.bridge.db.BridgeJobEntity
+import com.akoshreyu.seiri.bridge.db.BridgeJobItemEntity
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import java.io.File
+import java.util.concurrent.atomic.AtomicInteger
+
+sealed interface EngineOutcome {
+    data class Finished(
+        val job: BridgeJobEntity,
+        val hadRetryableErrors: Boolean,
+    ) : EngineOutcome
+
+    data object PausedByUser : EngineOutcome
+    data object CancelledByUser : EngineOutcome
+    data class RetryLater(val reason: String) : EngineOutcome
+    data class Failed(val message: String) : EngineOutcome
+}
+
+data class EngineNotificationProgress(
+    val albumName: String,
+    val phaseText: String,
+    val done: Int,
+    val total: Int,
+    val waitingFor: String?,
+)
+
+/**
+ * Idempotent, persisted state machine for a single [BridgeJobEntity].
+ * Drives: prepare -> create chunk -> upload proxies (with HEAD resume & immediate delete) ->
+ * poll + incremental SidecarWriteBack + ack -> cleanup.
+ */
+@OptIn(ExperimentalCoroutinesApi::class)
+class BridgeJobEngine(
+    private val context: Context,
+    private val dao: BridgeDao,
+    private val pcRepository: PairedPcRepository,
+    private val api: BridgeApi,
+    private val writeBack: SidecarWriteBack,
+    private val cacheRootProvider: () -> File,
+    private val onRefreshAfterConflict: suspend () -> Unit = {},
+    private val onJobMessage: (String) -> Unit = {},
+    private val clock: () -> Long = System::currentTimeMillis,
+    private val pollIntervalMs: Long = DEFAULT_POLL_INTERVAL_MS,
+) {
+    private val thermalChecker: () -> Int = {
+        context.getSystemService(PowerManager::class.java)?.currentThermalStatus
+            ?: PowerManager.THERMAL_STATUS_NONE
+    }
+
+    suspend fun run(
+        localJobId: String,
+        isStopped: () -> Boolean,
+        stopReason: () -> Int,
+        onProgress: suspend (EngineNotificationProgress) -> Unit = {},
+    ): EngineOutcome {
+        var anyConflict = false
+        val jobCacheDir = File(cacheRootProvider(), "bridge/$localJobId")
+        return try {
+            val initialJob = dao.getJob(localJobId)
+                ?: return EngineOutcome.Failed("Job not found")
+
+            if (initialJob.state == BridgeJobState.CANCELLED) {
+                deleteCacheDir(jobCacheDir)
+                return EngineOutcome.CancelledByUser
+            }
+            if (initialJob.state == BridgeJobState.COMPLETED || initialJob.state == BridgeJobState.COMPLETED_WITH_ERRORS) {
+                deleteCacheDir(jobCacheDir)
+                return EngineOutcome.Finished(initialJob, dao.retryableItems(localJobId).isNotEmpty())
+            }
+
+            val endpoint = pcRepository.endpointFor(initialJob.pcId)
+                ?: run {
+                    dao.updateJobState(localJobId, BridgeJobState.FAILED, null, "PC credentials not found. Please re-pair.", clock())
+                    return EngineOutcome.Failed("PC credentials not found. Please re-pair.")
+                }
+
+            val chunks = dao.chunksForJob(localJobId)
+            if (chunks.isEmpty()) {
+                dao.refreshJobCounts(localJobId, clock())
+                val updated = dao.getJob(localJobId) ?: initialJob
+                val finalState = if (updated.failedCount > 0 || updated.skippedCount > 0) {
+                    BridgeJobState.COMPLETED_WITH_ERRORS
+                } else {
+                    BridgeJobState.COMPLETED
+                }
+                dao.updateJobState(localJobId, finalState, null, null, clock())
+                deleteCacheDir(jobCacheDir)
+                val finalJob = dao.getJob(localJobId) ?: updated
+                return EngineOutcome.Finished(finalJob, dao.retryableItems(localJobId).isNotEmpty())
+            }
+
+            // Phase 1: Prepare all DECLARED items across chunks into cacheDir/bridge/<localJobId>/
+            val prepareOutcome = prepareAllDeclared(
+                job = initialJob,
+                jobCacheDir = jobCacheDir,
+                isStopped = isStopped,
+                onProgress = onProgress,
+            )
+            if (prepareOutcome != null) return prepareOutcome
+
+            // Phase 2: Execute each chunk sequentially against the PC Bridge.
+            for (chunk in chunks) {
+                if (isStopped()) return handleStop(localJobId, stopReason())
+                checkUserInterrupt(localJobId, jobCacheDir)?.let { return it }
+
+                if (chunk.state in BridgeJobState.TERMINAL_STATES) continue
+
+                val currentJob = dao.getJob(localJobId) ?: break
+                val chunkOutcome = runChunk(
+                    job = currentJob,
+                    initialChunk = chunk,
+                    endpoint = endpoint,
+                    jobCacheDir = jobCacheDir,
+                    isStopped = isStopped,
+                    stopReason = stopReason,
+                    onProgress = onProgress,
+                    onConflict = { anyConflict = true },
+                )
+                if (chunkOutcome != null) return chunkOutcome
+            }
+
+            if (anyConflict) {
+                onRefreshAfterConflict()
+            }
+
+            deleteCacheDir(jobCacheDir)
+            dao.refreshJobCounts(localJobId, clock())
+            val finalCheck = dao.getJob(localJobId) ?: initialJob
+            val finalState = when {
+                finalCheck.state == BridgeJobState.CANCELLED -> BridgeJobState.CANCELLED
+                finalCheck.failedCount > 0 || finalCheck.skippedCount > 0 -> BridgeJobState.COMPLETED_WITH_ERRORS
+                else -> BridgeJobState.COMPLETED
+            }
+            dao.updateJobState(localJobId, finalState, null, null, clock())
+            val finishedJob = dao.getJob(localJobId) ?: finalCheck
+            val hasRetryable = dao.retryableItems(localJobId).isNotEmpty()
+            val summaryText = "${finishedJob.albumName}: ${finishedJob.taggedCount} tagged" +
+                (if (finishedJob.failedCount > 0) ", ${finishedJob.failedCount} failed" else "") +
+                (if (finishedJob.skippedCount > 0) ", ${finishedJob.skippedCount} skipped" else "")
+            onJobMessage(summaryText)
+            EngineOutcome.Finished(finishedJob, hasRetryable)
+        } catch (cancelled: CancellationException) {
+            if (isStopped()) {
+                return handleStop(localJobId, stopReason())
+            }
+            throw cancelled
+        }
+    }
+
+    private suspend fun prepareAllDeclared(
+        job: BridgeJobEntity,
+        jobCacheDir: File,
+        isStopped: () -> Boolean,
+        onProgress: suspend (EngineNotificationProgress) -> Unit,
+    ): EngineOutcome? {
+        val allItems = dao.itemsForJob(job.localJobId)
+        val declared = allItems.filter { it.state == BridgeItemState.DECLARED }
+        if (declared.isEmpty()) return null
+
+        dao.updateJobPhaseIfNotStopped(job.localJobId, BridgeJobState.PREPARING, null, null, clock())
+        val alreadyPrepared = allItems.count { it.itemKey != null }
+        val total = job.totalItems.coerceAtLeast(1)
+        val completed = AtomicInteger(alreadyPrepared)
+        val progressGate = Mutex()
+        var lastNotifiedAt = 0L
+
+        val prepareDispatcher = Dispatchers.IO.limitedParallelism(2)
+        val dbMutex = Mutex()
+
+        for (batch in declared.chunked(8)) {
+            if (isStopped()) return null
+            checkUserInterrupt(job.localJobId, jobCacheDir)?.let { return it }
+
+            // Thermal pause if device gets warm during large local PNG encoding (§8-5).
+            waitForThermalCooldown(job.localJobId, isStopped, onProgress, completed.get(), total, job.albumName)
+
+            coroutineScope {
+                batch.map { item ->
+                    async(prepareDispatcher) {
+                        if (isStopped()) return@async
+                        val prevPriority = Process.getThreadPriority(Process.myTid())
+                        Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND)
+                        try {
+                            val encoded = ProxyEncoder.encodeToCache(File(item.mediaPath), jobCacheDir)
+                            dbMutex.withLock {
+                                when (encoded) {
+                                    is ProxyEncodeResult.Encoded -> {
+                                        dao.updateItemPrepared(
+                                            id = item.id,
+                                            itemKey = encoded.itemKey,
+                                            proxyPath = encoded.proxyFile?.absolutePath,
+                                            proxyBytes = encoded.pngBytes.size.toLong(),
+                                            width = encoded.width,
+                                            height = encoded.height,
+                                            state = BridgeItemState.PREPARED,
+                                            error = null,
+                                            errorMessage = null,
+                                            retryable = false,
+                                        )
+                                    }
+                                    is ProxyEncodeResult.Unsupported -> {
+                                        dao.updateItemPrepared(
+                                            id = item.id,
+                                            itemKey = null,
+                                            proxyPath = null,
+                                            proxyBytes = 0L,
+                                            width = item.width,
+                                            height = item.height,
+                                            state = BridgeItemState.SKIPPED,
+                                            error = "unsupported",
+                                            errorMessage = encoded.reason,
+                                            retryable = false,
+                                        )
+                                    }
+                                    is ProxyEncodeResult.DecodeFailed -> {
+                                        dao.updateItemPrepared(
+                                            id = item.id,
+                                            itemKey = null,
+                                            proxyPath = null,
+                                            proxyBytes = 0L,
+                                            width = item.width,
+                                            height = item.height,
+                                            state = BridgeItemState.FAILED,
+                                            error = "decode_failed",
+                                            errorMessage = encoded.reason,
+                                            retryable = false,
+                                        )
+                                    }
+                                    ProxyEncodeResult.Missing -> {
+                                        dao.updateItemPrepared(
+                                            id = item.id,
+                                            itemKey = null,
+                                            proxyPath = null,
+                                            proxyBytes = 0L,
+                                            width = item.width,
+                                            height = item.height,
+                                            state = BridgeItemState.SKIPPED,
+                                            error = "media_missing",
+                                            errorMessage = "Original media file missing",
+                                            retryable = false,
+                                        )
+                                    }
+                                }
+                            }
+                            val count = completed.incrementAndGet()
+                            val now = clock()
+                            progressGate.withLock {
+                                if (now - lastNotifiedAt >= NOTIFY_THROTTLE_MS || count == total) {
+                                    lastNotifiedAt = now
+                                    dao.refreshJobCounts(job.localJobId, now)
+                                    onProgress(
+                                        EngineNotificationProgress(
+                                            albumName = job.albumName,
+                                            phaseText = "Preparing",
+                                            done = count,
+                                            total = total,
+                                            waitingFor = null,
+                                        ),
+                                    )
+                                }
+                            }
+                        } finally {
+                            Process.setThreadPriority(prevPriority)
+                        }
+                    }
+                }.awaitAll()
+            }
+        }
+        dao.refreshJobCounts(job.localJobId, clock())
+        return null
+    }
+
+    private suspend fun waitForThermalCooldown(
+        localJobId: String,
+        isStopped: () -> Boolean,
+        onProgress: suspend (EngineNotificationProgress) -> Unit,
+        done: Int,
+        total: Int,
+        albumName: String,
+    ) {
+        var waits = 0
+        while (!isStopped() && thermalChecker() >= PowerManager.THERMAL_STATUS_MODERATE && waits < 12) {
+            if (waits == 0) {
+                dao.updateJobState(localJobId, BridgeJobState.PREPARING, "thermal", "Cooling down device…", clock())
+                onProgress(EngineNotificationProgress(albumName, "Cooling down…", done, total, "thermal"))
+            }
+            waits++
+            delay(2_500L)
+        }
+        if (waits > 0 && !isStopped()) {
+            dao.updateJobState(localJobId, BridgeJobState.PREPARING, null, null, clock())
+        }
+    }
+
+    private suspend fun runChunk(
+        job: BridgeJobEntity,
+        initialChunk: BridgeJobChunkEntity,
+        endpoint: BridgeEndpoint,
+        jobCacheDir: File,
+        isStopped: () -> Boolean,
+        stopReason: () -> Int,
+        onProgress: suspend (EngineNotificationProgress) -> Unit,
+        onConflict: () -> Unit,
+    ): EngineOutcome? {
+        var chunk = initialChunk
+        val chunkItems = dao.itemsForChunk(job.localJobId, chunk.chunkIndex)
+        val activeChunkItems = chunkItems.filter {
+            it.state != BridgeItemState.FAILED && it.state != BridgeItemState.SKIPPED && it.state != BridgeItemState.TAGGED
+        }
+        if (activeChunkItems.isEmpty()) {
+            dao.upsertChunk(chunk.copy(state = BridgeJobState.COMPLETED_WITH_ERRORS))
+            return null
+        }
+
+        // 2a. Create server job for this chunk if not already created.
+        if (chunk.serverJobId == null) {
+            val prepared = activeChunkItems.filter { it.itemKey != null }
+            if (prepared.isEmpty()) {
+                dao.upsertChunk(chunk.copy(state = BridgeJobState.COMPLETED_WITH_ERRORS))
+                return null
+            }
+            val uniqueByKey = LinkedHashMap<String, BridgeJobItemEntity>(prepared.size)
+            for (item in prepared) {
+                val key = item.itemKey ?: continue
+                uniqueByKey.putIfAbsent(key, item)
+            }
+            val createReq = CreateJobRequest(
+                clientJobId = chunk.clientJobId,
+                source = BridgeJobSource(
+                    albumPath = job.albumPath.ifBlank { null },
+                    albumName = job.albumName.ifBlank { null },
+                ),
+                options = BridgeJobOptions(
+                    profile = "android",
+                    backup = false,
+                    policy = job.policy,
+                ),
+                items = uniqueByKey.values.map { item ->
+                    val ext = File(item.mediaPath).extension.lowercase().ifEmpty { "jpg" }
+                    BridgeCreateJobItem(
+                        itemKey = item.itemKey!!,
+                        ext = ext,
+                        origName = item.displayName,
+                        origBytes = item.origBytes,
+                        proxyBytes = item.proxyBytes,
+                        width = item.width.coerceAtLeast(1),
+                        height = item.height.coerceAtLeast(1),
+                    )
+                },
+            )
+            val created = callWithBackoff(job.localJobId, endpoint, isStopped) {
+                api.createJob(endpoint, createReq)
+            }
+            when (created) {
+                is CallOutcome.Ok -> {
+                    val res = created.value
+                    chunk = chunk.copy(
+                        serverJobId = res.jobId,
+                        state = res.state,
+                        uploadChunkBytes = res.uploadChunkBytes.coerceAtLeast(64 * 1024),
+                    )
+                    dao.upsertChunk(chunk)
+                    checkUserInterrupt(job.localJobId, jobCacheDir)?.let { interrupted ->
+                        if (interrupted == EngineOutcome.CancelledByUser) {
+                            runCatching { api.cancelJob(endpoint, res.jobId) }
+                        }
+                        return interrupted
+                    }
+                    val statusByKey = res.items.associateBy { it.itemKey }
+                    for (item in prepared) {
+                        val key = item.itemKey ?: continue
+                        when (val s = statusByKey[key]?.state) {
+                            "haveResult" -> {
+                                item.proxyPath?.let { File(it).delete() }
+                                dao.markItemUploaded(item.id, BridgeItemState.TAGGING)
+                            }
+                            "rejected" -> {
+                                item.proxyPath?.let { File(it).delete() }
+                                dao.updateItemState(
+                                    id = item.id,
+                                    state = BridgeItemState.FAILED,
+                                    error = statusByKey[key]?.error ?: "rejected",
+                                    errorMessage = "Rejected by PC Bridge",
+                                    retryable = false,
+                                )
+                            }
+                            else -> Unit
+                        }
+                    }
+                    pcRepository.updateSeen(endpoint.bridgeId, endpoint.host, endpoint.port, nowMillis = clock())
+                }
+                is CallOutcome.Abort -> return created.outcome
+            }
+        }
+
+        val serverJobId = chunk.serverJobId ?: return EngineOutcome.Failed("Missing server job ID")
+        checkUserInterrupt(job.localJobId, jobCacheDir)?.let { return it }
+
+        // 2b. Upload all PREPARED items (deduplicated per itemKey).
+        dao.updateJobPhaseIfNotStopped(job.localJobId, BridgeJobState.UPLOADING, null, null, clock())
+        val toUpload = dao.itemsForChunkInState(job.localJobId, chunk.chunkIndex, BridgeItemState.PREPARED)
+        val groupedByKey = LinkedHashMap<String, MutableList<BridgeJobItemEntity>>()
+        for (item in toUpload) {
+            val key = item.itemKey ?: continue
+            groupedByKey.getOrPut(key) { ArrayList(1) }.add(item)
+        }
+
+        var lastUploadNotify = 0L
+        for ((itemKey, group) in groupedByKey) {
+            if (isStopped()) return handleStop(job.localJobId, stopReason())
+            checkUserInterrupt(job.localJobId, jobCacheDir)?.let { return it }
+
+            val primary = group.first()
+            var proxyFile = primary.proxyPath?.let(::File)
+            if (proxyFile == null || !proxyFile.isFile) {
+                val reencoded = ProxyEncoder.encodeToCache(File(primary.mediaPath), jobCacheDir)
+                if (reencoded is ProxyEncodeResult.Encoded && reencoded.proxyFile != null) {
+                    proxyFile = reencoded.proxyFile
+                } else {
+                    for (item in group) {
+                        dao.updateItemState(item.id, BridgeItemState.FAILED, "proxy_missing", "Could not prepare proxy for upload", false)
+                    }
+                    continue
+                }
+            }
+
+            val uploadOutcome = uploadSingleProxy(
+                localJobId = job.localJobId,
+                endpoint = endpoint,
+                serverJobId = serverJobId,
+                itemKey = itemKey,
+                proxyFile = proxyFile,
+                isStopped = isStopped,
+            )
+            when (uploadOutcome) {
+                is CallOutcome.Ok -> {
+                    proxyFile.delete()
+                    for (item in group) {
+                        dao.markItemUploaded(item.id, BridgeItemState.QUEUED)
+                    }
+                    val now = clock()
+                    if (now - lastUploadNotify >= NOTIFY_THROTTLE_MS) {
+                        lastUploadNotify = now
+                        dao.refreshJobCounts(job.localJobId, now)
+                        val refreshed = dao.getJob(job.localJobId) ?: job
+                        onProgress(
+                            EngineNotificationProgress(
+                                albumName = job.albumName,
+                                phaseText = "Uploading",
+                                done = refreshed.uploadedCount,
+                                total = refreshed.totalItems,
+                                waitingFor = null,
+                            ),
+                        )
+                    }
+                }
+                is CallOutcome.Abort -> return uploadOutcome.outcome
+            }
+        }
+
+        // 2c. Poll status + incremental results until chunk is done.
+        dao.updateJobPhaseIfNotStopped(job.localJobId, BridgeJobState.RUNNING, null, null, clock())
+        var lastPollNotify = 0L
+        while (true) {
+            if (isStopped()) return handleStop(job.localJobId, stopReason())
+            checkUserInterrupt(job.localJobId, jobCacheDir)?.let { return it }
+            val freshJob = dao.getJob(job.localJobId) ?: return EngineOutcome.Failed("Job removed")
+
+            val statusCall = callWithBackoff(job.localJobId, endpoint, isStopped) {
+                api.getJobStatus(endpoint, serverJobId)
+            }
+            val status = when (statusCall) {
+                is CallOutcome.Ok -> statusCall.value
+                is CallOutcome.Abort -> return statusCall.outcome
+            }
+
+            val modelSig = status.modelSig
+            if (!modelSig.isNullOrBlank() && modelSig != freshJob.modelSig) {
+                dao.updateJobModelSig(job.localJobId, modelSig, clock())
+                pcRepository.updateSeen(endpoint.bridgeId, endpoint.host, endpoint.port, modelSig, clock())
+            }
+            dao.updateJobPhaseIfNotStopped(job.localJobId, BridgeJobState.RUNNING, status.queue.waitingFor, status.message, clock())
+
+            // Pull all available results incrementally.
+            var fetchedAnyResult = false
+            do {
+                val resultsCall = callWithBackoff(job.localJobId, endpoint, isStopped) {
+                    api.getResults(endpoint, serverJobId, afterSeq = chunk.ackedSeq, limit = 500)
+                }
+                val page = when (resultsCall) {
+                    is CallOutcome.Ok -> resultsCall.value
+                    is CallOutcome.Abort -> return resultsCall.outcome
+                }
+
+                if (page.results.isNotEmpty()) {
+                    fetchedAnyResult = true
+                    val wb = writeBack.applyResults(job.localJobId, chunk.chunkIndex, job.policy, page.results)
+                    if (wb.hadConflict) onConflict()
+
+                    val highestSeq = maxOf(chunk.ackedSeq, page.results.maxOf { it.seq })
+                    if (highestSeq > chunk.ackedSeq) {
+                        val ackCall = callWithBackoff(job.localJobId, endpoint, isStopped) {
+                            api.ackResults(endpoint, serverJobId, highestSeq)
+                        }
+                        if (ackCall is CallOutcome.Abort) return ackCall.outcome
+                        chunk = chunk.copy(ackedSeq = highestSeq, lastSeq = maxOf(page.lastSeq, highestSeq))
+                        dao.upsertChunk(chunk)
+                    }
+                    dao.refreshJobCounts(job.localJobId, clock())
+                } else {
+                    chunk = chunk.copy(lastSeq = maxOf(chunk.lastSeq, page.lastSeq))
+                }
+
+                val chunkDoneOnServer = status.state in BridgeJobState.TERMINAL_STATES || status.state == "expired"
+                val morePages = page.results.size >= 500 && page.lastSeq > chunk.ackedSeq
+                if (!morePages && chunkDoneOnServer && (page.done || page.lastSeq <= chunk.ackedSeq)) {
+                    chunk = chunk.copy(
+                        state = status.state,
+                        waitingFor = status.queue.waitingFor,
+                        modelSig = status.modelSig ?: chunk.modelSig,
+                        message = status.message,
+                    )
+                    dao.upsertChunk(chunk)
+                    return null
+                }
+            } while (pageHasMore(fetchedAnyResult, status.lastSeq, chunk.ackedSeq))
+
+            val now = clock()
+            if (now - lastPollNotify >= NOTIFY_THROTTLE_MS || status.queue.waitingFor != null) {
+                lastPollNotify = now
+                val countsJob = dao.getJob(job.localJobId) ?: freshJob
+                onProgress(
+                    EngineNotificationProgress(
+                        albumName = job.albumName,
+                        phaseText = "Tagging",
+                        done = countsJob.taggedCount + countsJob.failedCount + countsJob.skippedCount,
+                        total = countsJob.totalItems,
+                        waitingFor = status.queue.waitingFor,
+                    ),
+                )
+            }
+
+            if (status.state in BridgeJobState.TERMINAL_STATES || status.state == "expired") {
+                chunk = chunk.copy(
+                    state = status.state,
+                    waitingFor = null,
+                    modelSig = status.modelSig ?: chunk.modelSig,
+                    message = status.message,
+                )
+                dao.upsertChunk(chunk)
+                if (status.state == BridgeJobState.FAILED) {
+                    val errMsg = status.message ?: "PC job failed"
+                    dao.updateJobState(job.localJobId, BridgeJobState.FAILED, null, errMsg, clock())
+                    return EngineOutcome.Failed(errMsg)
+                }
+                return null
+            }
+
+            val delayMs = if (status.queue.waitingFor != null) 3_000L else pollIntervalMs
+            delay(delayMs)
+        }
+    }
+
+    private fun pageHasMore(fetched: Boolean, serverLastSeq: Int, ackedSeq: Int): Boolean =
+        fetched && serverLastSeq > ackedSeq
+
+    private suspend fun uploadSingleProxy(
+        localJobId: String,
+        endpoint: BridgeEndpoint,
+        serverJobId: String,
+        itemKey: String,
+        proxyFile: File,
+        isStopped: () -> Boolean,
+    ): CallOutcome<Unit> {
+        var offset = when (
+            val head = callWithBackoff(localJobId, endpoint, isStopped) {
+                api.headProxyOffset(endpoint, serverJobId, itemKey)
+            }
+        ) {
+            is CallOutcome.Ok -> head.value
+            is CallOutcome.Abort -> return head
+        }
+
+        var attempts = 0
+        while (attempts < 4) {
+            attempts++
+            val put = callWithBackoff(localJobId, endpoint, isStopped) {
+                api.putProxy(endpoint, serverJobId, itemKey, offset, proxyFile)
+            }
+            when (put) {
+                is CallOutcome.Ok -> when (val res = put.value) {
+                    is PutProxyResult.Ok -> {
+                        if (res.response.complete) return CallOutcome.Ok(Unit)
+                        offset = res.response.offset
+                    }
+                    is PutProxyResult.OffsetMismatch -> {
+                        offset = res.currentOffset
+                    }
+                }
+                is CallOutcome.Abort -> return put
+            }
+        }
+        return CallOutcome.Ok(Unit)
+    }
+
+    private sealed interface CallOutcome<out T> {
+        data class Ok<T>(val value: T) : CallOutcome<T>
+        data class Abort(val outcome: EngineOutcome) : CallOutcome<Nothing>
+    }
+
+    private suspend fun <T> callWithBackoff(
+        localJobId: String,
+        endpoint: BridgeEndpoint,
+        isStopped: () -> Boolean,
+        block: suspend () -> BridgeApiResult<T>,
+    ): CallOutcome<T> {
+        var backoffMs = 1_500L
+        for (attempt in 0..2) {
+            if (isStopped()) return CallOutcome.Abort(EngineOutcome.RetryLater("Stopped"))
+            when (val res = block()) {
+                is BridgeApiResult.Success -> return CallOutcome.Ok(res.value)
+                is BridgeApiResult.PinMismatch -> {
+                    val msg = "PC TLS certificate changed (${res.expectedShort} -> ${res.actualShort}). Re-pair this PC."
+                    dao.updateJobState(localJobId, BridgeJobState.PAUSED, "pin_mismatch", msg, clock())
+                    return CallOutcome.Abort(EngineOutcome.Failed(msg))
+                }
+                is BridgeApiResult.ProtocolIncompatible -> {
+                    dao.updateJobState(localJobId, BridgeJobState.FAILED, null, res.message, clock())
+                    return CallOutcome.Abort(EngineOutcome.Failed(res.message))
+                }
+                is BridgeApiResult.HttpError -> {
+                    when {
+                        res.code == "device_revoked" -> {
+                            pcRepository.markRevoked(endpoint.bridgeId)
+                            val msg = "This PC removed this phone. Re-pair in Settings."
+                            dao.updateJobState(localJobId, BridgeJobState.FAILED, null, msg, clock())
+                            return CallOutcome.Abort(EngineOutcome.Failed(msg))
+                        }
+                        res.status == 429 || res.code == "busy" || res.code == "too_many_jobs" -> {
+                            val waitMs = ((res.retryAfterSec ?: 5).coerceIn(1, 30) * 1_000L)
+                            delay(waitMs)
+                        }
+                        res.code == "disk_full" -> {
+                            val msg = "Not enough disk space on PC spool."
+                            dao.updateJobState(localJobId, BridgeJobState.PAUSED, "disk_full", msg, clock())
+                            return CallOutcome.Abort(EngineOutcome.RetryLater(msg))
+                        }
+                        res.code == "model_missing" -> {
+                            val msg = "No tagging model enabled/installed on PC Seiri."
+                            dao.updateJobState(localJobId, BridgeJobState.PAUSED, "model", msg, clock())
+                            return CallOutcome.Abort(EngineOutcome.RetryLater(msg))
+                        }
+                        res.status in 500..599 && attempt < 2 -> {
+                            delay(backoffMs)
+                            backoffMs = (backoffMs * 2).coerceAtMost(10_000L)
+                        }
+                        else -> {
+                            val msg = res.message.ifBlank { "Bridge error (${res.code})" }
+                            dao.updateJobState(localJobId, BridgeJobState.FAILED, null, msg, clock())
+                            return CallOutcome.Abort(EngineOutcome.Failed(msg))
+                        }
+                    }
+                }
+                is BridgeApiResult.NetworkError -> {
+                    if (attempt < 2) {
+                        delay(backoffMs)
+                        backoffMs = (backoffMs * 2).coerceAtMost(10_000L)
+                    } else {
+                        val msg = "PC not reachable"
+                        dao.updateJobState(localJobId, BridgeJobState.PAUSED, "offline", msg, clock())
+                        return CallOutcome.Abort(EngineOutcome.RetryLater(msg))
+                    }
+                }
+            }
+        }
+        dao.updateJobState(localJobId, BridgeJobState.PAUSED, "offline", "PC not reachable", clock())
+        return CallOutcome.Abort(EngineOutcome.RetryLater("PC not reachable"))
+    }
+
+    private suspend fun handleStop(localJobId: String, reason: Int): EngineOutcome {
+        val current = dao.getJob(localJobId) ?: return EngineOutcome.CancelledByUser
+        if (current.state == BridgeJobState.CANCELLED) return EngineOutcome.CancelledByUser
+        if (current.state == BridgeJobState.PAUSED) return EngineOutcome.PausedByUser
+
+        return when (reason) {
+            WorkInfo.STOP_REASON_CANCELLED_BY_APP,
+            WorkInfo.STOP_REASON_USER -> {
+                dao.updateJobState(localJobId, BridgeJobState.PAUSED, null, "Paused", clock())
+                EngineOutcome.PausedByUser
+            }
+            WorkInfo.STOP_REASON_FOREGROUND_SERVICE_TIMEOUT,
+            WorkInfo.STOP_REASON_TIMEOUT,
+            WorkInfo.STOP_REASON_PREEMPT,
+            WorkInfo.STOP_REASON_CONSTRAINT_CONNECTIVITY,
+            WorkInfo.STOP_REASON_CONSTRAINT_CHARGING,
+            WorkInfo.STOP_REASON_CONSTRAINT_BATTERY_NOT_LOW,
+            WorkInfo.STOP_REASON_CONSTRAINT_DEVICE_IDLE,
+            WorkInfo.STOP_REASON_CONSTRAINT_STORAGE_NOT_LOW,
+            WorkInfo.STOP_REASON_QUOTA,
+            WorkInfo.STOP_REASON_BACKGROUND_RESTRICTION,
+            WorkInfo.STOP_REASON_APP_STANDBY,
+            WorkInfo.STOP_REASON_SYSTEM_PROCESSING,
+            WorkInfo.STOP_REASON_ESTIMATED_APP_LAUNCH_TIME_CHANGED -> {
+                dao.incrementWorkerRestarts(localJobId, clock())
+                EngineOutcome.RetryLater("Stopped by system (reason=$reason)")
+            }
+            else -> {
+                dao.incrementWorkerRestarts(localJobId, clock())
+                EngineOutcome.RetryLater("Worker stopped (reason=$reason)")
+            }
+        }
+    }
+
+    private suspend fun checkUserInterrupt(localJobId: String, jobCacheDir: File): EngineOutcome? {
+        val snap = dao.getJob(localJobId) ?: return EngineOutcome.Failed("Job removed")
+        return when {
+            snap.state == BridgeJobState.CANCELLED -> {
+                deleteCacheDir(jobCacheDir)
+                EngineOutcome.CancelledByUser
+            }
+            snap.state == BridgeJobState.PAUSED && snap.waitingFor == null -> EngineOutcome.PausedByUser
+            else -> null
+        }
+    }
+
+    private fun deleteCacheDir(dir: File) {
+        runCatching {
+            if (dir.exists()) dir.deleteRecursively()
+        }
+    }
+
+    companion object {
+        private const val DEFAULT_POLL_INTERVAL_MS = 2_000L
+        private const val NOTIFY_THROTTLE_MS = 600L
+    }
+}

@@ -6,6 +6,7 @@ include(
     ":core:model",
     ":core:tags",
     ":core:data",
+    ":core:bridge",
     ":core:ui",
     ":feature:albums",
     ":feature:album",

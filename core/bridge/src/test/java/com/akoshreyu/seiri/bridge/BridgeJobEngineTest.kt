@@ -1,0 +1,444 @@
+/*
+ * Copyright (C) 2026 AkoShreyu
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ */
+
+package com.akoshreyu.seiri.bridge
+
+import android.app.Application
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import androidx.room.Room
+import androidx.test.core.app.ApplicationProvider
+import androidx.work.WorkInfo
+import com.akoshreyu.seiri.bridge.db.BridgeDatabase
+import com.akoshreyu.seiri.data.FileSidecarStore
+import com.akoshreyu.seiri.data.FolderSync
+import com.akoshreyu.seiri.data.LibraryIndexer
+import com.akoshreyu.seiri.data.MediaItem
+import com.akoshreyu.seiri.data.MediaRepository
+import com.akoshreyu.seiri.data.ScannedMedia
+import com.akoshreyu.seiri.data.UserPreferences
+import com.akoshreyu.seiri.data.db.SeiriDatabase
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import java.io.File
+import java.io.FileOutputStream
+import java.nio.file.Files
+
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [35], application = Application::class)
+class BridgeJobEngineTest {
+    private lateinit var tempRoot: File
+    private lateinit var context: Application
+    private lateinit var indexDb: SeiriDatabase
+    private lateinit var bridgeDb: BridgeDatabase
+    private lateinit var preferences: UserPreferences
+    private lateinit var repository: MediaRepository
+    private lateinit var pcRepository: PairedPcRepository
+    private lateinit var planner: BridgeJobPlanner
+    private lateinit var writeBack: SidecarWriteBack
+    private lateinit var fakeApi: FakeBridgeApi
+
+    private val plainCipher = object : TokenCipher {
+        override fun encrypt(plainText: String) = EncryptedSecret(plainText, "iv")
+        override fun decrypt(ciphertextBase64: String, ivBase64: String) = ciphertextBase64
+    }
+
+    @Before
+    fun setUp() = runBlocking {
+        tempRoot = Files.createTempDirectory("seiri-engine-test").toFile()
+        context = ApplicationProvider.getApplicationContext()
+        val prefsFile = File(tempRoot, "prefs.preferences_pb")
+        preferences = UserPreferences(
+            PreferenceDataStoreFactory.create(scope = CoroutineScope(Dispatchers.Unconfined)) { prefsFile },
+        )
+        indexDb = Room.inMemoryDatabaseBuilder(context, SeiriDatabase::class.java).allowMainThreadQueries().build()
+        bridgeDb = Room.inMemoryDatabaseBuilder(context, BridgeDatabase::class.java).allowMainThreadQueries().build()
+        repository = MediaRepository(context, preferences, indexDb)
+        pcRepository = PairedPcRepository(bridgeDb.bridge(), preferences, plainCipher)
+        pcRepository.savePaired(
+            pairResponse = PairResponse(
+                deviceId = "dev-1",
+                token = "tok-1",
+                bridgeId = "bridge-1",
+                bridgeName = "Test-PC",
+                protocol = BridgeProtocolRange(1, 1),
+                serverProof = "srv",
+            ),
+            spkiSha256Hex = "a".repeat(64),
+            host = "192.168.1.50",
+            port = 47821,
+        )
+        planner = BridgeJobPlanner(
+            dao = bridgeDb.bridge(),
+            sidecars = FileSidecarStore,
+            cacheDirProvider = { File(tempRoot, "cache").apply { mkdirs() } },
+            minFreeCacheBytes = 1L,
+        )
+        writeBack = SidecarWriteBack(bridgeDb.bridge(), RepositorySidecarWriteTarget(repository), FileSidecarStore)
+        fakeApi = FakeBridgeApi()
+    }
+
+    @After
+    fun tearDown() {
+        bridgeDb.close()
+        indexDb.close()
+        tempRoot.deleteRecursively()
+    }
+
+    @Test
+    fun endToEndJobHandlesNeedUploadHaveResult409ResumeAndAck() = runBlocking {
+        val album = File(tempRoot, "Pictures/Art").apply { mkdirs() }
+        val img1 = createPng(File(album, "one.png"), Color.RED)
+        val img2 = createPng(File(album, "two.png"), Color.BLUE)
+        val img3 = createPng(File(album, "three.png"), Color.GREEN)
+
+        LibraryIndexer(indexDb, FileSidecarStore).index(
+            listOf(scanned(1, img1), scanned(2, img2), scanned(3, img3)),
+            FolderSync(emptySet(), emptyList()),
+        )
+
+        val pc = pcRepository.defaultOrFirst()!!
+        val planned = planner.planJob(
+            items = listOf(media(1, img1), media(2, img2), media(3, img3)),
+            pc = pc,
+            albumPath = album.absolutePath,
+            albumName = "Art",
+            policy = BridgePolicy.MERGE,
+            wifiOnly = true,
+            chargingOnly = false,
+        ) as PlanJobResult.Planned
+
+        val key2 = (ProxyEncoder.encodeToBytes(img2) as ProxyEncodeResult.Encoded).itemKey
+        val key3 = (ProxyEncoder.encodeToBytes(img3) as ProxyEncodeResult.Encoded).itemKey
+        fakeApi.cachedKeys += key2
+        fakeApi.rejectedKeys[key3] = "unsupported_type"
+        fakeApi.forceOffsetConflictOnce = true
+
+        val engine = BridgeJobEngine(
+            context = context,
+            dao = bridgeDb.bridge(),
+            pcRepository = pcRepository,
+            api = fakeApi,
+            writeBack = writeBack,
+            cacheRootProvider = { File(tempRoot, "cache") },
+            pollIntervalMs = 10L,
+        )
+
+        val outcome = engine.run(
+            localJobId = planned.job.localJobId,
+            isStopped = { false },
+            stopReason = { WorkInfo.STOP_REASON_NOT_STOPPED },
+        ) as EngineOutcome.Finished
+
+        assertEquals(BridgeJobState.COMPLETED_WITH_ERRORS, outcome.job.state)
+        val finalItems = bridgeDb.bridge().itemsForJob(planned.job.localJobId)
+        assertEquals("Unexpected taggedCount; items=$finalItems", 2, outcome.job.taggedCount)
+        assertEquals(1, outcome.job.failedCount)
+        assertTrue(fakeApi.ackedUpToSeq >= 2)
+        assertTrue(FileSidecarStore.stat(img1.absolutePath).exists)
+        assertTrue(FileSidecarStore.stat(img2.absolutePath).exists)
+        assertFalse(FileSidecarStore.stat(img3.absolutePath).exists)
+        // Local proxy cache cleaned after upload & finish.
+        assertFalse(File(tempRoot, "cache/bridge/${planned.job.localJobId}").exists())
+    }
+
+    @Test
+    fun offlineNetworkErrorPausesAndRetriesWithoutMarkingItemsFailed() = runBlocking {
+        val album = File(tempRoot, "Pictures/Net").apply { mkdirs() }
+        val img = createPng(File(album, "one.png"), Color.CYAN)
+        LibraryIndexer(indexDb, FileSidecarStore).index(listOf(scanned(1, img)), FolderSync(emptySet(), emptyList()))
+        val pc = pcRepository.defaultOrFirst()!!
+        val planned = planner.planJob(
+            items = listOf(media(1, img)),
+            pc = pc,
+            albumPath = album.absolutePath,
+            albumName = "Net",
+            policy = BridgePolicy.MERGE,
+            wifiOnly = true,
+            chargingOnly = false,
+        ) as PlanJobResult.Planned
+
+        fakeApi.failWithNetworkError = true
+        val engine = BridgeJobEngine(
+            context = context,
+            dao = bridgeDb.bridge(),
+            pcRepository = pcRepository,
+            api = fakeApi,
+            writeBack = writeBack,
+            cacheRootProvider = { File(tempRoot, "cache") },
+            pollIntervalMs = 10L,
+        )
+        val outcome = engine.run(planned.job.localJobId, { false }, { WorkInfo.STOP_REASON_NOT_STOPPED })
+        assertTrue(outcome is EngineOutcome.RetryLater)
+        val savedJob = bridgeDb.bridge().getJob(planned.job.localJobId)!!
+        assertEquals(BridgeJobState.PAUSED, savedJob.state)
+        assertEquals("offline", savedJob.waitingFor)
+        assertEquals(0, savedJob.failedCount)
+    }
+
+    @Test
+    fun deviceRevokedMarksPcRevokedAndFailsJob() = runBlocking {
+        val album = File(tempRoot, "Pictures/Rev").apply { mkdirs() }
+        val img = createPng(File(album, "one.png"), Color.YELLOW)
+        LibraryIndexer(indexDb, FileSidecarStore).index(listOf(scanned(1, img)), FolderSync(emptySet(), emptyList()))
+        val pc = pcRepository.defaultOrFirst()!!
+        val planned = planner.planJob(
+            items = listOf(media(1, img)),
+            pc = pc,
+            albumPath = album.absolutePath,
+            albumName = "Rev",
+            policy = BridgePolicy.MERGE,
+            wifiOnly = true,
+            chargingOnly = false,
+        ) as PlanJobResult.Planned
+
+        fakeApi.failWithRevoked = true
+        val engine = BridgeJobEngine(
+            context = context,
+            dao = bridgeDb.bridge(),
+            pcRepository = pcRepository,
+            api = fakeApi,
+            writeBack = writeBack,
+            cacheRootProvider = { File(tempRoot, "cache") },
+            pollIntervalMs = 10L,
+        )
+        val outcome = engine.run(planned.job.localJobId, { false }, { WorkInfo.STOP_REASON_NOT_STOPPED })
+        assertTrue(outcome is EngineOutcome.Failed)
+        assertTrue(pcRepository.get(pc.bridgeId)!!.revoked)
+    }
+
+    @Test
+    fun fgsTimeoutIncrementsRestartsAndRetriesCleanly() = runBlocking {
+        val album = File(tempRoot, "Pictures/Fgs").apply { mkdirs() }
+        val img = createPng(File(album, "one.png"), Color.MAGENTA)
+        LibraryIndexer(indexDb, FileSidecarStore).index(listOf(scanned(1, img)), FolderSync(emptySet(), emptyList()))
+        val pc = pcRepository.defaultOrFirst()!!
+        val planned = planner.planJob(
+            items = listOf(media(1, img)),
+            pc = pc,
+            albumPath = album.absolutePath,
+            albumName = "Fgs",
+            policy = BridgePolicy.MERGE,
+            wifiOnly = true,
+            chargingOnly = false,
+        ) as PlanJobResult.Planned
+
+        val engine = BridgeJobEngine(
+            context = context,
+            dao = bridgeDb.bridge(),
+            pcRepository = pcRepository,
+            api = fakeApi,
+            writeBack = writeBack,
+            cacheRootProvider = { File(tempRoot, "cache") },
+            pollIntervalMs = 10L,
+        )
+        val outcome = engine.run(
+            localJobId = planned.job.localJobId,
+            isStopped = { true },
+            stopReason = { WorkInfo.STOP_REASON_FOREGROUND_SERVICE_TIMEOUT },
+        )
+        assertTrue(outcome is EngineOutcome.RetryLater)
+        assertEquals(1, bridgeDb.bridge().getJob(planned.job.localJobId)!!.workerRestarts)
+    }
+
+    @Test
+    fun pauseMidJobReturnsPausedAndLeavesRemainingItemsClean() = runBlocking {
+        val album = File(tempRoot, "Pictures/Pause").apply { mkdirs() }
+        val img = createPng(File(album, "one.png"), Color.RED)
+        LibraryIndexer(indexDb, FileSidecarStore).index(listOf(scanned(1, img)), FolderSync(emptySet(), emptyList()))
+        val pc = pcRepository.defaultOrFirst()!!
+        val planned = planner.planJob(
+            items = listOf(media(1, img)),
+            pc = pc,
+            albumPath = album.absolutePath,
+            albumName = "Pause",
+            policy = BridgePolicy.MERGE,
+            wifiOnly = true,
+            chargingOnly = false,
+        ) as PlanJobResult.Planned
+
+        fakeApi.onCreateJob = {
+            bridgeDb.bridge().updateJobState(planned.job.localJobId, BridgeJobState.PAUSED, null, "Paused", 2000L)
+        }
+        val engine = BridgeJobEngine(
+            context = context,
+            dao = bridgeDb.bridge(),
+            pcRepository = pcRepository,
+            api = fakeApi,
+            writeBack = writeBack,
+            cacheRootProvider = { File(tempRoot, "cache") },
+            pollIntervalMs = 10L,
+        )
+        val outcome = engine.run(planned.job.localJobId, { false }, { WorkInfo.STOP_REASON_NOT_STOPPED })
+        assertEquals(EngineOutcome.PausedByUser, outcome)
+        val saved = bridgeDb.bridge().getJob(planned.job.localJobId)!!
+        assertEquals(BridgeJobState.PAUSED, saved.state)
+        assertEquals(0, saved.failedCount)
+    }
+
+    @Test
+    fun cancelMidJobCleansCacheAndReturnsCancelled() = runBlocking {
+        val album = File(tempRoot, "Pictures/Cancel").apply { mkdirs() }
+        val img = createPng(File(album, "one.png"), Color.BLUE)
+        LibraryIndexer(indexDb, FileSidecarStore).index(listOf(scanned(1, img)), FolderSync(emptySet(), emptyList()))
+        val pc = pcRepository.defaultOrFirst()!!
+        val planned = planner.planJob(
+            items = listOf(media(1, img)),
+            pc = pc,
+            albumPath = album.absolutePath,
+            albumName = "Cancel",
+            policy = BridgePolicy.MERGE,
+            wifiOnly = true,
+            chargingOnly = false,
+        ) as PlanJobResult.Planned
+
+        fakeApi.onCreateJob = {
+            bridgeDb.bridge().updateJobState(planned.job.localJobId, BridgeJobState.CANCELLED, null, null, 2000L)
+        }
+        val cacheRoot = File(tempRoot, "cache")
+        val engine = BridgeJobEngine(
+            context = context,
+            dao = bridgeDb.bridge(),
+            pcRepository = pcRepository,
+            api = fakeApi,
+            writeBack = writeBack,
+            cacheRootProvider = { cacheRoot },
+            pollIntervalMs = 10L,
+        )
+        val outcome = engine.run(planned.job.localJobId, { false }, { WorkInfo.STOP_REASON_NOT_STOPPED })
+        assertEquals(EngineOutcome.CancelledByUser, outcome)
+        assertFalse(File(cacheRoot, "bridge/${planned.job.localJobId}").exists())
+    }
+
+    private fun createPng(file: File, color: Int): File {
+        val bmp = Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888)
+        Canvas(bmp).drawColor(color)
+        FileOutputStream(file).use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        bmp.recycle()
+        return file
+    }
+
+    private fun scanned(id: Long, file: File) = ScannedMedia(
+        id = id, path = file.absolutePath, displayName = file.name, mimeType = "image/png",
+        sizeBytes = file.length(), width = 64, height = 64,
+        dateTakenMillis = id * 1000L, dateModifiedMillis = file.lastModified(),
+        durationMillis = 0L, isFavorite = false, isTrashed = false,
+    )
+
+    private fun media(id: Long, file: File) = MediaItem(
+        id = id, path = file.absolutePath, displayName = file.name, mimeType = "image/png",
+        dateTakenMillis = id * 1000L, dateModifiedMillis = file.lastModified(),
+        durationMillis = 0L, isFavorite = false, isTrashed = false,
+        contentUri = "content://media/external/file/$id", sizeBytes = file.length(),
+    )
+
+    private class FakeBridgeApi : BridgeApi {
+        val cachedKeys = HashSet<String>()
+        val rejectedKeys = HashMap<String, String>()
+        var forceOffsetConflictOnce = false
+        var failWithNetworkError = false
+        var failWithRevoked = false
+        var ackedUpToSeq = 0
+        var onCreateJob: (suspend () -> Unit)? = null
+
+        private val uploadedKeys = HashSet<String>()
+        private val jobResults = ArrayList<BridgeTagResult>()
+        private var seqCounter = 0
+
+        override suspend fun fetchInfo(host: String, port: Int, spkiPinHex: String?, deviceId: String?, token: String?) =
+            BridgeApiResult.Success(BridgeInfoResponse("bridge-1", "Test-PC", BridgeProtocolRange(1, 1), false))
+
+        override suspend fun probeAndPair(host: String, port: Int, deviceName: String, appVersion: String, sixDigitCode: String) =
+            error("unused")
+
+        override suspend fun unpair(endpoint: BridgeEndpoint) = BridgeApiResult.Success(Unit)
+
+        override suspend fun createJob(endpoint: BridgeEndpoint, request: CreateJobRequest): BridgeApiResult<CreateJobResponse> {
+            if (failWithNetworkError) return BridgeApiResult.NetworkError("Offline")
+            if (failWithRevoked) return BridgeApiResult.HttpError(401, "device_revoked", "Revoked")
+            onCreateJob?.invoke()
+
+            val statuses = request.items.map { item ->
+                when {
+                    item.itemKey in rejectedKeys -> CreatedItemStatus(item.itemKey, "rejected", rejectedKeys[item.itemKey])
+                    item.itemKey in cachedKeys -> {
+                        seqCounter++
+                        jobResults += BridgeTagResult(seqCounter, item.itemKey, "tagged", "rating: general\ncached_tag\n", 2, "general", "m1")
+                        CreatedItemStatus(item.itemKey, "haveResult")
+                    }
+                    else -> CreatedItemStatus(item.itemKey, "needUpload")
+                }
+            }
+            return BridgeApiResult.Success(CreateJobResponse("srv-job-1", "uploading", 1_048_576, statuses))
+        }
+
+        override suspend fun getJobStatus(endpoint: BridgeEndpoint, serverJobId: String): BridgeApiResult<JobStatusResponse> {
+            if (failWithNetworkError) return BridgeApiResult.NetworkError("Offline")
+            return BridgeApiResult.Success(
+                JobStatusResponse(
+                    jobId = serverJobId,
+                    state = "completed",
+                    counts = BridgeJobCounts(jobResults.size, uploadedKeys.size, jobResults.size, 0, 0),
+                    lastSeq = seqCounter,
+                    modelSig = "wd-eva02@1234",
+                ),
+            )
+        }
+
+        override suspend fun headProxyOffset(endpoint: BridgeEndpoint, serverJobId: String, itemKey: String) =
+            if (failWithNetworkError) BridgeApiResult.NetworkError("Offline") else BridgeApiResult.Success(0L)
+
+        override suspend fun putProxy(
+            endpoint: BridgeEndpoint,
+            serverJobId: String,
+            itemKey: String,
+            offset: Long,
+            proxyFile: File,
+        ): BridgeApiResult<PutProxyResult> {
+            if (failWithNetworkError) return BridgeApiResult.NetworkError("Offline")
+            if (forceOffsetConflictOnce) {
+                forceOffsetConflictOnce = false
+                return BridgeApiResult.Success(PutProxyResult.OffsetMismatch(0L))
+            }
+            uploadedKeys += itemKey
+            seqCounter++
+            jobResults += BridgeTagResult(seqCounter, itemKey, "tagged", "rating: general\n1girl, solo\n", 3, "general", "wd-eva02@1234")
+            return BridgeApiResult.Success(PutProxyResult.Ok(PutChunkResponse(proxyFile.length(), complete = true)))
+        }
+
+        override suspend fun getResults(endpoint: BridgeEndpoint, serverJobId: String, afterSeq: Int, limit: Int): BridgeApiResult<ResultsResponse> {
+            if (failWithNetworkError) return BridgeApiResult.NetworkError("Offline")
+            val filtered = jobResults.filter { it.seq > afterSeq }.take(limit)
+            return BridgeApiResult.Success(ResultsResponse(lastSeq = seqCounter, done = true, results = filtered))
+        }
+
+        override suspend fun ackResults(endpoint: BridgeEndpoint, serverJobId: String, upToSeq: Int): BridgeApiResult<Unit> {
+            ackedUpToSeq = maxOf(ackedUpToSeq, upToSeq)
+            return BridgeApiResult.Success(Unit)
+        }
+
+        override suspend fun cancelJob(endpoint: BridgeEndpoint, serverJobId: String) = BridgeApiResult.Success(Unit)
+
+        override suspend fun deleteJob(endpoint: BridgeEndpoint, serverJobId: String) = BridgeApiResult.Success(Unit)
+    }
+}

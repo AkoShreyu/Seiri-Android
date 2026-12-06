@@ -397,6 +397,15 @@ class SearchViewModel(
 
     fun shareSelection() = actions.share(selectionState.value.ids)
 
+    fun requestTagOnPc() {
+        val ids = selectionState.value.ids
+        if (ids.isEmpty()) return
+        val currentScope = scope.value
+        val albumPath = (currentScope as? SearchScope.Folder)?.path.orEmpty()
+        val albumName = if (albumPath.isNotEmpty()) albumPath.substringAfterLast('/') else "Search selection"
+        actions.requestTagOnPc(ids, albumPath, albumName)
+    }
+
     fun onLaunchFinished(ok: Boolean) = actions.onLaunchFinished(ok)
 
     fun suggestForSheet(draft: String) {

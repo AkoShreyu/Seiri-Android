@@ -25,6 +25,7 @@ import androidx.compose.material.icons.filled.RestoreFromTrash
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.Wallpaper
+import androidx.compose.material.icons.outlined.Computer
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -67,6 +68,7 @@ fun SelectionBar(
     onShare: () -> Unit = {},
     inTrash: Boolean = false,
     onSetBackdrop: (() -> Unit)? = null,
+    onTagOnPc: (() -> Unit)? = null,
 ) {
     var menuOpen by remember { mutableStateOf(false) }
     TopAppBar(
@@ -122,6 +124,16 @@ fun SelectionBar(
                             onSelectUntagged()
                         },
                     )
+                    if (onTagOnPc != null) {
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.action_tag_on_pc)) },
+                            leadingIcon = { Icon(Icons.Outlined.Computer, null) },
+                            onClick = {
+                                menuOpen = false
+                                onTagOnPc()
+                            },
+                        )
+                    }
                     DropdownMenuItem(
                         text = { Text(stringResource(R.string.action_move)) },
                         leadingIcon = { Icon(Icons.AutoMirrored.Filled.DriveFileMove, null) },

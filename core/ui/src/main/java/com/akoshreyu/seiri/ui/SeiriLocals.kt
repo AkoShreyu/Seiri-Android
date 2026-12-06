@@ -10,12 +10,14 @@
 package com.akoshreyu.seiri.ui
 
 import androidx.compose.runtime.staticCompositionLocalOf
+import com.akoshreyu.seiri.bridge.BridgeController
 import com.akoshreyu.seiri.data.MediaRepository
 import com.akoshreyu.seiri.data.UserPreferences
 
 interface SeiriGraph {
     val repository: MediaRepository
     val preferences: UserPreferences
+    val bridge: BridgeController
 }
 
 val LocalSeiriGraph = staticCompositionLocalOf<SeiriGraph> {

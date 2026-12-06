@@ -13,19 +13,23 @@ import android.content.Context
 import androidx.work.ListenableWorker
 import androidx.work.WorkerFactory
 import androidx.work.WorkerParameters
+import com.akoshreyu.seiri.bridge.BridgeController
+import com.akoshreyu.seiri.bridge.BridgeJobWorker
 import com.akoshreyu.seiri.data.FileJobWorker
 import com.akoshreyu.seiri.data.MediaRepository
 
-/** Builds [FileJobWorker] with the app container's repository. There is no Hilt graph. */
+/** Builds [FileJobWorker] and [BridgeJobWorker] with the app container's dependencies. */
 class SeiriWorkerFactory(
     private val repository: MediaRepository,
+    private val bridge: BridgeController,
 ) : WorkerFactory() {
     override fun createWorker(
         appContext: Context,
         workerClassName: String,
         workerParameters: WorkerParameters,
-    ): ListenableWorker? {
-        if (workerClassName != FileJobWorker::class.java.name) return null
-        return FileJobWorker(appContext, workerParameters, repository)
+    ): ListenableWorker? = when (workerClassName) {
+        FileJobWorker::class.java.name -> FileJobWorker(appContext, workerParameters, repository)
+        BridgeJobWorker::class.java.name -> BridgeJobWorker(appContext, workerParameters, bridge)
+        else -> null
     }
 }

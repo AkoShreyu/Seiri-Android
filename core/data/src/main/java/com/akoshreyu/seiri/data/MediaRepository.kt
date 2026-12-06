@@ -663,6 +663,30 @@ class MediaRepository(
         database.library().item(id)?.toMediaItem()?.also { itemSeedCache[id] = it }
     }
 
+    suspend fun freshItem(id: Long): MediaItem? = withContext(Dispatchers.IO) {
+        database.library().item(id)?.toMediaItem()?.also { itemSeedCache[id] = it }
+            ?: itemSeedCache[id]
+    }
+
+    suspend fun itemsByIds(ids: Collection<Long>): List<MediaItem> = withContext(Dispatchers.IO) {
+        if (ids.isEmpty()) return@withContext emptyList()
+        val dao = database.library()
+        val byId = LinkedHashMap<Long, MediaItem>(ids.size)
+        for (chunk in ids.distinct().chunked(500)) {
+            for (row in dao.itemsByIds(chunk)) {
+                val item = row.toMediaItem()
+                itemSeedCache[item.id] = item
+                byId[item.id] = item
+            }
+        }
+        for (id in ids) {
+            if (id !in byId) {
+                itemSeedCache[id]?.let { byId[id] = it }
+            }
+        }
+        ids.mapNotNull { byId[it] }
+    }
+
     suspend fun loadSidecar(mediaPath: String): LoadedSidecar = editor.load(mediaPath)
 
     suspend fun suggestTags(category: String, prefix: String, limit: Int = 8): List<TagSuggestion> =
@@ -702,6 +726,42 @@ class MediaRepository(
             scope.launch { tagCatalog() }
         }
         return result
+    }
+
+    /**
+     * Writes multiple sidecars through [SidecarEditor.save] and publishes badges, untagged counts,
+     * search generation, and the tag catalog in ~50-item chunks rather than once per item.
+     */
+    suspend fun saveSidecarsBatch(writes: List<SidecarWrite>): List<SidecarBatchResult> {
+        if (writes.isEmpty()) return emptyList()
+        val results = ArrayList<SidecarBatchResult>(writes.size)
+        for (chunk in writes.chunked(SIDECAR_BATCH_PUBLISH_SIZE)) {
+            val batchBadges = HashMap<Long, TagBadge>(chunk.size)
+            var anyChanged = false
+            for (write in chunk) {
+                val res = editor.save(write.itemId, write.mediaPath, write.text)
+                results += SidecarBatchResult(write.itemId, res)
+                when (res) {
+                    is SidecarSaveResult.Saved -> {
+                        batchBadges[write.itemId] = TagBadge(res.parsed.tagCount, res.stat.exists)
+                        anyChanged = true
+                    }
+                    is SidecarSaveResult.Conflict -> {
+                        batchBadges[write.itemId] = TagBadge(res.parsed.tagCount, res.stat.exists)
+                        anyChanged = true
+                    }
+                    SidecarSaveResult.Failed -> Unit
+                }
+            }
+            if (anyChanged) {
+                mergeBadges(batchBadges)
+                _tagBadges.value = synchronized(lock) { badgeBuffer.toMap() }
+                _untaggedCounts.value = database.library().untaggedByFolder().associate { it.path to it.count }
+                searchGeneration.update { it + 1 }
+                tagCatalog()
+            }
+        }
+        return results
     }
 
     private suspend fun publishEdit(itemId: Long, parsed: ParsedSidecar, stat: SidecarStat) {
@@ -994,9 +1054,21 @@ class MediaRepository(
         const val TAG = "SeiriMedia"
         const val REFRESH_DEBOUNCE_MS = 300L
         const val PAGE_SIZE = 100
+        const val SIDECAR_BATCH_PUBLISH_SIZE = 50
         const val REFERENCE_TAGS_ASSET = "danbooru_tags.tsv"
     }
 }
+
+data class SidecarWrite(
+    val itemId: Long,
+    val mediaPath: String,
+    val text: String,
+)
+
+data class SidecarBatchResult(
+    val itemId: Long,
+    val result: SidecarSaveResult,
+)
 
 private fun coveredBy(path: String, folder: String): Boolean {
     val normal = FolderRules.normalizeFolderPath(path)

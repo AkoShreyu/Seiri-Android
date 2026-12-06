@@ -23,11 +23,12 @@ import coil3.request.crossfade
 import coil3.video.VideoFrameDecoder
 import androidx.work.Configuration
 import androidx.work.WorkManager
+import com.akoshreyu.seiri.bridge.BridgeRetryHost
 import com.akoshreyu.seiri.di.AppContainer
 import com.akoshreyu.seiri.di.SeiriWorkerFactory
 import com.akoshreyu.seiri.ui.MediaStoreThumbFetcher
 
-class SeiriApplication : Application(), SingletonImageLoader.Factory {
+class SeiriApplication : Application(), SingletonImageLoader.Factory, BridgeRetryHost {
     lateinit var container: AppContainer
         private set
 
@@ -48,10 +49,14 @@ class SeiriApplication : Application(), SingletonImageLoader.Factory {
             WorkManager.initialize(
                 this,
                 Configuration.Builder()
-                    .setWorkerFactory(SeiriWorkerFactory(container.repository))
+                    .setWorkerFactory(SeiriWorkerFactory(container.repository, container.bridge))
                     .build(),
             )
         }
+    }
+
+    override suspend fun retryBridgeJob(localJobId: String) {
+        container.bridge.retryFailed(localJobId)
     }
 
     override fun newImageLoader(context: PlatformContext): ImageLoader {

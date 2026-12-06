@@ -20,6 +20,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.outlined.Build
 import androidx.compose.material.icons.outlined.CollectionsBookmark
+import androidx.compose.material.icons.outlined.Computer
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.PhotoLibrary
@@ -276,6 +277,7 @@ fun SettingsScreen(
     onNavigateToAbout: () -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
+    onNavigateToBridge: () -> Unit = {},
 ) {
     Scaffold(
         modifier = modifier.fillMaxSize(),
@@ -343,6 +345,13 @@ fun SettingsScreen(
 
             item {
                 SettingsCardGroup(title = "SYSTEM & APP") {
+                    SettingsNavItem(
+                        title = stringResource(R.string.settings_section_bridge),
+                        summary = stringResource(R.string.settings_section_bridge_summary),
+                        icon = Icons.Outlined.Computer,
+                        onClick = onNavigateToBridge,
+                    )
+                    SettingsDivider()
                     SettingsNavItem(
                         title = stringResource(R.string.settings_section_misc),
                         summary = "Permissions, library stats, cache & maintenance",

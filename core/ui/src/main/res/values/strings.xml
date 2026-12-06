@@ -24,6 +24,8 @@
     <string name="selection_clear">Clear selection</string>
     <string name="selection_all">Select all</string>
     <string name="selection_untagged">Select untagged</string>
+    <string name="action_tag_on_pc">Tag on PC</string>
+    <string name="action_tag_untagged_on_pc">Tag untagged on PC</string>
     <string name="action_favourite">Favourite</string>
     <string name="action_rename">Rename</string>
     <string name="action_move">Move</string>

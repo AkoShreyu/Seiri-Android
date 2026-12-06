@@ -10,6 +10,7 @@
 package com.akoshreyu.seiri.di
 
 import android.content.Context
+import com.akoshreyu.seiri.bridge.BridgeController
 import com.akoshreyu.seiri.data.MediaRepository
 import com.akoshreyu.seiri.data.UserPreferences
 import com.akoshreyu.seiri.ui.SeiriGraph
@@ -18,4 +19,5 @@ class AppContainer(context: Context) : SeiriGraph {
     val appContext: Context = context.applicationContext
     override val preferences = UserPreferences(appContext)
     override val repository = MediaRepository(appContext, preferences)
+    override val bridge = BridgeController(appContext, preferences, repository)
 }

@@ -54,6 +54,12 @@ data object SettingsMiscRoute
 data object SettingsAboutRoute
 
 @Serializable
+data object SettingsBridgeRoute
+
+@Serializable
+data object TagOnPcRoute
+
+@Serializable
 data class AlbumRoute(val albumKey: String)
 
 @Serializable
