@@ -1,0 +1,41 @@
+{
+  "bridgeId": "7b2a9d10-4c1e-4b88-9a2e-3c1f5d6e7a8b",
+  "name": "DESKTOP-SEIRI",
+  "protocol": {
+    "min": 1,
+    "max": 1
+  },
+  "pairingOpen": false,
+  "bridgeVersion": "1.0.0",
+  "tagger": {
+    "ready": true,
+    "provider": "DirectML",
+    "models": [
+      {
+        "id": "wd-eva02-large-tagger-v3",
+        "sha256": "9e768793a1b2c3d4e5f60718293a4b5c6d7e8f90112233445566778899aabbcc",
+        "preprocess": "WdV3",
+        "general": 0.35,
+        "character": 0.85
+      }
+    ],
+    "modelSig": "wd-eva02-large-tagger-v3@9e768793:g0.35:c0.85:max128",
+    "maxTags": 128
+  },
+  "limits": {
+    "maxItemsPerJob": 2000,
+    "maxProxyBytes": 5242880,
+    "maxOriginalBytes": 524288000,
+    "tagInputEdge": 448,
+    "uploadChunkBytes": 1048576
+  },
+  "lease": {
+    "busyWith": null
+  },
+  "queue": {
+    "pendingJobs": 0
+  },
+  "backup": {
+    "allowed": false
+  }
+}

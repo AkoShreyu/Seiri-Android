@@ -1,0 +1,11 @@
+{
+  "deviceId": "d4e5f6a7-b8c9-4d0e-9f1a-2b3c4d5e6f70",
+  "token": "s3cr3t-b64url-token-example-32bytes-0123456",
+  "bridgeId": "7b2a9d10-4c1e-4b88-9a2e-3c1f5d6e7a8b",
+  "bridgeName": "DESKTOP-SEIRI",
+  "protocol": {
+    "min": 1,
+    "max": 1
+  },
+  "serverProof": "c2VydmVyLXNhbXBsZS1obWFjLXNoYTI1Ni1wcm9vZg=="
+}

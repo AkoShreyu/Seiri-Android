@@ -1,0 +1,23 @@
+{
+  "clientJobId": "6f1c0e4a-8d2b-4c5e-9a11-7b3d5e6f8a90",
+  "source": {
+    "albumPath": "Pictures/Reddit",
+    "albumName": "Reddit"
+  },
+  "options": {
+    "profile": "android",
+    "backup": false,
+    "policy": "merge"
+  },
+  "items": [
+    {
+      "itemKey": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+      "ext": "jpg",
+      "origName": "IMG_0001.jpg",
+      "origBytes": 3412211,
+      "proxyBytes": 48211,
+      "width": 448,
+      "height": 336
+    }
+  ]
+}
