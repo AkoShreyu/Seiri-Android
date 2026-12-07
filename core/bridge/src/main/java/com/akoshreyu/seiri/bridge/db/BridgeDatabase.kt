@@ -143,6 +143,9 @@ interface BridgeDao {
     @Query("UPDATE bridge_pc SET last_host = :host, last_port = :port, last_seen_at = :seenAt, revoked = 0 WHERE bridge_id = :bridgeId")
     suspend fun updatePcSeen(bridgeId: String, host: String, port: Int, seenAt: Long)
 
+    @Query("UPDATE bridge_pc SET last_host = :host, last_port = :port WHERE bridge_id = :bridgeId")
+    suspend fun updatePcEndpoint(bridgeId: String, host: String, port: Int)
+
     @Query("UPDATE bridge_pc SET model_sig = :modelSig, last_seen_at = :seenAt, revoked = 0 WHERE bridge_id = :bridgeId")
     suspend fun updatePcModelSig(bridgeId: String, modelSig: String?, seenAt: Long)
 
@@ -166,6 +169,9 @@ interface BridgeDao {
 
     @Query("SELECT * FROM bridge_job WHERE state IN (:states) ORDER BY created_at DESC LIMIT 1")
     suspend fun findLatestJobInStates(states: List<String>): BridgeJobEntity?
+
+    @Query("SELECT model_sig FROM bridge_job WHERE album_path = :albumPath AND state IN ('completed', 'completed_with_errors') AND model_sig IS NOT NULL AND model_sig != '' ORDER BY updated_at DESC LIMIT 1")
+    suspend fun lastCompletedModelSigForAlbum(albumPath: String): String?
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertJob(job: BridgeJobEntity)

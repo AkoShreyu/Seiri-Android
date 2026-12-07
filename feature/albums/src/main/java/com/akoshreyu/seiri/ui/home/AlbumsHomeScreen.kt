@@ -779,8 +779,13 @@ private fun TagOnPcProgressBar(
         progress.paused -> stringResource(R.string.tag_on_pc_paused_progress, progress.done, progress.total)
         else -> stringResource(R.string.tag_on_pc_progress, progress.done, progress.total)
     }
+    val label = if (progress?.interrupted == true) {
+        stringResource(R.string.tag_on_pc_resume_label)
+    } else {
+        stringResource(R.string.tag_on_pc_progress_label)
+    }
     HomeProgressBar(
-        label = stringResource(R.string.tag_on_pc_progress_label),
+        label = label,
         countLabel = countLabel,
         fraction = progress?.fraction ?: 0f,
         visible = visible,

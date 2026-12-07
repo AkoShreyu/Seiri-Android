@@ -27,12 +27,12 @@ class BridgeNotificationReceiver : BroadcastReceiver() {
         val localJobId = intent.getStringExtra(EXTRA_LOCAL_JOB_ID) ?: return
         context.getSystemService(NotificationManager::class.java)?.cancel(DONE_NOTIFICATION_ID)
         val host = context.applicationContext as? BridgeRetryHost ?: return
-        val pending = goAsync()
+        val pending: PendingResult? = goAsync()
         CoroutineScope(Dispatchers.IO).launch {
             try {
                 host.retryBridgeJob(localJobId)
             } finally {
-                pending.finish()
+                pending?.finish()
             }
         }
     }

@@ -43,6 +43,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -90,8 +91,12 @@ fun TagOnPcScreen(
     val recentJobs = remember(allJobs) {
         allJobs.filter { it.state in BridgeJobState.TERMINAL_STATES }
     }
-    val defaultPc = remember(pcs) {
-        pcs.firstOrNull { it.isDefault } ?: pcs.firstOrNull()
+    val orderedPcs = remember(pcs, pcStatuses) {
+        pcs.sortedWith(
+            compareByDescending<com.akoshreyu.seiri.bridge.PairedPc> { it.isDefault }
+                .thenByDescending { pcStatuses[it.bridgeId]?.online == true }
+                .thenBy { it.name.lowercase() },
+        )
     }
     val activeItems by remember(activeJob?.localJobId) {
         val jobId = activeJob?.localJobId
@@ -100,6 +105,11 @@ fun TagOnPcScreen(
 
     var confirmCancelJobId by remember { mutableStateOf<String?>(null) }
     var expandedRecentJobId by remember { mutableStateOf<String?>(null) }
+
+    DisposableEffect(Unit) {
+        bridge.startDiscovery()
+        onDispose { bridge.stopDiscovery() }
+    }
 
     LaunchedEffect(pcs.size) {
         if (pcs.isNotEmpty() && LocalNetworkPermission.isGranted(context)) {
@@ -147,7 +157,12 @@ fun TagOnPcScreen(
                 },
                 actions = {
                     if (pcs.isNotEmpty()) {
-                        IconButton(onClick = { scope.launch { bridge.refreshAllPcStatuses() } }) {
+                        IconButton(
+                            onClick = {
+                                bridge.startDiscovery()
+                                scope.launch { bridge.refreshAllPcStatuses() }
+                            },
+                        ) {
                             Icon(Icons.Outlined.Refresh, contentDescription = "Refresh PC status")
                         }
                     }
@@ -249,7 +264,7 @@ fun TagOnPcScreen(
 
             item(key = "pc_connection") {
                 SettingsCardGroup(title = "PC CONNECTION") {
-                    if (defaultPc == null) {
+                    if (orderedPcs.isEmpty()) {
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -267,59 +282,77 @@ fun TagOnPcScreen(
                             )
                         }
                     } else {
-                        val live = pcStatuses[defaultPc.bridgeId]
-                        val statusText = when {
-                            defaultPc.revoked || live?.revoked == true -> "This PC removed this phone — re-pair needed"
-                            live == null -> "Checking connection…"
-                            live.online -> if (live.taggerReady) "Online · Ready" else "Online · No model enabled on PC"
-                            else -> live.error ?: "PC not reachable"
-                        }
-                        val seen = if (defaultPc.lastSeenAt > 0L) {
-                            "Last seen " + DateUtils.getRelativeTimeSpanString(defaultPc.lastSeenAt)
-                        } else {
-                            ""
-                        }
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 12.dp),
-                            verticalArrangement = Arrangement.spacedBy(2.dp),
-                        ) {
-                            Text(
-                                text = defaultPc.name,
-                                style = MaterialTheme.typography.bodyLarge,
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                            Text(
-                                text = "${defaultPc.lastHost}:${defaultPc.lastPort} · $statusText",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = if (defaultPc.revoked || live?.revoked == true) {
-                                    MaterialTheme.colorScheme.error
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                },
-                            )
-                            if (seen.isNotEmpty()) {
-                                Text(
-                                    text = seen,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
+                        orderedPcs.forEachIndexed { idx, pc ->
+                            if (idx > 0) SettingsDivider()
+                            val live = pcStatuses[pc.bridgeId]
+                            val isRevoked = pc.revoked || live?.revoked == true
+                            val statusText = when {
+                                isRevoked -> "This PC removed this phone — re-pair needed"
+                                live == null -> "Checking connection…"
+                                live.online -> if (live.taggerReady) "Online · Ready" else "Online · No model enabled on PC"
+                                else -> live.error ?: "PC not reachable"
                             }
-                            val modelSig = live?.modelSig
-                            if (!modelSig.isNullOrBlank()) {
+                            val seen = if (pc.lastSeenAt > 0L) {
+                                "Last seen " + DateUtils.getRelativeTimeSpanString(pc.lastSeenAt)
+                            } else {
+                                ""
+                            }
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                            ) {
                                 Text(
-                                    text = "Model: $modelSig",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    text = if (pc.isDefault && orderedPcs.size > 1) "${pc.name} (Default)" else pc.name,
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    fontWeight = FontWeight.SemiBold,
                                 )
+                                Text(
+                                    text = "${pc.lastHost}:${pc.lastPort} · $statusText",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = if (isRevoked) {
+                                        MaterialTheme.colorScheme.error
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                )
+                                if (seen.isNotEmpty()) {
+                                    Text(
+                                        text = seen,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                val modelSig = live?.modelSig ?: pc.modelSig
+                                if (!modelSig.isNullOrBlank()) {
+                                    Text(
+                                        text = "Model: $modelSig",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                if ((orderedPcs.size > 1 && !pc.isDefault) || isRevoked) {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        if (orderedPcs.size > 1 && !pc.isDefault) {
+                                            TextButton(onClick = { scope.launch { bridge.setDefaultPc(pc.bridgeId) } }) {
+                                                Text("Set default")
+                                            }
+                                        }
+                                        if (isRevoked) {
+                                            TextButton(onClick = onOpenSettings) {
+                                                Text("Re-pair")
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
                     SettingsDivider()
                     SettingsNavItem(
                         title = "Tag on PC settings",
-                        summary = if (pcs.size > 1) "View all ${pcs.size} paired PCs, Wi-Fi & policy" else "Pair PCs, Wi-Fi only, re-tag policy",
+                        summary = if (orderedPcs.size > 1) "View all ${orderedPcs.size} paired PCs, Wi-Fi & policy" else "Pair PCs, Wi-Fi only, re-tag policy",
                         icon = Icons.Outlined.Settings,
                         onClick = onOpenSettings,
                     )

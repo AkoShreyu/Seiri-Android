@@ -66,11 +66,14 @@ class BridgeJobEngine(
     private val onJobMessage: (String) -> Unit = {},
     private val clock: () -> Long = System::currentTimeMillis,
     private val pollIntervalMs: Long = DEFAULT_POLL_INTERVAL_MS,
-) {
     private val thermalChecker: () -> Int = {
         context.getSystemService(PowerManager::class.java)?.currentThermalStatus
             ?: PowerManager.THERMAL_STATUS_NONE
-    }
+    },
+    private val maxInlineThermalWaits: Int = 12,
+    private val thermalWaitStepMs: Long = 2_500L,
+    private val onResolveUpdatedEndpoint: (suspend (BridgeEndpoint) -> BridgeEndpoint?)? = null,
+) {
 
     suspend fun run(
         localJobId: String,
@@ -119,6 +122,7 @@ class BridgeJobEngine(
                 job = initialJob,
                 jobCacheDir = jobCacheDir,
                 isStopped = isStopped,
+                stopReason = stopReason,
                 onProgress = onProgress,
             )
             if (prepareOutcome != null) return prepareOutcome
@@ -176,6 +180,7 @@ class BridgeJobEngine(
         job: BridgeJobEntity,
         jobCacheDir: File,
         isStopped: () -> Boolean,
+        stopReason: () -> Int,
         onProgress: suspend (EngineNotificationProgress) -> Unit,
     ): EngineOutcome? {
         val allItems = dao.itemsForJob(job.localJobId)
@@ -197,7 +202,16 @@ class BridgeJobEngine(
             checkUserInterrupt(job.localJobId, jobCacheDir)?.let { return it }
 
             // Thermal pause if device gets warm during large local PNG encoding (§8-5).
-            waitForThermalCooldown(job.localJobId, isStopped, onProgress, completed.get(), total, job.albumName)
+            waitForThermalCooldown(
+                localJobId = job.localJobId,
+                jobCacheDir = jobCacheDir,
+                isStopped = isStopped,
+                stopReason = stopReason,
+                onProgress = onProgress,
+                done = completed.get(),
+                total = total,
+                albumName = job.albumName,
+            )?.let { return it }
 
             coroutineScope {
                 batch.map { item ->
@@ -297,24 +311,35 @@ class BridgeJobEngine(
 
     private suspend fun waitForThermalCooldown(
         localJobId: String,
+        jobCacheDir: File,
         isStopped: () -> Boolean,
+        stopReason: () -> Int,
         onProgress: suspend (EngineNotificationProgress) -> Unit,
         done: Int,
         total: Int,
         albumName: String,
-    ) {
+    ): EngineOutcome? {
         var waits = 0
-        while (!isStopped() && thermalChecker() >= PowerManager.THERMAL_STATUS_MODERATE && waits < 12) {
+        while (!isStopped() && thermalChecker() >= PowerManager.THERMAL_STATUS_MODERATE && waits < maxInlineThermalWaits) {
             if (waits == 0) {
-                dao.updateJobState(localJobId, BridgeJobState.PREPARING, "thermal", "Cooling down device…", clock())
+                dao.updateJobPhaseIfNotStopped(localJobId, BridgeJobState.PREPARING, "thermal", "Cooling down device…", clock())
                 onProgress(EngineNotificationProgress(albumName, "Cooling down…", done, total, "thermal"))
             }
+            checkUserInterrupt(localJobId, jobCacheDir)?.let { return it }
             waits++
-            delay(2_500L)
+            delay(thermalWaitStepMs)
         }
-        if (waits > 0 && !isStopped()) {
-            dao.updateJobState(localJobId, BridgeJobState.PREPARING, null, null, clock())
+        if (isStopped()) return handleStop(localJobId, stopReason())
+        checkUserInterrupt(localJobId, jobCacheDir)?.let { return it }
+        if (thermalChecker() >= PowerManager.THERMAL_STATUS_MODERATE) {
+            val msg = "Cooling down device — will resume automatically"
+            dao.updateJobPhaseIfNotStopped(localJobId, BridgeJobState.PAUSED, "thermal", msg, clock())
+            return EngineOutcome.RetryLater(msg)
         }
+        if (waits > 0) {
+            dao.updateJobPhaseIfNotStopped(localJobId, BridgeJobState.PREPARING, null, null, clock())
+        }
+        return null
     }
 
     private suspend fun runChunk(
@@ -687,6 +712,13 @@ class BridgeJobEngine(
                     }
                 }
                 is BridgeApiResult.NetworkError -> {
+                    if (attempt == 0) {
+                        val refreshed = onResolveUpdatedEndpoint?.invoke(endpoint)
+                        if (refreshed != null && (refreshed.host != endpoint.host || refreshed.port != endpoint.port)) {
+                            dao.updateJobPhaseIfNotStopped(localJobId, BridgeJobState.PAUSED, "offline", "PC moved IP — retrying", clock())
+                            return CallOutcome.Abort(EngineOutcome.RetryLater("PC endpoint updated"))
+                        }
+                    }
                     if (attempt < 2) {
                         delay(backoffMs)
                         backoffMs = (backoffMs * 2).coerceAtMost(10_000L)

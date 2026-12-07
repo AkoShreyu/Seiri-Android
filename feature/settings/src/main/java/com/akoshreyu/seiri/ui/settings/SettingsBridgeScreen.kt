@@ -20,6 +20,8 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -37,6 +39,7 @@ import androidx.compose.material.icons.outlined.BatterySaver
 import androidx.compose.material.icons.outlined.Computer
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.DeleteSweep
+import androidx.compose.material.icons.outlined.QrCodeScanner
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Wifi
 import androidx.compose.material3.AlertDialog
@@ -47,6 +50,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
@@ -57,6 +61,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -72,6 +77,8 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.akoshreyu.seiri.bridge.BridgeContract
 import com.akoshreyu.seiri.bridge.BridgePolicy
+import com.akoshreyu.seiri.bridge.BridgeQrParser
+import com.akoshreyu.seiri.bridge.DiscoveredPc
 import com.akoshreyu.seiri.bridge.LocalNetworkPermission
 import com.akoshreyu.seiri.bridge.PairAttemptResult
 import com.akoshreyu.seiri.bridge.PairedPc
@@ -95,14 +102,28 @@ fun SettingsBridgeScreen(
 
     val enabled by bridge.bridgeEnabled.collectAsStateWithLifecycle()
     val pcs by bridge.pairedPcs.collectAsStateWithLifecycle()
+    val discoveredPcs by bridge.discoveredPcs.collectAsStateWithLifecycle()
     val pcStatuses by bridge.pcStatuses.collectAsStateWithLifecycle()
     val wifiOnly by preferences.bridgeWifiOnly.collectAsStateWithLifecycle(true)
     val chargingOnly by preferences.bridgeChargingOnly.collectAsStateWithLifecycle(false)
     val policy by preferences.bridgeRetagPolicy.collectAsStateWithLifecycle(BridgePolicy.MERGE)
 
     var pairDialogHost by remember { mutableStateOf<String?>(null) }
+    var pairDialogExpectedPin by remember { mutableStateOf<String?>(null) }
     var forgetTarget by remember { mutableStateOf<PairedPc?>(null) }
     var pendingPairAfterPermission by remember { mutableStateOf(false) }
+    var qrScannerReady by remember { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) {
+        QrScannerSupport.checkReady(context) { qrScannerReady = it }
+    }
+
+    DisposableEffect(enabled) {
+        if (enabled && LocalNetworkPermission.isGranted(context)) {
+            bridge.startDiscovery()
+        }
+        onDispose { bridge.stopDiscovery() }
+    }
 
     val permDeniedText = stringResource(R.string.bridge_perm_denied)
     val clearedText = stringResource(R.string.bridge_cleared_snackbar)
@@ -122,6 +143,8 @@ fun SettingsBridgeScreen(
                 }
                 if (pendingPairAfterPermission) {
                     pendingPairAfterPermission = false
+                    bridge.startDiscovery()
+                    pairDialogExpectedPin = null
                     pairDialogHost = pcs.firstOrNull()?.lastHost ?: ""
                 }
             }
@@ -153,6 +176,8 @@ fun SettingsBridgeScreen(
                     notificationLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                 }
                 if (openPairOnSuccess) {
+                    bridge.startDiscovery()
+                    pairDialogExpectedPin = null
                     pairDialogHost = pcs.firstOrNull()?.lastHost ?: ""
                 }
             }
@@ -168,12 +193,28 @@ fun SettingsBridgeScreen(
     if (pairDialogHost != null) {
         PairPcDialog(
             initialHost = pairDialogHost.orEmpty(),
-            onDismiss = { pairDialogHost = null },
-            onPair = { hostPort, code ->
+            initialSpkiPrefixHex = pairDialogExpectedPin,
+            discoveredPcs = discoveredPcs,
+            qrScannerReady = qrScannerReady,
+            onLaunchQrScan = { onScanned, onUnavailable ->
+                QrScannerSupport.scanQr(
+                    context = context,
+                    onScanned = onScanned,
+                    onUnavailableOrFailed = {
+                        qrScannerReady = false
+                        onUnavailable()
+                    },
+                )
+            },
+            onDismiss = {
+                pairDialogHost = null
+                pairDialogExpectedPin = null
+            },
+            onPair = { hostPort, code, expectedPin ->
                 val appVersion = runCatching {
                     context.packageManager.getPackageInfo(context.packageName, 0).versionName
                 }.getOrNull() ?: "0.1.0"
-                bridge.pairManual(hostPort, code, appVersion)
+                bridge.pairManual(hostPort, code, appVersion, expectedPin)
             },
         )
     }
@@ -218,9 +259,10 @@ fun SettingsBridgeScreen(
                     }
                 },
                 actions = {
-                    if (enabled && pcs.isNotEmpty()) {
+                    if (enabled) {
                         IconButton(
                             onClick = {
+                                bridge.startDiscovery()
                                 scope.launch { bridge.refreshAllPcStatuses() }
                             },
                         ) {
@@ -285,6 +327,7 @@ fun SettingsBridgeScreen(
                                 onSetDefault = { scope.launch { bridge.setDefaultPc(pc.bridgeId) } },
                                 onRepair = {
                                     if (LocalNetworkPermission.isGranted(context)) {
+                                        pairDialogExpectedPin = pc.spkiSha256
                                         pairDialogHost = if (pc.lastPort == BridgeContract.DEFAULT_PORT) {
                                             pc.lastHost
                                         } else {
@@ -299,12 +342,33 @@ fun SettingsBridgeScreen(
                         }
                         SettingsDivider()
                     }
+                    val unpairedDiscovered = remember(discoveredPcs, pcs) {
+                        val pairedIds = pcs.mapTo(HashSet()) { it.bridgeId }
+                        discoveredPcs.filter { it.bridgeId !in pairedIds }
+                    }
+                    if (unpairedDiscovered.isNotEmpty()) {
+                        unpairedDiscovered.forEach { d ->
+                            val endpointText = if (d.port == BridgeContract.DEFAULT_PORT) d.host else "${d.host}:${d.port}"
+                            val fpHint = d.spkiFingerprintPrefix?.let { " · $it" }.orEmpty()
+                            SettingsActionItem(
+                                title = d.name,
+                                summary = "Nearby on Wi-Fi · $endpointText$fpHint",
+                                icon = Icons.Outlined.Computer,
+                                onClick = {
+                                    pairDialogExpectedPin = d.spkiFingerprintPrefix
+                                    pairDialogHost = endpointText
+                                },
+                            )
+                            SettingsDivider()
+                        }
+                    }
                     SettingsActionItem(
                         title = stringResource(R.string.bridge_pair_new),
                         summary = stringResource(R.string.bridge_pair_new_summary),
                         icon = Icons.Outlined.Add,
                         onClick = {
                             if (enabled && LocalNetworkPermission.isGranted(context)) {
+                                pairDialogExpectedPin = null
                                 pairDialogHost = pcs.firstOrNull()?.lastHost ?: ""
                             } else {
                                 requestEnableAndMaybePair(openPairOnSuccess = true)
@@ -484,79 +548,100 @@ private fun PairedPcRow(
 }
 
 @Composable
-private fun PairPcDialog(
+fun PairPcDialog(
     initialHost: String,
+    initialSpkiPrefixHex: String? = null,
+    discoveredPcs: List<DiscoveredPc> = emptyList(),
+    qrScannerReady: Boolean = false,
+    onLaunchQrScan: (onScanned: (String) -> Unit, onUnavailable: () -> Unit) -> Unit = { _, _ -> },
     onDismiss: () -> Unit,
-    onPair: suspend (hostPort: String, code: String) -> PairAttemptResult,
+    onPair: suspend (hostPort: String, code: String, expectedSpkiPrefixHex: String?) -> PairAttemptResult,
 ) {
     val scope = rememberCoroutineScope()
     var host by remember { mutableStateOf(initialHost) }
     var code by remember { mutableStateOf("") }
+    var expectedPin by remember { mutableStateOf(initialSpkiPrefixHex) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
+
+    fun submitPair(targetHost: String, targetCode: String, pin: String?) {
+        busy = true
+        error = null
+        scope.launch {
+            when (val result = onPair(targetHost, targetCode, pin)) {
+                is PairAttemptResult.Paired -> {
+                    busy = false
+                    onDismiss()
+                }
+                is PairAttemptResult.Failed -> {
+                    busy = false
+                    error = result.message
+                }
+            }
+        }
+    }
 
     AlertDialog(
         onDismissRequest = { if (!busy) onDismiss() },
         title = { Text("Pair a PC") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(
-                    text = "In Seiri Bridge on your PC, choose Pair a phone and type its LAN IP and 6-digit code.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                OutlinedTextField(
-                    value = host,
-                    onValueChange = {
-                        host = it
-                        error = null
-                    },
-                    label = { Text("PC IP address") },
-                    placeholder = { Text("192.168.1.42 or 192.168.1.42:47821") },
-                    singleLine = true,
-                    enabled = !busy,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                OutlinedTextField(
-                    value = code,
-                    onValueChange = {
-                        code = it
-                        error = null
-                    },
-                    label = { Text("6-digit code") },
-                    placeholder = { Text("123-456") },
-                    singleLine = true,
-                    enabled = !busy,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                if (error != null) {
-                    Text(
-                        text = error!!,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error,
+            PairPcDialogBody(
+                host = host,
+                code = code,
+                busy = busy,
+                error = error,
+                discoveredPcs = discoveredPcs,
+                qrScannerReady = qrScannerReady,
+                onHostChange = { next ->
+                    val parsedQr = BridgeQrParser.parse(next)
+                    if (parsedQr != null) {
+                        host = if (parsedQr.port == BridgeContract.DEFAULT_PORT) parsedQr.host else "${parsedQr.host}:${parsedQr.port}"
+                        code = parsedQr.code
+                        expectedPin = parsedQr.spkiPrefixHex
+                    } else {
+                        host = next
+                        if (next.trim() != initialHost.trim()) expectedPin = null
+                    }
+                    error = null
+                },
+                onCodeChange = {
+                    code = it
+                    error = null
+                },
+                onSelectDiscovered = { d ->
+                    host = if (d.port == BridgeContract.DEFAULT_PORT) d.host else "${d.host}:${d.port}"
+                    expectedPin = d.spkiFingerprintPrefix
+                    error = null
+                },
+                onScanClick = {
+                    onLaunchQrScan(
+                        { rawQr ->
+                            val payload = BridgeQrParser.parse(rawQr)
+                            if (payload == null) {
+                                error = "Not a Seiri Bridge pairing QR code."
+                            } else {
+                                val endpoint = if (payload.port == BridgeContract.DEFAULT_PORT) {
+                                    payload.host
+                                } else {
+                                    "${payload.host}:${payload.port}"
+                                }
+                                host = endpoint
+                                code = payload.code
+                                expectedPin = payload.spkiPrefixHex
+                                submitPair(endpoint, payload.code, payload.spkiPrefixHex)
+                            }
+                        },
+                        {
+                            // Availability toggled off by caller; manual entry remains active.
+                        },
                     )
-                }
-            }
+                },
+            )
         },
         confirmButton = {
             Button(
                 enabled = !busy && host.isNotBlank() && code.replace("-", "").trim().length == 6,
-                onClick = {
-                    busy = true
-                    error = null
-                    scope.launch {
-                        when (val result = onPair(host, code)) {
-                            is PairAttemptResult.Paired -> {
-                                busy = false
-                                onDismiss()
-                            }
-                            is PairAttemptResult.Failed -> {
-                                busy = false
-                                error = result.message
-                            }
-                        }
-                    }
-                },
+                onClick = { submitPair(host, code, expectedPin) },
             ) {
                 if (busy) {
                     CircularProgressIndicator(
@@ -574,6 +659,84 @@ private fun PairPcDialog(
             }
         },
     )
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun PairPcDialogBody(
+    host: String,
+    code: String,
+    busy: Boolean,
+    error: String?,
+    discoveredPcs: List<DiscoveredPc>,
+    qrScannerReady: Boolean,
+    onHostChange: (String) -> Unit,
+    onCodeChange: (String) -> Unit,
+    onSelectDiscovered: (DiscoveredPc) -> Unit,
+    onScanClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier,
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Text(
+            text = "In Seiri Bridge on your PC, choose Pair a phone and pick a discovered PC or enter its LAN IP and 6-digit code.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        if (discoveredPcs.isNotEmpty()) {
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                discoveredPcs.forEach { d ->
+                    val endpointText = if (d.port == BridgeContract.DEFAULT_PORT) d.host else "${d.host}:${d.port}"
+                    FilterChip(
+                        selected = host.trim() == endpointText || host.trim() == "${d.host}:${d.port}",
+                        onClick = { onSelectDiscovered(d) },
+                        label = { Text("${d.name} (${d.host})") },
+                    )
+                }
+            }
+        }
+        if (qrScannerReady) {
+            OutlinedButton(
+                enabled = !busy,
+                modifier = Modifier.fillMaxWidth(),
+                onClick = onScanClick,
+            ) {
+                Icon(Icons.Outlined.QrCodeScanner, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("Scan QR code")
+            }
+        }
+        OutlinedTextField(
+            value = host,
+            onValueChange = onHostChange,
+            label = { Text("PC IP address") },
+            placeholder = { Text("192.168.1.42 or 192.168.1.42:47821") },
+            singleLine = true,
+            enabled = !busy,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        OutlinedTextField(
+            value = code,
+            onValueChange = onCodeChange,
+            label = { Text("6-digit code") },
+            placeholder = { Text("123-456") },
+            singleLine = true,
+            enabled = !busy,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        if (error != null) {
+            Text(
+                text = error,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+            )
+        }
+    }
 }
 
 internal fun openAppDetails(context: android.content.Context) {

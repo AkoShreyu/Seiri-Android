@@ -55,6 +55,7 @@ class BridgeController(
     val database: BridgeDatabase = BridgeDatabase.create(context),
     val api: BridgeApi = HttpBridgeApi(context),
     val pcRepository: PairedPcRepository = PairedPcRepository(database.bridge(), preferences),
+    val discovery: PcDiscovery = NsdPcDiscovery(context),
 ) {
     private val appContext = context.applicationContext
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -76,7 +77,14 @@ class BridgeController(
         cacheRootProvider = { appContext.cacheDir },
         onRefreshAfterConflict = { repository.refresh() },
         onJobMessage = { msg -> repository.publishJobMessage(msg) },
+        onResolveUpdatedEndpoint = { endpoint -> resolveUpdatedEndpointFromDiscovery(endpoint) },
     )
+
+    val discoveredPcs: StateFlow<List<DiscoveredPc>> = discovery.discovered
+    val discoveryActive: StateFlow<Boolean> = discovery.active
+
+    private val _interruptedJob = MutableStateFlow<BridgeJobEntity?>(null)
+    val interruptedJob: StateFlow<BridgeJobEntity?> = _interruptedJob.asStateFlow()
 
     val bridgeEnabled: StateFlow<Boolean> = preferences.bridgeEnabled
         .stateIn(scope, SharingStarted.Eagerly, false)
@@ -97,7 +105,8 @@ class BridgeController(
     val activeProgress: StateFlow<BridgeProgressUi?> = combine(
         bridgeEnabled,
         activeJob,
-    ) { enabled, job ->
+        interruptedJob,
+    ) { enabled, job, interrupted ->
         if (!enabled || job == null) return@combine null
         val done = when (job.state) {
             BridgeJobState.PREPARING -> job.preparedCount
@@ -113,14 +122,22 @@ class BridgeController(
             total = job.totalItems,
             waitingFor = job.waitingFor,
             paused = job.state == BridgeJobState.PAUSED,
+            interrupted = interrupted?.localJobId == job.localJobId,
         )
     }.stateIn(scope, SharingStarted.Eagerly, null)
 
     private val _pcStatuses = MutableStateFlow<Map<String, PcLiveStatus>>(emptyMap())
     val pcStatuses: StateFlow<Map<String, PcLiveStatus>> = _pcStatuses.asStateFlow()
 
-    private val _interruptedJob = MutableStateFlow<BridgeJobEntity?>(null)
-    val interruptedJob: StateFlow<BridgeJobEntity?> = _interruptedJob.asStateFlow()
+    init {
+        scope.launch {
+            discovery.discovered.collect { list ->
+                if (list.isNotEmpty()) {
+                    reconcileDiscoveredEndpoints(list)
+                }
+            }
+        }
+    }
 
     fun observeJobItems(localJobId: String): Flow<List<BridgeJobItemEntity>> =
         dao.observeItemsForJob(localJobId)
@@ -129,10 +146,22 @@ class BridgeController(
         preferences.setBridgeEnabled(enabled)
     }
 
+    fun startDiscovery(usePickerFallback: Boolean = false) {
+        discovery.start(usePickerFallback)
+    }
+
+    fun stopDiscovery() {
+        discovery.stop()
+    }
+
+    suspend fun lastModelSigForAlbum(albumPath: String): String? =
+        dao.lastCompletedModelSigForAlbum(albumPath)
+
     suspend fun pairManual(
         rawHostPort: String,
         sixDigitCode: String,
         appVersion: String,
+        expectedSpkiPrefixHex: String? = null,
     ): PairAttemptResult {
         if (!LocalNetworkPermission.isGranted(appContext)) {
             return PairAttemptResult.Failed("Local network permission is required to connect to your PC.")
@@ -141,7 +170,7 @@ class BridgeController(
             ?: return PairAttemptResult.Failed("Enter a valid PC IP address or host (for example 192.168.1.42).")
         val (host, port) = parsed
         val deviceName = Build.MODEL?.takeIf { it.isNotBlank() } ?: "Android phone"
-        return when (val result = api.probeAndPair(host, port, deviceName, appVersion, sixDigitCode)) {
+        return when (val result = api.probeAndPair(host, port, deviceName, appVersion, sixDigitCode, expectedSpkiPrefixHex)) {
             is BridgeApiResult.Success -> {
                 val saved = pcRepository.savePaired(
                     pairResponse = result.value.response,
@@ -370,6 +399,31 @@ class BridgeController(
         stopReason: () -> Int,
         onProgress: suspend (EngineNotificationProgress) -> Unit,
     ): EngineOutcome = engine.run(localJobId, isStopped, stopReason, onProgress)
+
+    private suspend fun reconcileDiscoveredEndpoints(discovered: List<DiscoveredPc>) {
+        val byId = discovered.associateBy { it.bridgeId }
+        val paired = pcRepository.list()
+        for (pc in paired) {
+            val hit = byId[pc.bridgeId] ?: continue
+            val hostChanged = hit.host != pc.lastHost || hit.port != pc.lastPort
+            if (hostChanged) {
+                pcRepository.updateEndpoint(pc.bridgeId, hit.host, hit.port)
+            }
+            val currentStatus = _pcStatuses.value[pc.bridgeId]
+            if (hostChanged || currentStatus == null || !currentStatus.online) {
+                refreshPcStatus(pc.bridgeId)
+            }
+        }
+    }
+
+    private suspend fun resolveUpdatedEndpointFromDiscovery(current: BridgeEndpoint): BridgeEndpoint? {
+        val hit = discovery.discovered.value.firstOrNull { it.bridgeId == current.bridgeId } ?: return null
+        if (hit.host != current.host || hit.port != current.port) {
+            pcRepository.updateEndpoint(current.bridgeId, hit.host, hit.port)
+            return current.copy(host = hit.host, port = hit.port)
+        }
+        return null
+    }
 
     private fun enqueueWorker(job: BridgeJobEntity) {
         val constraints = Constraints.Builder()

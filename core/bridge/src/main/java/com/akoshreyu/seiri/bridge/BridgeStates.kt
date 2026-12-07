@@ -45,6 +45,7 @@ data class BridgeProgressUi(
     val total: Int,
     val waitingFor: String? = null,
     val paused: Boolean = false,
+    val interrupted: Boolean = false,
 ) {
     val fraction: Float
         get() = if (total > 0) (done.toFloat() / total.toFloat()).coerceIn(0f, 1f) else 0f

@@ -13,6 +13,7 @@ import android.app.Application
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
+import android.os.PowerManager
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
@@ -330,6 +331,42 @@ class BridgeJobEngineTest {
         assertFalse(File(cacheRoot, "bridge/${planned.job.localJobId}").exists())
     }
 
+    @Test
+    fun sustainedThermalWarmthPausesJobForRetryWithoutFailingItems() = runBlocking {
+        val album = File(tempRoot, "Pictures/Thermal").apply { mkdirs() }
+        val img = createPng(File(album, "one.png"), Color.YELLOW)
+        LibraryIndexer(indexDb, FileSidecarStore).index(listOf(scanned(1, img)), FolderSync(emptySet(), emptyList()))
+        val pc = pcRepository.defaultOrFirst()!!
+        val planned = planner.planJob(
+            items = listOf(media(1, img)),
+            pc = pc,
+            albumPath = album.absolutePath,
+            albumName = "Thermal",
+            policy = BridgePolicy.MERGE,
+            wifiOnly = true,
+            chargingOnly = false,
+        ) as PlanJobResult.Planned
+
+        val engine = BridgeJobEngine(
+            context = context,
+            dao = bridgeDb.bridge(),
+            pcRepository = pcRepository,
+            api = fakeApi,
+            writeBack = writeBack,
+            cacheRootProvider = { File(tempRoot, "cache") },
+            pollIntervalMs = 10L,
+            thermalChecker = { PowerManager.THERMAL_STATUS_SEVERE },
+            maxInlineThermalWaits = 2,
+            thermalWaitStepMs = 5L,
+        )
+        val outcome = engine.run(planned.job.localJobId, { false }, { WorkInfo.STOP_REASON_NOT_STOPPED })
+        assertTrue(outcome is EngineOutcome.RetryLater)
+        val saved = bridgeDb.bridge().getJob(planned.job.localJobId)!!
+        assertEquals(BridgeJobState.PAUSED, saved.state)
+        assertEquals("thermal", saved.waitingFor)
+        assertEquals(0, saved.failedCount)
+    }
+
     private fun createPng(file: File, color: Int): File {
         val bmp = Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888)
         Canvas(bmp).drawColor(color)
@@ -368,8 +405,14 @@ class BridgeJobEngineTest {
         override suspend fun fetchInfo(host: String, port: Int, spkiPinHex: String?, deviceId: String?, token: String?) =
             BridgeApiResult.Success(BridgeInfoResponse("bridge-1", "Test-PC", BridgeProtocolRange(1, 1), false))
 
-        override suspend fun probeAndPair(host: String, port: Int, deviceName: String, appVersion: String, sixDigitCode: String) =
-            error("unused")
+        override suspend fun probeAndPair(
+            host: String,
+            port: Int,
+            deviceName: String,
+            appVersion: String,
+            sixDigitCode: String,
+            expectedSpkiPrefixHex: String?,
+        ) = error("unused")
 
         override suspend fun unpair(endpoint: BridgeEndpoint) = BridgeApiResult.Success(Unit)
 

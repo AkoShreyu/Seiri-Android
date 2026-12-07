@@ -42,6 +42,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
@@ -85,6 +86,7 @@ fun ConfirmTagOnPcSheet(
     val pcStatuses by bridge.pcStatuses.collectAsStateWithLifecycle()
 
     var summary by remember(prompt) { mutableStateOf<BridgeSelectionSummary?>(null) }
+    var previousAlbumModelSig by remember(prompt) { mutableStateOf<String?>(null) }
     var estimatedProxyBytes by remember(prompt) { mutableLongStateOf(0L) }
     var selectedPcId by remember(prompt) { mutableStateOf<String?>(null) }
     var policy by remember(prompt) { mutableStateOf(BridgePolicy.MERGE) }
@@ -96,10 +98,16 @@ fun ConfirmTagOnPcSheet(
         ActivityResultContracts.RequestPermission(),
     ) { }
 
+    DisposableEffect(Unit) {
+        bridge.startDiscovery()
+        onDispose { bridge.stopDiscovery() }
+    }
+
     LaunchedEffect(prompt) {
         policy = preferences.bridgeRetagPolicy.first()
         wifiOnly = preferences.bridgeWifiOnly.first()
         chargingOnly = preferences.bridgeChargingOnly.first()
+        previousAlbumModelSig = bridge.lastModelSigForAlbum(prompt.albumPath)
         val computed = bridge.summarizeSelection(prompt.ids, prompt.albumPath, prompt.albumName)
         summary = computed
         estimatedProxyBytes = computed.estimatedProxyBytes
@@ -123,6 +131,7 @@ fun ConfirmTagOnPcSheet(
         pcs = pcs,
         selectedPcId = selectedPcId,
         pcStatuses = pcStatuses,
+        previousAlbumModelSig = previousAlbumModelSig,
         policy = policy,
         wifiOnly = wifiOnly,
         chargingOnly = chargingOnly,
@@ -175,6 +184,7 @@ fun ConfirmTagOnPcSheetContent(
     pcs: List<PairedPc>,
     selectedPcId: String?,
     pcStatuses: Map<String, PcLiveStatus>,
+    previousAlbumModelSig: String? = null,
     policy: String,
     wifiOnly: Boolean,
     chargingOnly: Boolean,
@@ -250,9 +260,22 @@ fun ConfirmTagOnPcSheetContent(
                         }
                     }
                     DropdownMenu(expanded = pcMenuOpen, onDismissRequest = { pcMenuOpen = false }) {
-                        pcs.forEach { pc ->
+                        val sortedPcs = remember(pcs, pcStatuses) {
+                            pcs.sortedWith(
+                                compareByDescending<PairedPc> { pcStatuses[it.bridgeId]?.online == true }
+                                    .thenByDescending { it.isDefault }
+                                    .thenBy { it.name.lowercase() },
+                            )
+                        }
+                        sortedPcs.forEach { pc ->
+                            val st = pcStatuses[pc.bridgeId]
+                            val tag = when {
+                                pc.revoked || st?.revoked == true -> "Revoked"
+                                st?.online == true -> "Online"
+                                else -> "Offline"
+                            }
                             DropdownMenuItem(
-                                text = { Text("${pc.name} (${pc.lastHost})") },
+                                text = { Text("${pc.name} (${pc.lastHost}) · $tag") },
                                 onClick = {
                                     pcMenuOpen = false
                                     onSelectPc(pc.bridgeId)
@@ -260,6 +283,14 @@ fun ConfirmTagOnPcSheetContent(
                             )
                         }
                     }
+                }
+                val liveModel = liveStatus?.modelSig
+                if (!liveModel.isNullOrBlank() && !previousAlbumModelSig.isNullOrBlank() && liveModel != previousAlbumModelSig) {
+                    Text(
+                        text = "Model changed: $liveModel (previous job used $previousAlbumModelSig)",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.tertiary,
+                    )
                 }
             }
 

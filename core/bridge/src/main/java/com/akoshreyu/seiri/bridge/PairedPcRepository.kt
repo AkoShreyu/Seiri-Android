@@ -127,6 +127,10 @@ class PairedPcRepository(
         }
     }
 
+    suspend fun updateEndpoint(bridgeId: String, host: String, port: Int) {
+        dao.updatePcEndpoint(bridgeId, host, port)
+    }
+
     suspend fun markRevoked(bridgeId: String) {
         dao.markPcRevoked(bridgeId)
     }

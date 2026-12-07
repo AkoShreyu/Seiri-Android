@@ -11,6 +11,7 @@
     <string name="indexing_media">Indexing media…</string>
     <string name="index_progress">%1$s of %2$s indexed</string>
     <string name="tag_on_pc_progress_label">Tagging on PC</string>
+    <string name="tag_on_pc_resume_label">Resume tagging job?</string>
     <string name="tag_on_pc_progress">%1$d/%2$d</string>
     <string name="tag_on_pc_paused_progress">Paused · %1$d/%2$d</string>
     <string name="pinned">Pinned</string>

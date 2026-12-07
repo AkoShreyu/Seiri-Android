@@ -79,6 +79,7 @@ interface BridgeApi {
         deviceName: String,
         appVersion: String,
         sixDigitCode: String,
+        expectedSpkiPrefixHex: String? = null,
     ): BridgeApiResult<PairedDeviceResult>
 
     suspend fun unpair(endpoint: BridgeEndpoint): BridgeApiResult<Unit>
@@ -192,6 +193,7 @@ class HttpBridgeApi(
         deviceName: String,
         appVersion: String,
         sixDigitCode: String,
+        expectedSpkiPrefixHex: String?,
     ): BridgeApiResult<PairedDeviceResult> = withContext(Dispatchers.IO) {
         val normalizedCode = sixDigitCode.replace("-", "").trim()
         if (normalizedCode.length != 6 || normalizedCode.any { !it.isDigit() }) {
@@ -246,6 +248,10 @@ class HttpBridgeApi(
         val spkiBytes = capturedSpki[0]
             ?: return@withContext BridgeApiResult.NetworkError("Server did not present a TLS certificate.")
         val spkiHex = with(BridgeCrypto) { spkiBytes.toHexLower() }
+        val expectedPin = expectedSpkiPrefixHex?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
+        if (expectedPin != null && !spkiHex.startsWith(expectedPin)) {
+            return@withContext BridgeApiResult.PinMismatch(expectedPin.take(8), spkiHex.take(8))
+        }
         val nonce = BridgeCrypto.randomNonce(16)
         val clientProof = BridgeCrypto.computePairingProof(
             sixDigitCode = normalizedCode,
