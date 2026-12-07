@@ -131,7 +131,7 @@
     <string name="settings_viewer_animated_controls">GIF &amp; animated photo controls</string>
     <string name="settings_viewer_animated_controls_detail">Show play/pause and seek bar for GIFs, animated WebP, and Motion Photos. May slightly increase viewer memory usage when enabled.</string>
     <string name="settings_section_bridge">Tag on PC</string>
-    <string name="settings_section_bridge_summary">Pair a PC, Wi-Fi only, tag policy</string>
+    <string name="settings_section_bridge_summary">Pair a PC, Wi-Fi only, backup</string>
     <string name="bridge_enable_title">Enable Tag on PC</string>
     <string name="bridge_enable_summary">Send 448 px proxy PNGs over local Wi-Fi to your PC’s Seiri Bridge. Originals on this phone are never modified.</string>
     <string name="bridge_perm_denied">Local network permission is required to reach Seiri Bridge on your PC.</string>
@@ -147,6 +147,9 @@
     <string name="bridge_policy_merge">Merge (Default)</string>
     <string name="bridge_policy_replace">Replace</string>
     <string name="bridge_policy_help">Merge keeps hand-edited tags and appends new ones at the end. Replace overwrites the .txt sidecar.</string>
+    <string name="bridge_backup_default">Back up originals by default</string>
+    <string name="bridge_backup_default_summary">Upload untouched originals after tagging when enabled on your PC</string>
+    <string name="bridge_backup_albums_title">Albums backed up automatically</string>
     <string name="bridge_clear_finished">Clear finished jobs</string>
     <string name="bridge_clear_finished_summary">Remove finished job history (never deletes .txt files)</string>
     <string name="bridge_cleared_snackbar">Finished jobs cleared.</string>

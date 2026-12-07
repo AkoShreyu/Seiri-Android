@@ -82,6 +82,7 @@ class BridgeJobPlanner(
         policy: String,
         wifiOnly: Boolean,
         chargingOnly: Boolean,
+        backupEnabled: Boolean = false,
     ): PlanJobResult {
         val cacheDir = cacheDirProvider()
         if (!cacheDir.isDirectory) cacheDir.mkdirs()
@@ -169,6 +170,7 @@ class BridgeJobPlanner(
                     sidecarExisted = stat.exists,
                     sidecarMtime = if (stat.exists) stat.mtimeMillis else 0L,
                     sidecarSize = if (stat.exists) stat.sizeBytes else 0L,
+                    backupState = if (backupEnabled) BridgeBackupState.PENDING else BridgeBackupState.NONE,
                 )
             }
         }
@@ -190,6 +192,7 @@ class BridgeJobPlanner(
             skippedVideos = videos,
             alreadyTaggedCount = alreadyTagged,
             skippedCount = preSkippedEntities.size,
+            backupEnabled = backupEnabled,
             createdAt = now,
             updatedAt = now,
         )
@@ -222,6 +225,7 @@ class BridgeJobPlanner(
             policy = previous.policy,
             wifiOnly = wifiOnly,
             chargingOnly = chargingOnly,
+            backupEnabled = previous.backupEnabled,
         )
     }
 
@@ -267,5 +271,22 @@ class BridgeJobPlanner(
 
     companion object {
         const val DEFAULT_MIN_FREE_CACHE_BYTES = 500L * 1024L * 1024L
+
+        fun relativeAlbumPath(albumPath: String): String {
+            val normalized = albumPath.replace('\\', '/').trim().trim('/')
+            if (normalized.isEmpty()) return ""
+            val emulatedPrefix = "storage/emulated/"
+            if (normalized.startsWith(emulatedPrefix, ignoreCase = true)) {
+                val afterUser = normalized.substring(emulatedPrefix.length)
+                val slash = afterUser.indexOf('/')
+                if (slash >= 0) return afterUser.substring(slash + 1)
+            }
+            if (normalized.startsWith("storage/", ignoreCase = true)) {
+                val afterStorage = normalized.substring("storage/".length)
+                val slash = afterStorage.indexOf('/')
+                if (slash >= 0) return afterStorage.substring(slash + 1)
+            }
+            return normalized
+        }
     }
 }

@@ -423,11 +423,16 @@ private fun ActiveJobCardContent(
     onCancel: () -> Unit,
     onRetryFailed: () -> Unit,
 ) {
-    val total = job.totalItems.coerceAtLeast(1)
+    val total = if (job.state == BridgeJobState.BACKING_UP && job.taggedCount > 0) {
+        job.taggedCount
+    } else {
+        job.totalItems.coerceAtLeast(1)
+    }
     val settled = job.taggedCount + job.failedCount + job.skippedCount
     val done = when (job.state) {
         BridgeJobState.PREPARING -> job.preparedCount
         BridgeJobState.UPLOADING -> job.uploadedCount
+        BridgeJobState.BACKING_UP -> job.backedUpCount
         else -> settled
     }.coerceIn(0, total)
     val fraction = (done.toFloat() / total.toFloat()).coerceIn(0f, 1f)
@@ -479,8 +484,11 @@ private fun ActiveJobCardContent(
         )
 
         Text(
-            text = "${job.taggedCount} tagged · ${job.failedCount} failed · ${job.skippedCount} skipped" +
-                if (job.skippedVideos > 0) " (${job.skippedVideos} videos dropped)" else "",
+            text = buildString {
+                append("${job.taggedCount} tagged · ${job.failedCount} failed · ${job.skippedCount} skipped")
+                if (job.backupEnabled) append(" · ${job.backedUpCount} backed up")
+                if (job.skippedVideos > 0) append(" (${job.skippedVideos} videos dropped)")
+            },
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -569,7 +577,10 @@ private fun RecentJobRow(
             }
         }
         Text(
-            text = "${job.taggedCount} tagged · ${job.failedCount} failed · ${job.skippedCount} skipped",
+            text = buildString {
+                append("${job.taggedCount} tagged · ${job.failedCount} failed · ${job.skippedCount} skipped")
+                if (job.backupEnabled) append(" · ${job.backedUpCount} backed up")
+            },
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -621,6 +632,7 @@ private fun formatJobStatusLabel(job: BridgeJobEntity): String = when (job.waiti
         BridgeJobState.PREPARING -> "Preparing 448 px proxies…"
         BridgeJobState.UPLOADING -> "Uploading proxies…"
         BridgeJobState.RUNNING -> "Tagging on PC…"
+        BridgeJobState.BACKING_UP -> "Backing up originals…"
         BridgeJobState.PAUSED -> "Paused"
         else -> job.state
     }

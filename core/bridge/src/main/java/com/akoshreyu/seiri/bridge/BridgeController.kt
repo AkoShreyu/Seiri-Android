@@ -111,7 +111,13 @@ class BridgeController(
         val done = when (job.state) {
             BridgeJobState.PREPARING -> job.preparedCount
             BridgeJobState.UPLOADING -> job.uploadedCount
+            BridgeJobState.BACKING_UP -> job.backedUpCount
             else -> job.taggedCount + job.failedCount + job.skippedCount
+        }
+        val totalForBar = if (job.state == BridgeJobState.BACKING_UP && job.taggedCount > 0) {
+            job.taggedCount
+        } else {
+            job.totalItems
         }
         BridgeProgressUi(
             localJobId = job.localJobId,
@@ -119,10 +125,12 @@ class BridgeController(
             pcName = job.pcName,
             state = job.state,
             done = done,
-            total = job.totalItems,
+            total = totalForBar,
             waitingFor = job.waitingFor,
             paused = job.state == BridgeJobState.PAUSED,
             interrupted = interrupted?.localJobId == job.localJobId,
+            backupEnabled = job.backupEnabled,
+            backedUp = job.backedUpCount,
         )
     }.stateIn(scope, SharingStarted.Eagerly, null)
 
@@ -156,6 +164,9 @@ class BridgeController(
 
     suspend fun lastModelSigForAlbum(albumPath: String): String? =
         dao.lastCompletedModelSigForAlbum(albumPath)
+
+    suspend fun isAlbumBackupEnabled(albumPath: String): Boolean =
+        preferences.isAlbumBackupEnabled(albumPath)
 
     suspend fun pairManual(
         rawHostPort: String,
@@ -215,6 +226,8 @@ class BridgeController(
                     busyWith = res.lease?.busyWith,
                     taggerReady = res.tagger?.ready ?: true,
                     revoked = false,
+                    backupAllowed = res.backup?.allowed == true,
+                    maxOriginalBytes = res.limits?.maxOriginalBytes ?: (500L * 1024L * 1024L),
                 )
             }
             is BridgeApiResult.HttpError -> {
@@ -302,6 +315,7 @@ class BridgeController(
         policy: String,
         wifiOnly: Boolean,
         chargingOnly: Boolean,
+        backupEnabled: Boolean = false,
     ): PlanJobResult {
         val pc = pcRepository.get(pcId)
             ?: return PlanJobResult.Rejected("Selected PC is no longer paired.")
@@ -314,6 +328,7 @@ class BridgeController(
             policy = policy,
             wifiOnly = wifiOnly,
             chargingOnly = chargingOnly,
+            backupEnabled = backupEnabled,
         )
         if (planResult is PlanJobResult.Planned) {
             if (planResult.job.state in BridgeJobState.ACTIVE_STATES) {

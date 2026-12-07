@@ -207,6 +207,20 @@ class UserPreferencesTest {
             assertEquals(false, preferences.bridgeChargingOnly.first())
             assertEquals(null, preferences.bridgeDefaultPcId.first())
             assertEquals("merge", preferences.bridgeRetagPolicy.first())
+            assertEquals(false, preferences.bridgeBackupDefault.first())
+            assertEquals(emptySet<String>(), preferences.bridgeBackupAlbums.first())
+
+            preferences.setBridgeBackupDefault(true)
+            preferences.setBridgeAlbumBackup("/storage/emulated/0/Pictures/Reddit/", true)
+            assertEquals(true, preferences.bridgeBackupDefault.first())
+            assertEquals(setOf("/storage/emulated/0/Pictures/Reddit"), preferences.bridgeBackupAlbums.first())
+            assertEquals(true, preferences.isAlbumBackupEnabled("/storage/emulated/0/Pictures/Other"))
+
+            preferences.setBridgeBackupDefault(false)
+            assertEquals(true, preferences.isAlbumBackupEnabled("/storage/emulated/0/Pictures/Reddit"))
+            assertEquals(false, preferences.isAlbumBackupEnabled("/storage/emulated/0/Pictures/Other"))
+            preferences.setBridgeAlbumBackup("/storage/emulated/0/Pictures/Reddit", false)
+            assertEquals(false, preferences.isAlbumBackupEnabled("/storage/emulated/0/Pictures/Reddit"))
 
             preferences.setBridgeEnabled(true)
             preferences.setBridgeWifiOnly(false)
@@ -229,6 +243,20 @@ class UserPreferencesTest {
             assertEquals(false, preferences.bridgeChargingOnly.first())
             assertEquals(null, preferences.bridgeDefaultPcId.first())
             assertEquals("merge", preferences.bridgeRetagPolicy.first())
+            assertEquals(false, preferences.bridgeBackupDefault.first())
+            assertEquals(emptySet<String>(), preferences.bridgeBackupAlbums.first())
+
+            preferences.setBridgeBackupDefault(true)
+            preferences.setBridgeAlbumBackup("/storage/emulated/0/Pictures/Reddit/", true)
+            assertEquals(true, preferences.bridgeBackupDefault.first())
+            assertEquals(setOf("/storage/emulated/0/Pictures/Reddit"), preferences.bridgeBackupAlbums.first())
+            assertEquals(true, preferences.isAlbumBackupEnabled("/storage/emulated/0/Pictures/Other"))
+
+            preferences.setBridgeBackupDefault(false)
+            assertEquals(true, preferences.isAlbumBackupEnabled("/storage/emulated/0/Pictures/Reddit"))
+            assertEquals(false, preferences.isAlbumBackupEnabled("/storage/emulated/0/Pictures/Other"))
+            preferences.setBridgeAlbumBackup("/storage/emulated/0/Pictures/Reddit", false)
+            assertEquals(false, preferences.isAlbumBackupEnabled("/storage/emulated/0/Pictures/Reddit"))
         } finally {
             directory.toFile().deleteRecursively()
         }

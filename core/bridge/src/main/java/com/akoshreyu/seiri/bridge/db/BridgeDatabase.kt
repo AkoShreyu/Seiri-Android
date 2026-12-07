@@ -22,6 +22,8 @@ import androidx.room.Query
 import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.Transaction
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import kotlinx.coroutines.flow.Flow
 
 @Entity(tableName = "bridge_pc")
@@ -63,6 +65,8 @@ data class BridgeJobEntity(
     @ColumnInfo(name = "model_sig") val modelSig: String? = null,
     @ColumnInfo(name = "error_message") val errorMessage: String? = null,
     @ColumnInfo(name = "worker_restarts") val workerRestarts: Int = 0,
+    @ColumnInfo(name = "backup_enabled") val backupEnabled: Boolean = false,
+    @ColumnInfo(name = "backed_up_count") val backedUpCount: Int = 0,
     @ColumnInfo(name = "created_at") val createdAt: Long,
     @ColumnInfo(name = "updated_at") val updatedAt: Long,
 )
@@ -121,6 +125,9 @@ data class BridgeJobItemEntity(
     @ColumnInfo(name = "result_rating") val resultRating: String? = null,
     @ColumnInfo(name = "result_model_sig") val resultModelSig: String? = null,
     val seq: Int = 0,
+    @ColumnInfo(name = "backup_state") val backupState: String = "none",
+    @ColumnInfo(name = "backup_error") val backupError: String? = null,
+    @ColumnInfo(name = "orig_sha256") val origSha256: String? = null,
 )
 
 @Dao
@@ -347,11 +354,21 @@ interface BridgeDao {
             tagged_count = (SELECT COUNT(*) FROM bridge_job_item WHERE local_job_id = :localJobId AND state = 'tagged'),
             failed_count = (SELECT COUNT(*) FROM bridge_job_item WHERE local_job_id = :localJobId AND state = 'failed'),
             skipped_count = (SELECT COUNT(*) FROM bridge_job_item WHERE local_job_id = :localJobId AND state = 'skipped'),
+            backed_up_count = (SELECT COUNT(*) FROM bridge_job_item WHERE local_job_id = :localJobId AND backup_state = 'backed_up'),
             updated_at = :updatedAt
         WHERE local_job_id = :localJobId
         """,
     )
     suspend fun refreshJobCounts(localJobId: String, updatedAt: Long)
+
+    @Query("SELECT * FROM bridge_job_item WHERE local_job_id = :localJobId AND chunk_index = :chunkIndex AND state = 'tagged' AND backup_state = 'pending' ORDER BY id ASC")
+    suspend fun taggedItemsNeedingBackup(localJobId: String, chunkIndex: Int): List<BridgeJobItemEntity>
+
+    @Query("UPDATE bridge_job_item SET orig_sha256 = :sha256 WHERE id = :id")
+    suspend fun updateItemOrigSha(id: Long, sha256: String)
+
+    @Query("UPDATE bridge_job_item SET backup_state = :backupState, backup_error = :backupError WHERE id = :id")
+    suspend fun updateItemBackupState(id: Long, backupState: String, backupError: String?)
 
     @Query("UPDATE bridge_job SET model_sig = :modelSig, updated_at = :updatedAt WHERE local_job_id = :localJobId")
     suspend fun updateJobModelSig(localJobId: String, modelSig: String, updatedAt: Long)
@@ -386,15 +403,26 @@ interface BridgeDao {
         BridgeJobChunkEntity::class,
         BridgeJobItemEntity::class,
     ],
-    version = 1,
+    version = 2,
     exportSchema = true,
 )
 abstract class BridgeDatabase : RoomDatabase() {
     abstract fun bridge(): BridgeDao
 
     companion object {
+        val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE bridge_job ADD COLUMN backup_enabled INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE bridge_job ADD COLUMN backed_up_count INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE bridge_job_item ADD COLUMN backup_state TEXT NOT NULL DEFAULT 'none'")
+                db.execSQL("ALTER TABLE bridge_job_item ADD COLUMN backup_error TEXT")
+                db.execSQL("ALTER TABLE bridge_job_item ADD COLUMN orig_sha256 TEXT")
+            }
+        }
+
         fun create(context: Context): BridgeDatabase =
             Room.databaseBuilder(context.applicationContext, BridgeDatabase::class.java, "seiri-bridge.db")
+                .addMigrations(MIGRATION_1_2)
                 .build()
     }
 }

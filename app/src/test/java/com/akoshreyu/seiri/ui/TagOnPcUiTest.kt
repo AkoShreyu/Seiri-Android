@@ -277,4 +277,45 @@ class TagOnPcUiTest {
         rule.waitForIdle()
         rule.onNodeWithText("Scan QR code").assertIsDisplayed()
     }
+
+    @Test
+    fun confirmSheetBackupToggleShowsDisabledHintAndCollectionsShowsBackingUpLabel() {
+        val pc = PairedPc("b1", "Workstation", "abcd", "192.168.1.5", 47821, "d1", true, 1000L)
+        rule.setContent {
+            SeiriTheme {
+                ConfirmTagOnPcSheetContent(
+                    albumName = "Reddit",
+                    summary = BridgeSelectionSummary(
+                        imageIds = listOf(1L),
+                        albumPath = "/storage/emulated/0/Pictures/Reddit",
+                        albumName = "Reddit",
+                        skippedVideos = 0,
+                        alreadyTaggedCount = 0,
+                        totalOrigBytes = 1_000_000L,
+                        estimatedProxyBytes = 80_000L,
+                    ),
+                    estimatedProxyBytes = 80_000L,
+                    pcs = listOf(pc),
+                    selectedPcId = pc.bridgeId,
+                    pcStatuses = mapOf(
+                        pc.bridgeId to PcLiveStatus(pc.bridgeId, online = true, checkedAt = 1000L, backupAllowed = false),
+                    ),
+                    policy = BridgePolicy.MERGE,
+                    wifiOnly = true,
+                    chargingOnly = false,
+                    backupEnabled = true,
+                    starting = false,
+                    onSelectPc = {},
+                    onPolicyChange = {},
+                    onWifiOnlyChange = {},
+                    onChargingOnlyChange = {},
+                    onBackupEnabledChange = {},
+                    onDismiss = {},
+                    onStart = {},
+                )
+            }
+        }
+        rule.onNodeWithText("Back up originals to PC").performScrollTo().assertIsDisplayed()
+        rule.onNodeWithText("Backups are off in Seiri Bridge settings on Workstation.").performScrollTo().assertIsDisplayed()
+    }
 }

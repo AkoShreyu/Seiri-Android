@@ -108,6 +108,22 @@ interface BridgeApi {
         proxyFile: File,
     ): BridgeApiResult<PutProxyResult>
 
+    suspend fun headOriginalOffset(
+        endpoint: BridgeEndpoint,
+        serverJobId: String,
+        itemKey: String,
+    ): BridgeApiResult<Long>
+
+    suspend fun putOriginalChunk(
+        endpoint: BridgeEndpoint,
+        serverJobId: String,
+        itemKey: String,
+        offset: Long,
+        chunkBytes: Int,
+        originalFile: File,
+        originalSha256Hex: String,
+    ): BridgeApiResult<PutProxyResult>
+
     suspend fun getResults(
         endpoint: BridgeEndpoint,
         serverJobId: String,
@@ -353,6 +369,55 @@ class HttpBridgeApi(
         endpoint: BridgeEndpoint,
         serverJobId: String,
         itemKey: String,
+    ): BridgeApiResult<Long> = headUploadOffset(
+        endpoint = endpoint,
+        path = "/v1/jobs/$serverJobId/items/$itemKey/proxy",
+    )
+
+    override suspend fun putProxy(
+        endpoint: BridgeEndpoint,
+        serverJobId: String,
+        itemKey: String,
+        offset: Long,
+        proxyFile: File,
+    ): BridgeApiResult<PutProxyResult> = putFileSlice(
+        endpoint = endpoint,
+        path = "/v1/jobs/$serverJobId/items/$itemKey/proxy?offset=${offset.coerceAtLeast(0L)}",
+        offset = offset,
+        maxSliceBytes = Long.MAX_VALUE,
+        file = proxyFile,
+        contentSha256Hex = itemKey,
+    )
+
+    override suspend fun headOriginalOffset(
+        endpoint: BridgeEndpoint,
+        serverJobId: String,
+        itemKey: String,
+    ): BridgeApiResult<Long> = headUploadOffset(
+        endpoint = endpoint,
+        path = "/v1/jobs/$serverJobId/items/$itemKey/original",
+    )
+
+    override suspend fun putOriginalChunk(
+        endpoint: BridgeEndpoint,
+        serverJobId: String,
+        itemKey: String,
+        offset: Long,
+        chunkBytes: Int,
+        originalFile: File,
+        originalSha256Hex: String,
+    ): BridgeApiResult<PutProxyResult> = putFileSlice(
+        endpoint = endpoint,
+        path = "/v1/jobs/$serverJobId/items/$itemKey/original?offset=${offset.coerceAtLeast(0L)}",
+        offset = offset,
+        maxSliceBytes = chunkBytes.toLong().coerceAtLeast(64 * 1024L),
+        file = originalFile,
+        contentSha256Hex = originalSha256Hex,
+    )
+
+    private suspend fun headUploadOffset(
+        endpoint: BridgeEndpoint,
+        path: String,
     ): BridgeApiResult<Long> = withContext(Dispatchers.IO) {
         var conn: HttpsURLConnection? = null
         try {
@@ -360,7 +425,7 @@ class HttpBridgeApi(
                 method = "HEAD",
                 host = endpoint.host,
                 port = endpoint.port,
-                path = "/v1/jobs/$serverJobId/items/$itemKey/proxy",
+                path = path,
                 trustManager = pinnedTrustManager(endpoint.spkiSha256Hex),
                 bearer = "${endpoint.deviceId}.${endpoint.token}",
                 timeoutMs = IO_TIMEOUT_MS,
@@ -379,37 +444,38 @@ class HttpBridgeApi(
         }
     }
 
-    override suspend fun putProxy(
+    private suspend fun putFileSlice(
         endpoint: BridgeEndpoint,
-        serverJobId: String,
-        itemKey: String,
+        path: String,
         offset: Long,
-        proxyFile: File,
+        maxSliceBytes: Long,
+        file: File,
+        contentSha256Hex: String,
     ): BridgeApiResult<PutProxyResult> = withContext(Dispatchers.IO) {
-        if (!proxyFile.isFile) {
-            return@withContext BridgeApiResult.NetworkError("Proxy cache file is missing: ${proxyFile.name}")
+        if (!file.isFile) {
+            return@withContext BridgeApiResult.NetworkError("Upload file is missing: ${file.name}")
         }
-        val fileLen = proxyFile.length()
+        val fileLen = file.length()
         val startOffset = offset.coerceIn(0L, fileLen)
-        val remaining = fileLen - startOffset
+        val remaining = (fileLen - startOffset).coerceAtMost(maxSliceBytes)
         var conn: HttpsURLConnection? = null
         try {
             conn = openConnection(
                 method = "PUT",
                 host = endpoint.host,
                 port = endpoint.port,
-                path = "/v1/jobs/$serverJobId/items/$itemKey/proxy?offset=$startOffset",
+                path = path,
                 trustManager = pinnedTrustManager(endpoint.spkiSha256Hex),
                 bearer = "${endpoint.deviceId}.${endpoint.token}",
                 timeoutMs = IO_TIMEOUT_MS,
             ).apply {
                 doOutput = true
                 setRequestProperty("Content-Type", "application/octet-stream")
-                setRequestProperty(BridgeContract.HEADER_CONTENT_SHA256, itemKey)
+                setRequestProperty(BridgeContract.HEADER_CONTENT_SHA256, contentSha256Hex)
                 setFixedLengthStreamingMode(remaining)
             }
 
-            FileInputStream(proxyFile).use { input ->
+            FileInputStream(file).use { input ->
                 if (startOffset > 0L) {
                     var skipped = 0L
                     while (skipped < startOffset) {
@@ -424,10 +490,13 @@ class HttpBridgeApi(
                 }
                 conn.outputStream.use { out ->
                     val buffer = ByteArray(16 * 1024)
-                    while (true) {
-                        val read = input.read(buffer)
+                    var left = remaining
+                    while (left > 0L) {
+                        val toRead = minOf(buffer.size.toLong(), left).toInt()
+                        val read = input.read(buffer, 0, toRead)
                         if (read < 0) break
                         out.write(buffer, 0, read)
+                        left -= read
                     }
                     out.flush()
                 }

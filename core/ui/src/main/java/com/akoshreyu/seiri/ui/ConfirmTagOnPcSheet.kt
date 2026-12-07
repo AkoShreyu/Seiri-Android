@@ -92,6 +92,7 @@ fun ConfirmTagOnPcSheet(
     var policy by remember(prompt) { mutableStateOf(BridgePolicy.MERGE) }
     var wifiOnly by remember(prompt) { mutableStateOf(true) }
     var chargingOnly by remember(prompt) { mutableStateOf(false) }
+    var backupEnabled by remember(prompt) { mutableStateOf(false) }
     var starting by remember(prompt) { mutableStateOf(false) }
 
     val notificationLauncher = rememberLauncherForActivityResult(
@@ -107,6 +108,7 @@ fun ConfirmTagOnPcSheet(
         policy = preferences.bridgeRetagPolicy.first()
         wifiOnly = preferences.bridgeWifiOnly.first()
         chargingOnly = preferences.bridgeChargingOnly.first()
+        backupEnabled = bridge.isAlbumBackupEnabled(prompt.albumPath)
         previousAlbumModelSig = bridge.lastModelSigForAlbum(prompt.albumPath)
         val computed = bridge.summarizeSelection(prompt.ids, prompt.albumPath, prompt.albumName)
         summary = computed
@@ -135,11 +137,13 @@ fun ConfirmTagOnPcSheet(
         policy = policy,
         wifiOnly = wifiOnly,
         chargingOnly = chargingOnly,
+        backupEnabled = backupEnabled,
         starting = starting,
         onSelectPc = { selectedPcId = it },
         onPolicyChange = { policy = it },
         onWifiOnlyChange = { wifiOnly = it },
         onChargingOnlyChange = { chargingOnly = it },
+        onBackupEnabledChange = { backupEnabled = it },
         onDismiss = onDismiss,
         onStart = {
             val currentSummary = summary ?: return@ConfirmTagOnPcSheetContent
@@ -159,6 +163,7 @@ fun ConfirmTagOnPcSheet(
                     policy = policy,
                     wifiOnly = wifiOnly,
                     chargingOnly = chargingOnly,
+                    backupEnabled = backupEnabled && (pcStatuses[pcId]?.backupAllowed != false),
                 )
                 starting = false
                 when (res) {
@@ -188,11 +193,13 @@ fun ConfirmTagOnPcSheetContent(
     policy: String,
     wifiOnly: Boolean,
     chargingOnly: Boolean,
+    backupEnabled: Boolean = false,
     starting: Boolean,
     onSelectPc: (String) -> Unit,
     onPolicyChange: (String) -> Unit,
     onWifiOnlyChange: (Boolean) -> Unit,
     onChargingOnlyChange: (Boolean) -> Unit,
+    onBackupEnabledChange: (Boolean) -> Unit = {},
     onDismiss: () -> Unit,
     onStart: () -> Unit,
 ) {
@@ -386,6 +393,34 @@ fun ConfirmTagOnPcSheetContent(
                 ) {
                     Text("Only while charging", style = MaterialTheme.typography.bodyMedium)
                     Switch(checked = chargingOnly, onCheckedChange = onChargingOnlyChange)
+                }
+                val backupBlockedOnPc = liveStatus != null && !liveStatus.backupAllowed
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                        Text("Back up originals to PC", style = MaterialTheme.typography.bodyMedium)
+                        if (backupBlockedOnPc) {
+                            Text(
+                                text = "Backups are off in Seiri Bridge settings on ${selectedPc.name}.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        } else if (backupEnabled) {
+                            Text(
+                                text = "Uploads untouched originals after tagging finishes.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                    Switch(
+                        checked = backupEnabled && !backupBlockedOnPc,
+                        enabled = !backupBlockedOnPc,
+                        onCheckedChange = onBackupEnabledChange,
+                    )
                 }
             }
 

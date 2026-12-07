@@ -223,6 +223,14 @@ class UserPreferences private constructor(
         dataStore.data.map { if (it[BRIDGE_RETAG_POLICY] == "replace") "replace" else "merge" }.distinctUntilChanged()
     }
 
+    val bridgeBackupDefault: Flow<Boolean> by lazy {
+        dataStore.data.map { it[BRIDGE_BACKUP_DEFAULT] == true }.distinctUntilChanged()
+    }
+
+    val bridgeBackupAlbums: Flow<Set<String>> by lazy {
+        dataStore.data.map { it[BRIDGE_BACKUP_ALBUMS].orEmpty() }.distinctUntilChanged()
+    }
+
     suspend fun setBridgeEnabled(enabled: Boolean) {
         dataStore.edit { prefs ->
             if (enabled) prefs[BRIDGE_ENABLED] = true else prefs.remove(BRIDGE_ENABLED)
@@ -251,6 +259,29 @@ class UserPreferences private constructor(
         dataStore.edit { prefs ->
             if (policy == "replace") prefs[BRIDGE_RETAG_POLICY] = "replace" else prefs.remove(BRIDGE_RETAG_POLICY)
         }
+    }
+
+    suspend fun setBridgeBackupDefault(enabled: Boolean) {
+        dataStore.edit { prefs ->
+            if (enabled) prefs[BRIDGE_BACKUP_DEFAULT] = true else prefs.remove(BRIDGE_BACKUP_DEFAULT)
+        }
+    }
+
+    suspend fun setBridgeAlbumBackup(albumPath: String, enabled: Boolean) {
+        val normalized = FolderRules.normalizeFolderPath(albumPath)
+        if (normalized.isEmpty()) return
+        dataStore.edit { prefs ->
+            val current = prefs[BRIDGE_BACKUP_ALBUMS].orEmpty().toMutableSet()
+            if (enabled) current.add(normalized) else current.remove(normalized)
+            if (current.isEmpty()) prefs.remove(BRIDGE_BACKUP_ALBUMS) else prefs[BRIDGE_BACKUP_ALBUMS] = current
+        }
+    }
+
+    suspend fun isAlbumBackupEnabled(albumPath: String): Boolean {
+        val normalized = FolderRules.normalizeFolderPath(albumPath)
+        val prefs = dataStore.data.first()
+        if (prefs[BRIDGE_BACKUP_DEFAULT] == true) return true
+        return normalized.isNotEmpty() && normalized in prefs[BRIDGE_BACKUP_ALBUMS].orEmpty()
     }
 
     suspend fun currentStartTab(): String = startTab.first()
@@ -660,6 +691,8 @@ class UserPreferences private constructor(
         private val BRIDGE_CHARGING_ONLY = booleanPreferencesKey("bridge_charging_only")
         private val BRIDGE_DEFAULT_PC_ID = stringPreferencesKey("bridge_default_pc_id")
         private val BRIDGE_RETAG_POLICY = stringPreferencesKey("bridge_retag_policy")
+        private val BRIDGE_BACKUP_DEFAULT = booleanPreferencesKey("bridge_backup_default")
+        private val BRIDGE_BACKUP_ALBUMS = stringSetPreferencesKey("bridge_backup_albums")
         private val SHORTCUT_KEYS = setOf(AlbumSources.ALL, AlbumSources.FAVORITES, AlbumSources.TRASH)
     }
 }

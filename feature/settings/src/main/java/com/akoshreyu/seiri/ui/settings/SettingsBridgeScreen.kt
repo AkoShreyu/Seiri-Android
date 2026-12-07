@@ -31,14 +31,17 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.Backup
 import androidx.compose.material.icons.outlined.BatteryChargingFull
 import androidx.compose.material.icons.outlined.BatterySaver
 import androidx.compose.material.icons.outlined.Computer
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.DeleteSweep
+import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.QrCodeScanner
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Wifi
@@ -50,6 +53,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -57,9 +61,11 @@ import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -76,6 +82,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.akoshreyu.seiri.bridge.BridgeContract
+import com.akoshreyu.seiri.bridge.BridgeJobPlanner
 import com.akoshreyu.seiri.bridge.BridgePolicy
 import com.akoshreyu.seiri.bridge.BridgeQrParser
 import com.akoshreyu.seiri.bridge.DiscoveredPc
@@ -83,6 +90,7 @@ import com.akoshreyu.seiri.bridge.LocalNetworkPermission
 import com.akoshreyu.seiri.bridge.PairAttemptResult
 import com.akoshreyu.seiri.bridge.PairedPc
 import com.akoshreyu.seiri.bridge.PcLiveStatus
+import com.akoshreyu.seiri.data.FolderRules
 import com.akoshreyu.seiri.settings.R
 import com.akoshreyu.seiri.ui.LocalSeiriGraph
 import com.akoshreyu.seiri.ui.R as UiR
@@ -107,10 +115,14 @@ fun SettingsBridgeScreen(
     val wifiOnly by preferences.bridgeWifiOnly.collectAsStateWithLifecycle(true)
     val chargingOnly by preferences.bridgeChargingOnly.collectAsStateWithLifecycle(false)
     val policy by preferences.bridgeRetagPolicy.collectAsStateWithLifecycle(BridgePolicy.MERGE)
+    val backupDefault by preferences.bridgeBackupDefault.collectAsStateWithLifecycle(false)
+    val backupAlbums by preferences.bridgeBackupAlbums.collectAsStateWithLifecycle(emptySet())
+    val browseState by graph.repository.browse.collectAsStateWithLifecycle()
 
     var pairDialogHost by remember { mutableStateOf<String?>(null) }
     var pairDialogExpectedPin by remember { mutableStateOf<String?>(null) }
     var forgetTarget by remember { mutableStateOf<PairedPc?>(null) }
+    var backupAlbumsSheetOpen by remember { mutableStateOf(false) }
     var pendingPairAfterPermission by remember { mutableStateOf(false) }
     var qrScannerReady by remember { mutableStateOf(false) }
 
@@ -242,6 +254,54 @@ fun SettingsBridgeScreen(
                 }
             },
         )
+    }
+
+    if (backupAlbumsSheetOpen) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { backupAlbumsSheetOpen = false },
+            sheetState = sheetState,
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        ) {
+            Text(
+                text = stringResource(R.string.bridge_backup_albums_title),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
+            )
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 24.dp),
+            ) {
+                items(browseState.albums, key = { it.path }) { album ->
+                    val normPath = FolderRules.normalizeFolderPath(album.path)
+                    val checked = normPath in backupAlbums
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 20.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                            Text(album.name, style = MaterialTheme.typography.bodyLarge)
+                            Text(
+                                text = BridgeJobPlanner.relativeAlbumPath(album.path),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Switch(
+                            checked = checked,
+                            onCheckedChange = { isChecked ->
+                                scope.launch { preferences.setBridgeAlbumBackup(album.path, isChecked) }
+                            },
+                        )
+                    }
+                }
+            }
+        }
     }
 
     Scaffold(
@@ -439,6 +499,34 @@ fun SettingsBridgeScreen(
                             text = stringResource(R.string.bridge_policy_help),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+
+            item {
+                SettingsCardGroup(title = "BACKUP ORIGINALS") {
+                    SettingsSwitchItem(
+                        title = stringResource(R.string.bridge_backup_default),
+                        summary = stringResource(R.string.bridge_backup_default_summary),
+                        checked = backupDefault,
+                        onCheckedChange = { checked ->
+                            scope.launch { preferences.setBridgeBackupDefault(checked) }
+                        },
+                        icon = Icons.Outlined.Backup,
+                    )
+                    if (browseState.albums.isNotEmpty()) {
+                        SettingsDivider()
+                        val summary = if (backupAlbums.isEmpty()) {
+                            "No albums explicitly opted in"
+                        } else {
+                            "${backupAlbums.size} album(s) opted in"
+                        }
+                        SettingsActionItem(
+                            title = stringResource(R.string.bridge_backup_albums_title),
+                            summary = summary,
+                            icon = Icons.Outlined.Folder,
+                            onClick = { backupAlbumsSheetOpen = true },
                         )
                     }
                 }

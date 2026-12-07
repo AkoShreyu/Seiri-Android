@@ -12,6 +12,8 @@ package com.akoshreyu.seiri.bridge
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
+import java.io.File
+import java.io.FileInputStream
 import java.security.KeyStore
 import java.security.MessageDigest
 import java.security.SecureRandom
@@ -41,6 +43,19 @@ object BridgeCrypto {
 
     fun sha256Hex(bytes: ByteArray): String =
         sha256(bytes).toHexLower()
+
+    fun sha256Hex(file: File): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        val buffer = ByteArray(16 * 1024)
+        FileInputStream(file).use { input ->
+            while (true) {
+                val read = input.read(buffer)
+                if (read < 0) break
+                digest.update(buffer, 0, read)
+            }
+        }
+        return digest.digest().toHexLower()
+    }
 
     fun spkiSha256(certificate: X509Certificate): ByteArray =
         sha256(certificate.publicKey.encoded)

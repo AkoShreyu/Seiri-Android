@@ -480,6 +480,20 @@ class BridgeJobEngineTest {
             return BridgeApiResult.Success(Unit)
         }
 
+        override suspend fun headOriginalOffset(endpoint: BridgeEndpoint, serverJobId: String, itemKey: String) =
+            BridgeApiResult.Success(0L)
+
+        override suspend fun putOriginalChunk(
+            endpoint: BridgeEndpoint,
+            serverJobId: String,
+            itemKey: String,
+            offset: Long,
+            chunkBytes: Int,
+            originalFile: File,
+            originalSha256Hex: String,
+        ): BridgeApiResult<PutProxyResult> =
+            BridgeApiResult.Success(PutProxyResult.Ok(PutChunkResponse(originalFile.length(), complete = true)))
+
         override suspend fun cancelJob(endpoint: BridgeEndpoint, serverJobId: String) = BridgeApiResult.Success(Unit)
 
         override suspend fun deleteJob(endpoint: BridgeEndpoint, serverJobId: String) = BridgeApiResult.Success(Unit)
