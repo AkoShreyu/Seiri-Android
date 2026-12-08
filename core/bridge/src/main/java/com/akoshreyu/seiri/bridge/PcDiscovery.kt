@@ -87,6 +87,18 @@ object NsdTxtParser {
         val chosen = v4SiteLocal ?: v4Any ?: anyNonLoopback ?: addresses.first()
         return chosen.hostAddress?.substringBefore('%')
     }
+
+    /**
+     * TXT `fp` is the leading hex of the SPKI SHA-256 (8 chars in the contract).
+     * A missing or shorter prefix does not match.
+     */
+    fun spkiPrefixMatches(prefix: String?, spkiSha256Hex: String): Boolean {
+        val fp = prefix?.trim()?.lowercase().orEmpty()
+        if (fp.length < 8 || fp.length > 64) return false
+        if (!fp.all { it in '0'..'9' || it in 'a'..'f' }) return false
+        val spki = spkiSha256Hex.trim().lowercase()
+        return spki.length >= fp.length && spki.startsWith(fp)
+    }
 }
 
 class NsdPcDiscovery(

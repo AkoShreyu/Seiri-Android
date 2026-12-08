@@ -74,6 +74,25 @@ class SidecarWriteBack(
             val matchingItems = dao.itemsByKey(localJobId, chunkIndex, result.itemKey)
             if (matchingItems.isEmpty()) continue
 
+            if (result.status == "skipped") {
+                for (item in matchingItems) {
+                    if (isSettled(item.state)) continue
+                    dao.updateItemResult(
+                        id = item.id,
+                        state = BridgeItemState.SKIPPED,
+                        error = result.error ?: "skipped",
+                        errorMessage = result.message ?: "Skipped on PC",
+                        retryable = result.retryable == true,
+                        sidecar = null,
+                        tagCount = 0,
+                        rating = null,
+                        modelSig = result.modelSig,
+                        seq = result.seq,
+                    )
+                }
+                continue
+            }
+
             if (result.status != "tagged") {
                 for (item in matchingItems) {
                     if (isSettled(item.state)) continue

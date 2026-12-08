@@ -629,6 +629,7 @@ class BridgeJobEngine(
                     val chunkDoneOnServer = status.state in BridgeJobState.TERMINAL_STATES || status.state == "expired"
                     val morePages = page.results.size >= 500 && page.lastSeq > chunk.ackedSeq
                     if (!morePages && chunkDoneOnServer && (page.done || page.lastSeq <= chunk.ackedSeq)) {
+                        serverStopOutcome(job, chunk, status, jobCacheDir)?.let { return it }
                         chunk = chunk.copy(
                             state = status.state,
                             waitingFor = status.queue.waitingFor,
@@ -636,16 +637,12 @@ class BridgeJobEngine(
                             message = status.message,
                         )
                         dao.upsertChunk(chunk)
-                        if (status.state == BridgeJobState.FAILED) {
-                            val errMsg = status.message ?: "PC job failed"
-                            dao.updateJobState(job.localJobId, BridgeJobState.FAILED, null, errMsg, clock())
-                            return EngineOutcome.Failed(errMsg)
-                        }
                         break
                     }
                 } while (pageHasMore(fetchedAnyResult, status.lastSeq, chunk.ackedSeq))
 
                 if (status.state in BridgeJobState.TERMINAL_STATES || status.state == "expired") {
+                    serverStopOutcome(job, chunk, status, jobCacheDir)?.let { return it }
                     chunk = chunk.copy(
                         state = status.state,
                         waitingFor = null,
@@ -653,11 +650,6 @@ class BridgeJobEngine(
                         message = status.message,
                     )
                     dao.upsertChunk(chunk)
-                    if (status.state == BridgeJobState.FAILED) {
-                        val errMsg = status.message ?: "PC job failed"
-                        dao.updateJobState(job.localJobId, BridgeJobState.FAILED, null, errMsg, clock())
-                        return EngineOutcome.Failed(errMsg)
-                    }
                     break
                 }
 
@@ -862,6 +854,119 @@ class BridgeJobEngine(
     private fun pageHasMore(fetched: Boolean, serverLastSeq: Int, ackedSeq: Int): Boolean =
         fetched && serverLastSeq > ackedSeq
 
+    /**
+     * Terminal server states that must not be stored as a normal completion.
+     * Returns null for completed / completedWithErrors / expired so the caller records the chunk.
+     */
+    private suspend fun serverStopOutcome(
+        job: BridgeJobEntity,
+        chunk: BridgeJobChunkEntity,
+        status: JobStatusResponse,
+        jobCacheDir: File,
+    ): EngineOutcome? {
+        if (status.state == BridgeJobState.CANCELLED) {
+            return finishCancelledByServer(job, chunk, status, jobCacheDir)
+        }
+        if (status.state == BridgeJobState.FAILED &&
+            isModelMissingFailure(job.localJobId, chunk.chunkIndex, status)
+        ) {
+            return pauseForMissingModel(job.localJobId, chunk.chunkIndex)
+        }
+        if (status.state == BridgeJobState.FAILED) {
+            dao.upsertChunk(
+                chunk.copy(
+                    state = status.state,
+                    waitingFor = null,
+                    modelSig = status.modelSig ?: chunk.modelSig,
+                    message = status.message,
+                ),
+            )
+            val errMsg = status.message ?: "PC job failed"
+            dao.updateJobState(job.localJobId, BridgeJobState.FAILED, null, errMsg, clock())
+            return EngineOutcome.Failed(errMsg)
+        }
+        return null
+    }
+
+    private suspend fun finishCancelledByServer(
+        job: BridgeJobEntity,
+        chunk: BridgeJobChunkEntity,
+        status: JobStatusResponse,
+        jobCacheDir: File,
+    ): EngineOutcome {
+        val items = dao.itemsForChunk(job.localJobId, chunk.chunkIndex)
+        for (item in items) {
+            if (item.state == BridgeItemState.TAGGED ||
+                item.state == BridgeItemState.FAILED ||
+                item.state == BridgeItemState.SKIPPED
+            ) {
+                continue
+            }
+            dao.updateItemState(
+                id = item.id,
+                state = BridgeItemState.SKIPPED,
+                error = "cancelled",
+                errorMessage = "Cancelled on PC",
+                retryable = false,
+            )
+        }
+        dao.upsertChunk(
+            chunk.copy(
+                state = BridgeJobState.CANCELLED,
+                waitingFor = null,
+                modelSig = status.modelSig ?: chunk.modelSig,
+                message = status.message,
+            ),
+        )
+        dao.refreshJobCounts(job.localJobId, clock())
+        dao.updateJobState(job.localJobId, BridgeJobState.CANCELLED, null, status.message, clock())
+        deleteCacheDir(jobCacheDir)
+        return EngineOutcome.CancelledByUser
+    }
+
+    private suspend fun isModelMissingFailure(
+        localJobId: String,
+        chunkIndex: Int,
+        status: JobStatusResponse,
+    ): Boolean {
+        if (messageCarriesCode(status.message, "model_missing")) return true
+        val items = dao.itemsForChunk(localJobId, chunkIndex)
+        val relevant = items.filter { it.state != BridgeItemState.SKIPPED }
+        if (relevant.isEmpty()) return false
+        return relevant.all { it.state == BridgeItemState.FAILED && it.error == "model_missing" }
+    }
+
+    private suspend fun pauseForMissingModel(localJobId: String, chunkIndex: Int): EngineOutcome {
+        // Put model_missing rows back to an open state so a resume polls again, matching the HTTP pause.
+        // Leaving them FAILED would settle the chunk as completed on the next run.
+        val items = dao.itemsForChunk(localJobId, chunkIndex)
+        for (item in items) {
+            if (item.state == BridgeItemState.TAGGED || item.state == BridgeItemState.SKIPPED) continue
+            val fromModel = item.error == "model_missing" || item.state != BridgeItemState.FAILED
+            if (!fromModel) continue
+            val state = when (item.state) {
+                BridgeItemState.DECLARED, BridgeItemState.PREPARED -> item.state
+                BridgeItemState.FAILED -> BridgeItemState.QUEUED
+                else -> item.state
+            }
+            dao.updateItemState(
+                id = item.id,
+                state = state,
+                error = "model_missing",
+                errorMessage = MODEL_MISSING_MESSAGE,
+                retryable = true,
+            )
+        }
+        dao.refreshJobCounts(localJobId, clock())
+        dao.updateJobState(localJobId, BridgeJobState.PAUSED, "model", MODEL_MISSING_MESSAGE, clock())
+        return EngineOutcome.RetryLater(MODEL_MISSING_MESSAGE)
+    }
+
+    private fun messageCarriesCode(message: String?, code: String): Boolean {
+        if (message.isNullOrBlank()) return false
+        return message.split(Regex("[^A-Za-z0-9_]+")).any { it.equals(code, ignoreCase = true) }
+    }
+
     private suspend fun uploadSingleProxy(
         localJobId: String,
         endpoint: BridgeEndpoint,
@@ -914,7 +1019,7 @@ class BridgeJobEngine(
         /** Proxy HEAD/PUT. Item 4xx fails that item only. */
         ITEM,
 
-        /** Original backup HEAD/PUT. 403 unauthorized skips backup, it does not revoke the device. */
+        /** Original backup HEAD/PUT. 403 unauthorized or backup_unavailable skips backup and does not revoke the device. */
         BACKUP,
     }
 
@@ -943,6 +1048,7 @@ class BridgeJobEngine(
             when (val res = block()) {
                 is BridgeApiResult.Success -> return CallOutcome.Ok(res.value)
                 is BridgeApiResult.PinMismatch -> {
+                    pcRepository.revertAfterPinMismatch(endpoint.bridgeId, endpoint.host, endpoint.port)
                     val msg = "PC TLS certificate changed (${res.expectedShort} -> ${res.actualShort}). Re-pair this PC."
                     dao.updateJobState(localJobId, BridgeJobState.PAUSED, "pin_mismatch", msg, clock())
                     return CallOutcome.Abort(EngineOutcome.Failed(msg))
@@ -952,7 +1058,9 @@ class BridgeJobEngine(
                     return CallOutcome.Abort(EngineOutcome.Failed(res.message))
                 }
                 is BridgeApiResult.HttpError -> {
-                    val backupDisabled = scope == CallScope.BACKUP && res.status == 403 && res.code == "unauthorized"
+                    val backupDisabled = scope == CallScope.BACKUP &&
+                        res.status == 403 &&
+                        (res.code == "unauthorized" || res.code == "backup_unavailable")
                     when {
                         res.code == "device_revoked" -> {
                             pcRepository.markRevoked(endpoint.bridgeId)
@@ -989,9 +1097,8 @@ class BridgeJobEngine(
                             return CallOutcome.Abort(EngineOutcome.RetryLater(msg))
                         }
                         res.code == "model_missing" -> {
-                            val msg = "No tagging model enabled/installed on PC Seiri."
-                            dao.updateJobState(localJobId, BridgeJobState.PAUSED, "model", msg, clock())
-                            return CallOutcome.Abort(EngineOutcome.RetryLater(msg))
+                            dao.updateJobState(localJobId, BridgeJobState.PAUSED, "model", MODEL_MISSING_MESSAGE, clock())
+                            return CallOutcome.Abort(EngineOutcome.RetryLater(MODEL_MISSING_MESSAGE))
                         }
                         res.status in 500..599 && attempt < 2 -> {
                             delay(backoffMs)
@@ -1043,7 +1150,7 @@ class BridgeJobEngine(
 
     private fun itemFailureRetryable(error: BridgeApiResult.HttpError): Boolean = when (error.code) {
         "hash_mismatch", "not_found", "worker_crashed" -> true
-        "unsupported_type", "too_large", "decode_failed", "cancelled", "unauthorized" -> false
+        "unsupported_type", "too_large", "decode_failed", "cancelled", "unauthorized", "backup_unavailable" -> false
         else -> error.status == 408 || error.status == 409 || error.status == 425 || error.status in 500..599
     }
 
@@ -1162,5 +1269,6 @@ class BridgeJobEngine(
     companion object {
         private const val DEFAULT_POLL_INTERVAL_MS = 2_000L
         private const val NOTIFY_THROTTLE_MS = 600L
+        private const val MODEL_MISSING_MESSAGE = "No tagging model enabled/installed on PC Seiri."
     }
 }

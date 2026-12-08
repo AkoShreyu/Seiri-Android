@@ -139,6 +139,7 @@ class BridgeController(
 
     init {
         scope.launch {
+            pcRepository.revertUnverifiedEndpoints()
             discovery.discovered.collect { list ->
                 if (list.isNotEmpty()) {
                     reconcileDiscoveredEndpoints(list)
@@ -255,12 +256,15 @@ class BridgeController(
                 checkedAt = now,
                 error = info.message,
             )
-            is BridgeApiResult.PinMismatch -> PcLiveStatus(
-                bridgeId = pc.bridgeId,
-                online = false,
-                checkedAt = now,
-                error = "PC certificate changed (${info.expectedShort} != ${info.actualShort}). Re-pair needed.",
-            )
+            is BridgeApiResult.PinMismatch -> {
+                pcRepository.revertAfterPinMismatch(pc.bridgeId, pc.lastHost, pc.lastPort)
+                PcLiveStatus(
+                    bridgeId = pc.bridgeId,
+                    online = false,
+                    checkedAt = now,
+                    error = "PC certificate changed (${info.expectedShort} != ${info.actualShort}). Re-pair needed.",
+                )
+            }
             is BridgeApiResult.NetworkError -> PcLiveStatus(
                 bridgeId = pc.bridgeId,
                 online = false,
@@ -415,29 +419,37 @@ class BridgeController(
         onProgress: suspend (EngineNotificationProgress) -> Unit,
     ): EngineOutcome = engine.run(localJobId, isStopped, stopReason, onProgress)
 
-    private suspend fun reconcileDiscoveredEndpoints(discovered: List<DiscoveredPc>) {
+    internal suspend fun reconcileDiscoveredEndpoints(discovered: List<DiscoveredPc>) {
         val byId = discovered.associateBy { it.bridgeId }
         val paired = pcRepository.list()
         for (pc in paired) {
             val hit = byId[pc.bridgeId] ?: continue
             val hostChanged = hit.host != pc.lastHost || hit.port != pc.lastPort
-            if (hostChanged) {
+            val accepted = hostChanged && discoveredHostAccepted(hit, pc.spkiSha256)
+            if (accepted) {
                 pcRepository.updateEndpoint(pc.bridgeId, hit.host, hit.port)
             }
             val currentStatus = _pcStatuses.value[pc.bridgeId]
-            if (hostChanged || currentStatus == null || !currentStatus.online) {
+            if (accepted || currentStatus == null || !currentStatus.online) {
                 refreshPcStatus(pc.bridgeId)
             }
         }
     }
 
-    private suspend fun resolveUpdatedEndpointFromDiscovery(current: BridgeEndpoint): BridgeEndpoint? {
+    internal suspend fun resolveUpdatedEndpointFromDiscovery(current: BridgeEndpoint): BridgeEndpoint? {
         val hit = discovery.discovered.value.firstOrNull { it.bridgeId == current.bridgeId } ?: return null
+        if (!discoveredHostAccepted(hit, current.spkiSha256Hex)) return null
         if (hit.host != current.host || hit.port != current.port) {
             pcRepository.updateEndpoint(current.bridgeId, hit.host, hit.port)
             return current.copy(host = hit.host, port = hit.port)
         }
         return null
+    }
+
+    private fun discoveredHostAccepted(hit: DiscoveredPc, storedSpkiSha256: String): Boolean {
+        if (!NsdTxtParser.spkiPrefixMatches(hit.spkiFingerprintPrefix, storedSpkiSha256)) return false
+        if (pcRepository.isRejectedDiscovery(hit.bridgeId, hit.host, hit.port)) return false
+        return true
     }
 
     private fun enqueueWorker(job: BridgeJobEntity) {

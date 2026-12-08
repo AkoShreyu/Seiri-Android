@@ -19,8 +19,13 @@ import com.akoshreyu.seiri.data.UserPreferences
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
+import androidx.sqlite.db.SupportSQLiteDatabase
+import androidx.sqlite.db.SupportSQLiteOpenHelper
+import androidx.sqlite.db.framework.FrameworkSQLiteOpenHelperFactory
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -110,8 +115,65 @@ class PcDiscoveryTest {
                 ),
             )
             assertEquals("wd-eva02@v3", db.bridge().lastCompletedModelSigForAlbum("/storage/emulated/0/Pictures/Art"))
+
+            val pinned = db.bridge().getPc("bridge-1")!!
+            assertEquals("192.168.1.10", pinned.pinnedHost)
+            assertEquals(47821, pinned.pinnedPort)
+            repo.revertAfterPinMismatch("bridge-1", "192.168.1.99", 47822)
+            val restored = repo.get("bridge-1")!!
+            assertEquals("192.168.1.10", restored.lastHost)
+            assertEquals(47821, restored.lastPort)
+            assertTrue(repo.isRejectedDiscovery("bridge-1", "192.168.1.99", 47822))
+            assertFalse(repo.isRejectedDiscovery("bridge-1", "192.168.1.10", 47821))
         } finally {
             db.close()
+            tempRoot.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun spkiPrefixMustMatchStoredPin() {
+        val spki = "ab".repeat(32)
+        assertTrue(NsdTxtParser.spkiPrefixMatches("ABABABAB", spki))
+        assertTrue(NsdTxtParser.spkiPrefixMatches(spki, spki))
+        assertFalse(NsdTxtParser.spkiPrefixMatches("abababab", "ac" + "ab".repeat(31)))
+        assertFalse(NsdTxtParser.spkiPrefixMatches(null, spki))
+        assertFalse(NsdTxtParser.spkiPrefixMatches("", spki))
+        assertFalse(NsdTxtParser.spkiPrefixMatches("abc", spki))
+        assertFalse(NsdTxtParser.spkiPrefixMatches("zzzzzzzz", spki))
+    }
+
+    @Test
+    fun migration2To3CopiesPinnedEndpointFromLastHost() {
+        val tempRoot = Files.createTempDirectory("seiri-mig-23").toFile()
+        val dbFile = File(tempRoot, "v2-bridge.db")
+        val helper = FrameworkSQLiteOpenHelperFactory().create(
+            SupportSQLiteOpenHelper.Configuration.builder(ApplicationProvider.getApplicationContext())
+                .name(dbFile.absolutePath)
+                .callback(object : SupportSQLiteOpenHelper.Callback(2) {
+                    override fun onCreate(db: SupportSQLiteDatabase) {
+                        db.execSQL(
+                            "CREATE TABLE bridge_pc (bridge_id TEXT NOT NULL PRIMARY KEY, name TEXT NOT NULL, spki_sha256 TEXT NOT NULL, last_host TEXT NOT NULL, last_port INTEGER NOT NULL, device_id TEXT NOT NULL, encrypted_token TEXT NOT NULL, token_iv TEXT NOT NULL, is_default INTEGER NOT NULL, last_seen_at INTEGER NOT NULL, revoked INTEGER NOT NULL, model_sig TEXT)",
+                        )
+                        db.execSQL(
+                            "INSERT INTO bridge_pc VALUES ('b1','Desk','aa', '192.168.1.10', 47821, 'dev', 'tok', 'iv', 1, 10, 0, NULL)",
+                        )
+                    }
+
+                    override fun onUpgrade(db: SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+                })
+                .build(),
+        )
+        try {
+            val rawDb = helper.writableDatabase
+            BridgeDatabase.MIGRATION_2_3.migrate(rawDb)
+            rawDb.query("SELECT pinned_host, pinned_port FROM bridge_pc WHERE bridge_id = 'b1'").use { c ->
+                assertTrue(c.moveToFirst())
+                assertEquals("192.168.1.10", c.getString(0))
+                assertEquals(47821, c.getInt(1))
+            }
+        } finally {
+            helper.close()
             tempRoot.deleteRecursively()
         }
     }

@@ -16,6 +16,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import java.util.concurrent.ConcurrentHashMap
 
 data class PairedPc(
     val bridgeId: String,
@@ -35,6 +36,8 @@ class PairedPcRepository(
     private val preferences: UserPreferences,
     private val cipher: TokenCipher = AndroidKeystoreTokenCipher(),
 ) {
+    /** Hosts that failed the SPKI pin after a discovery update. Cleared when that host later passes. */
+    private val rejectedDiscovery = ConcurrentHashMap<String, String>()
     val pcs: Flow<List<PairedPc>> = combine(
         dao.observePcs(),
         preferences.bridgeDefaultPcId,
@@ -93,12 +96,15 @@ class PairedPcRepository(
         val hadPcs = dao.listPcs().any { it.bridgeId != pairResponse.bridgeId }
         val makeDefault = !hadPcs || preferences.bridgeDefaultPcId.first() == null ||
             preferences.bridgeDefaultPcId.first() == pairResponse.bridgeId
+        rejectedDiscovery.remove(pairResponse.bridgeId)
         val entity = PairedPcEntity(
             bridgeId = pairResponse.bridgeId,
             name = pairResponse.bridgeName,
             spkiSha256 = spkiSha256Hex,
             lastHost = host,
             lastPort = port,
+            pinnedHost = host,
+            pinnedPort = port,
             deviceId = pairResponse.deviceId,
             encryptedToken = encrypted.ciphertextBase64,
             tokenIv = encrypted.ivBase64,
@@ -125,11 +131,50 @@ class PairedPcRepository(
         if (modelSig != null) {
             dao.updatePcModelSig(bridgeId, modelSig, nowMillis)
         }
+        if (rejectedDiscovery[bridgeId] == discoveryKey(host, port)) {
+            rejectedDiscovery.remove(bridgeId)
+        }
     }
 
     suspend fun updateEndpoint(bridgeId: String, host: String, port: Int) {
         dao.updatePcEndpoint(bridgeId, host, port)
     }
+
+    fun isRejectedDiscovery(bridgeId: String, host: String, port: Int): Boolean =
+        rejectedDiscovery[bridgeId] == discoveryKey(host, port)
+
+    /**
+     * A pin failure on [failedHost] drops that discovery and restores the last host
+     * whose certificate matched the stored SPKI.
+     */
+    suspend fun revertAfterPinMismatch(bridgeId: String, failedHost: String, failedPort: Int) {
+        val entity = dao.getPc(bridgeId) ?: return
+        val pinnedHost = entity.pinnedHost
+        val pinnedPort = entity.pinnedPort
+        if (pinnedHost.isNotBlank() && pinnedPort in 1..65535 &&
+            (failedHost != pinnedHost || failedPort != pinnedPort)
+        ) {
+            rejectedDiscovery[bridgeId] = discoveryKey(failedHost, failedPort)
+        }
+        restorePinned(entity)
+    }
+
+    /** Drops a discovered address that never completed a pinned handshake (for example after process death). */
+    suspend fun revertUnverifiedEndpoints() {
+        for (row in dao.listPcs()) {
+            restorePinned(row)
+        }
+    }
+
+    private suspend fun restorePinned(entity: PairedPcEntity) {
+        val pinnedHost = entity.pinnedHost
+        val pinnedPort = entity.pinnedPort
+        if (pinnedHost.isBlank() || pinnedPort !in 1..65535) return
+        if (entity.lastHost == pinnedHost && entity.lastPort == pinnedPort) return
+        dao.updatePcEndpoint(entity.bridgeId, pinnedHost, pinnedPort)
+    }
+
+    private fun discoveryKey(host: String, port: Int) = "$host\u0000$port"
 
     suspend fun markRevoked(bridgeId: String) {
         dao.markPcRevoked(bridgeId)
