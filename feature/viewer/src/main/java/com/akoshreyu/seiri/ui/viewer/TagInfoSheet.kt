@@ -103,6 +103,7 @@ import com.akoshreyu.seiri.data.db.TagSuggestion
 import com.akoshreyu.seiri.tags.ParsedSidecar
 import com.akoshreyu.seiri.tags.ParsedTagInput
 import com.akoshreyu.seiri.tags.SidecarDocument
+import com.akoshreyu.seiri.tags.SidecarFiles
 import com.akoshreyu.seiri.tags.SidecarSerializer
 import com.akoshreyu.seiri.tags.TagCategory
 import com.akoshreyu.seiri.tags.TagEntry
@@ -192,7 +193,7 @@ class TagInfoViewModel(
     fun refresh() {
         viewModelScope.launch {
             writes.withLock {
-                val loaded = repository.loadSidecar(item.path)
+                val loaded = repository.loadSidecar(sidecarMediaPath())
                 apply(loaded.parsed, loaded.hasFile)
             }
         }
@@ -220,11 +221,11 @@ class TagInfoViewModel(
     fun delete(category: String, name: String) {
         viewModelScope.launch {
             writes.withLock {
-                val previous = repository.loadSidecar(item.path).text ?: return@withLock
+                val previous = repository.loadSidecar(sidecarMediaPath()).text ?: return@withLock
                 val updated = document().remove(category, name)
                 if (updated == document()) return@withLock
                 _state.update { it.copy(saving = true) }
-                when (val result = repository.saveSidecar(item.id, item.path, SidecarSerializer.serialize(updated))) {
+                when (val result = repository.saveSidecar(item.id, sidecarMediaPath(), SidecarSerializer.serialize(updated))) {
                     is SidecarSaveResult.Saved -> {
                         apply(result.parsed, result.stat.exists)
                         _state.update { it.copy(saving = false) }
@@ -280,7 +281,7 @@ class TagInfoViewModel(
         viewModelScope.launch {
             writes.withLock {
                 _state.update { it.copy(saving = true) }
-                when (val result = repository.saveSidecar(item.id, item.path, text)) {
+                when (val result = repository.saveSidecar(item.id, sidecarMediaPath(), text)) {
                     is SidecarSaveResult.Saved -> {
                         apply(result.parsed, result.stat.exists)
                         clearSubmittedQuery(submittedQuery)
@@ -320,6 +321,9 @@ class TagInfoViewModel(
         TagCategory.RATING -> setOfNotNull(_state.value.rating)
         else -> emptySet()
     }
+
+    /** Trash renames the photo. The tag file stays under the original name. */
+    private fun sidecarMediaPath(): String = SidecarFiles.originalMediaPath(item.path, item.sidecarPath)
 
     private fun document(): SidecarDocument {
         val current = _state.value

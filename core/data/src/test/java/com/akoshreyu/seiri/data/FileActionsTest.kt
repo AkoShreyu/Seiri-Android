@@ -182,6 +182,54 @@ class FileActionsTest {
     }
 
     @Test
+    fun permanentDeleteOfAnInPlaceTrashedPhotoRemovesTheOriginalSidecar() = runBlocking {
+        val item = seed(12, "photo.jpg", "gone\n")
+        val tagId = database.library().insertTag(
+            TagEntity(name = "gone", displayName = "gone", category = TagCategory.GENERAL, usageCount = 1),
+        )
+        database.library().insertItemTags(listOf(ItemTagEntity(item.id, tagId)))
+        val side = SidecarFiles.fileFor(item.path)
+        val trashed = File(root, ".trashed-9-photo.jpg")
+        database.library().setTrashed(item.id, trashed.invariantSeparatorsPath, trashed.name, true)
+        val report = actions.delete(listOf(item.id))
+        assertTrue(report.errors.toString(), report.errors.isEmpty())
+        assertNull(database.library().item(item.id))
+        assertFalse(side.exists())
+        assertFalse(File(root, ".trashed-9-photo.txt").exists())
+        assertTrue(database.library().itemTagIds(item.id).isEmpty())
+    }
+
+    @Test
+    fun permanentDeleteOfATrashStoragePhotoRemovesTheAlbumSidecar() = runBlocking {
+        val item = seed(13, "photo.jpg", "gone\n")
+        val side = SidecarFiles.fileFor(item.path)
+        val trashed = File(root, ".trash-storage/.trashed-9-photo.jpg")
+        database.library().setTrashed(item.id, trashed.invariantSeparatorsPath, trashed.name, true)
+        val report = actions.delete(listOf(item.id))
+        assertTrue(report.errors.toString(), report.errors.isEmpty())
+        assertNull(database.library().item(item.id))
+        assertFalse(side.exists())
+        assertFalse(File(trashed.parentFile, "photo.txt").exists())
+        assertFalse(File(trashed.parentFile, ".trashed-9-photo.txt").exists())
+    }
+
+    @Test
+    fun trashedDeleteReloadsTheOriginalSidecarWhenItChangedOutside() = runBlocking {
+        val item = seed(14, "photo.jpg", "stay\n")
+        val side = SidecarFiles.fileFor(item.path)
+        val trashed = File(root, ".trashed-9-photo.jpg")
+        database.library().setTrashed(item.id, trashed.invariantSeparatorsPath, trashed.name, true)
+        side.writeText("rating: general\nedited\n")
+        val report = actions.delete(listOf(item.id))
+        assertEquals(FileActions.OUTSIDE, report.errors.single().reason)
+        assertEquals("rating: general\nedited\n", side.readText())
+        val row = database.library().item(item.id)!!
+        assertEquals("general", row.rating)
+        assertEquals(2, row.tagCount)
+        assertTrue(row.sidecarPath!!.endsWith("photo.txt"))
+    }
+
+    @Test
     fun permanentDeleteRemovesTheSidecarAndTheRow() = runBlocking {
         val item = seed(11, "photo.jpg", "gone\n")
         val tagId = database.library().insertTag(

@@ -742,9 +742,10 @@ class FileActions(
                 errors += FileActionError(id.toString(), MISSING)
                 continue
             }
-            val stat = files.sidecarStat(item.path)
+            val lookup = sidecarMediaPath(item)
+            val stat = files.sidecarStat(lookup)
             if (!stampMatches(item, stat)) {
-                index.reloadSidecar(item.id, item.path)
+                index.reloadSidecar(item.id, lookup)
                 reloaded = true
                 errors += FileActionError(item.name, OUTSIDE)
                 continue
@@ -795,7 +796,7 @@ class FileActions(
     private suspend fun removeDeleted(ids: List<Long>, errors: ArrayList<FileActionError>): ActionReport {
         for (id in ids) {
             val item = index.item(id) ?: continue
-            val stat = files.sidecarStat(item.path)
+            val stat = files.sidecarStat(sidecarMediaPath(item))
             if (stat.exists) {
                 try {
                     files.delete(stat.path!!)
@@ -817,6 +818,10 @@ class FileActions(
         }
         return Known(kept, errors)
     }
+
+    /** Sidecar stays under the original file name, including after a MediaStore trash rename. */
+    private fun sidecarMediaPath(item: ItemEntity): String =
+        SidecarFiles.originalMediaPath(item.path, item.sidecarPath)
 
     private fun stampMatches(item: ItemEntity, stat: SidecarStat): Boolean = sidecarMatchesIndex(
         indexedPath = item.sidecarPath,
