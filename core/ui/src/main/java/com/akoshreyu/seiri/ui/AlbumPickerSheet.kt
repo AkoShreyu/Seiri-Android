@@ -49,6 +49,7 @@ fun AlbumPickerSheet(
     albums: List<Album>,
     onDismiss: () -> Unit,
     onPick: (String) -> Unit,
+    copy: Boolean = false,
     sheetState: SheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
 ) {
     ModalBottomSheet(
@@ -62,7 +63,7 @@ fun AlbumPickerSheet(
                 .padding(horizontal = 16.dp),
         ) {
             Text(
-                text = stringResource(R.string.folder_picker_move),
+                text = stringResource(if (copy) R.string.folder_picker_copy else R.string.folder_picker_move),
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.Bold,
                 modifier = Modifier.padding(bottom = 16.dp),
