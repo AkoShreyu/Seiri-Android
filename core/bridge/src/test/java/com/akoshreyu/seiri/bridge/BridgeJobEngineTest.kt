@@ -573,7 +573,58 @@ class BridgeJobEngineTest {
     }
 
     @Test
-    fun failedJobMessageModelMissingPausesLikeHttp() = runBlocking {
+    fun serverCancelOfOneChunkSkipsOpenItemsInLaterChunks() = runBlocking {
+        val album = File(tempRoot, "Pictures/CancelChunks").apply { mkdirs() }
+        val img1 = createPng(File(album, "one.png"), Color.RED)
+        val img2 = createPng(File(album, "two.png"), Color.BLUE)
+        LibraryIndexer(indexDb, FileSidecarStore).index(
+            listOf(scanned(1, img1), scanned(2, img2)),
+            FolderSync(emptySet(), emptyList()),
+        )
+        val pc = pcRepository.defaultOrFirst()!!
+        val planned = plannerWithChunkSize(1).planJob(
+            items = listOf(media(1, img1), media(2, img2)),
+            pc = pc,
+            albumPath = album.absolutePath,
+            albumName = "CancelChunks",
+            policy = BridgePolicy.MERGE,
+            wifiOnly = true,
+            chargingOnly = false,
+        ) as PlanJobResult.Planned
+        assertEquals(2, bridgeDb.bridge().chunksForJob(planned.job.localJobId).size)
+
+        val key1 = (ProxyEncoder.encodeToBytes(img1) as ProxyEncodeResult.Encoded).itemKey
+        fakeApi.recordTaggedResult = false
+        fakeApi.statusState = "cancelled"
+        fakeApi.scriptedResults = listOf(
+            BridgeTagResult(
+                seq = 1,
+                itemKey = key1,
+                status = "skipped",
+                error = "cancelled",
+                message = "stopped",
+                retryable = false,
+            ),
+        )
+        val outcome = engine().run(planned.job.localJobId, { false }, { WorkInfo.STOP_REASON_NOT_STOPPED })
+        assertEquals(EngineOutcome.CancelledByUser, outcome)
+        val saved = bridgeDb.bridge().getJob(planned.job.localJobId)!!
+        assertEquals(BridgeJobState.CANCELLED, saved.state)
+        assertEquals(2, saved.skippedCount)
+        assertEquals(0, saved.taggedCount)
+        val items = bridgeDb.bridge().itemsForJob(planned.job.localJobId)
+        assertEquals(2, items.size)
+        assertTrue(items.all { it.state == BridgeItemState.SKIPPED && it.error == "cancelled" && !it.retryable })
+        assertEquals("stopped", items.single { it.chunkIndex == 0 }.errorMessage)
+        assertEquals("Cancelled on PC", items.single { it.chunkIndex == 1 }.errorMessage)
+        val chunks = bridgeDb.bridge().chunksForJob(planned.job.localJobId)
+        assertTrue(chunks.all { it.state == BridgeJobState.CANCELLED })
+        assertNotNull(chunks.single { it.chunkIndex == 0 }.serverJobId)
+        assertNull(chunks.single { it.chunkIndex == 1 }.serverJobId)
+    }
+
+    @Test
+    fun failedJobMessageModelMissingEndsWithRetryableFailures() = runBlocking {
         val planned = planTwo("ModelMsg")
         val key1 = (ProxyEncoder.encodeToBytes(File(planned.second, "one.png")) as ProxyEncodeResult.Encoded).itemKey
         fakeApi.recordTaggedResult = false
@@ -583,18 +634,94 @@ class BridgeJobEngineTest {
             BridgeTagResult(1, key1, "failed", error = "model_missing", message = "No model", retryable = true),
         )
         val outcome = engine().run(planned.first.localJobId, { false }, { WorkInfo.STOP_REASON_NOT_STOPPED })
-        assertTrue(outcome is EngineOutcome.RetryLater)
+        assertTrue(outcome is EngineOutcome.Finished)
+        val finished = outcome as EngineOutcome.Finished
+        assertTrue(finished.hadRetryableErrors)
+        assertEquals(BridgeJobState.COMPLETED_WITH_ERRORS, finished.job.state)
+        assertEquals("No tagging model enabled/installed on PC Seiri.", finished.job.errorMessage)
+        assertNull(finished.job.waitingFor)
         val saved = bridgeDb.bridge().getJob(planned.first.localJobId)!!
-        assertEquals(BridgeJobState.PAUSED, saved.state)
-        assertEquals("model", saved.waitingFor)
+        assertEquals(BridgeJobState.COMPLETED_WITH_ERRORS, saved.state)
         assertEquals("No tagging model enabled/installed on PC Seiri.", saved.errorMessage)
         val items = bridgeDb.bridge().itemsForJob(planned.first.localJobId)
         assertEquals(2, items.size)
-        assertTrue(items.all { it.state == BridgeItemState.QUEUED && it.retryable && it.error == "model_missing" })
+        assertTrue(items.all { it.state == BridgeItemState.FAILED && it.retryable && it.error == "model_missing" })
+        val chunk = bridgeDb.bridge().chunksForJob(planned.first.localJobId).single()
+        assertEquals(BridgeJobState.FAILED, chunk.state)
+        assertNotNull(chunk.serverJobId)
+
+        val polls = fakeApi.statusCalls
+        val again = engine().run(planned.first.localJobId, { false }, { WorkInfo.STOP_REASON_NOT_STOPPED })
+        assertTrue(again is EngineOutcome.Finished)
+        assertEquals(polls, fakeApi.statusCalls)
+        assertEquals(
+            "No tagging model enabled/installed on PC Seiri.",
+            bridgeDb.bridge().getJob(planned.first.localJobId)!!.errorMessage,
+        )
+
+        val retry = planner.planRetryFailed(
+            sourceJobId = planned.first.localJobId,
+            repository = repository,
+            pc = pcRepository.defaultOrFirst()!!,
+            wifiOnly = true,
+            chargingOnly = false,
+        )
+        assertTrue(retry is PlanJobResult.Planned)
+        assertEquals(2, (retry as PlanJobResult.Planned).job.totalItems)
     }
 
     @Test
-    fun allModelMissingResultsPauseEvenWithoutJobMessage() = runBlocking {
+    fun modelMissingOnFirstChunkFailsLaterChunksForRetry() = runBlocking {
+        val album = File(tempRoot, "Pictures/ModelChunks").apply { mkdirs() }
+        val img1 = createPng(File(album, "one.png"), Color.RED)
+        val img2 = createPng(File(album, "two.png"), Color.BLUE)
+        LibraryIndexer(indexDb, FileSidecarStore).index(
+            listOf(scanned(1, img1), scanned(2, img2)),
+            FolderSync(emptySet(), emptyList()),
+        )
+        val pc = pcRepository.defaultOrFirst()!!
+        val planned = plannerWithChunkSize(1).planJob(
+            items = listOf(media(1, img1), media(2, img2)),
+            pc = pc,
+            albumPath = album.absolutePath,
+            albumName = "ModelChunks",
+            policy = BridgePolicy.MERGE,
+            wifiOnly = true,
+            chargingOnly = false,
+        ) as PlanJobResult.Planned
+        val key1 = (ProxyEncoder.encodeToBytes(img1) as ProxyEncodeResult.Encoded).itemKey
+        fakeApi.recordTaggedResult = false
+        fakeApi.statusState = "failed"
+        fakeApi.statusMessage = "model_missing: no enabled model"
+        fakeApi.scriptedResults = listOf(
+            BridgeTagResult(1, key1, "failed", error = "model_missing", message = "No model", retryable = true),
+        )
+        val outcome = engine().run(planned.job.localJobId, { false }, { WorkInfo.STOP_REASON_NOT_STOPPED })
+        assertTrue(outcome is EngineOutcome.Finished)
+        val items = bridgeDb.bridge().itemsForJob(planned.job.localJobId)
+        assertEquals(2, items.size)
+        assertTrue(items.all { it.state == BridgeItemState.FAILED && it.retryable && it.error == "model_missing" })
+        val chunks = bridgeDb.bridge().chunksForJob(planned.job.localJobId)
+        assertEquals(BridgeJobState.FAILED, chunks.single { it.chunkIndex == 0 }.state)
+        assertNotNull(chunks.single { it.chunkIndex == 0 }.serverJobId)
+        assertEquals(BridgeJobState.FAILED, chunks.single { it.chunkIndex == 1 }.state)
+        assertNull(chunks.single { it.chunkIndex == 1 }.serverJobId)
+        val polls = fakeApi.statusCalls
+        engine().run(planned.job.localJobId, { false }, { WorkInfo.STOP_REASON_NOT_STOPPED })
+        assertEquals(polls, fakeApi.statusCalls)
+        val retry = planner.planRetryFailed(
+            sourceJobId = planned.job.localJobId,
+            repository = repository,
+            pc = pc,
+            wifiOnly = true,
+            chargingOnly = false,
+        )
+        assertTrue(retry is PlanJobResult.Planned)
+        assertEquals(2, (retry as PlanJobResult.Planned).job.totalItems)
+    }
+
+    @Test
+    fun allModelMissingResultsEndJobEvenWithoutJobMessage() = runBlocking {
         val album = File(tempRoot, "Pictures/ModelAll").apply { mkdirs() }
         val img = createPng(File(album, "one.png"), Color.MAGENTA)
         LibraryIndexer(indexDb, FileSidecarStore).index(listOf(scanned(1, img)), FolderSync(emptySet(), emptyList()))
@@ -616,14 +743,18 @@ class BridgeJobEngineTest {
             BridgeTagResult(1, key, "failed", error = "model_missing", message = "No model", retryable = true),
         )
         val outcome = engine().run(planned.job.localJobId, { false }, { WorkInfo.STOP_REASON_NOT_STOPPED })
-        assertTrue(outcome is EngineOutcome.RetryLater)
+        assertTrue(outcome is EngineOutcome.Finished)
         val saved = bridgeDb.bridge().getJob(planned.job.localJobId)!!
-        assertEquals(BridgeJobState.PAUSED, saved.state)
-        assertEquals("model", saved.waitingFor)
+        assertEquals(BridgeJobState.COMPLETED_WITH_ERRORS, saved.state)
+        assertEquals("No tagging model enabled/installed on PC Seiri.", saved.errorMessage)
+        assertNull(saved.waitingFor)
         val item = bridgeDb.bridge().itemsForJob(planned.job.localJobId).single()
-        assertEquals(BridgeItemState.QUEUED, item.state)
+        assertEquals(BridgeItemState.FAILED, item.state)
         assertEquals("model_missing", item.error)
         assertTrue(item.retryable)
+        val polls = fakeApi.statusCalls
+        engine().run(planned.job.localJobId, { false }, { WorkInfo.STOP_REASON_NOT_STOPPED })
+        assertEquals(polls, fakeApi.statusCalls)
     }
 
     @Test
@@ -676,6 +807,14 @@ class BridgeJobEngineTest {
         assertEquals(BridgeJobState.PAUSED, bridgeDb.bridge().getJob(planned.job.localJobId)!!.state)
         assertEquals("pin_mismatch", bridgeDb.bridge().getJob(planned.job.localJobId)!!.waitingFor)
     }
+
+    private fun plannerWithChunkSize(maxItemsPerChunk: Int) = BridgeJobPlanner(
+        dao = bridgeDb.bridge(),
+        sidecars = FileSidecarStore,
+        cacheDirProvider = { File(tempRoot, "cache").apply { mkdirs() } },
+        minFreeCacheBytes = 1L,
+        maxItemsPerChunk = maxItemsPerChunk,
+    )
 
     private fun engine() = BridgeJobEngine(
         context = context,

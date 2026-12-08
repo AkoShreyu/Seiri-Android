@@ -870,7 +870,7 @@ class BridgeJobEngine(
         if (status.state == BridgeJobState.FAILED &&
             isModelMissingFailure(job.localJobId, chunk.chunkIndex, status)
         ) {
-            return pauseForMissingModel(job.localJobId, chunk.chunkIndex)
+            return finishModelMissing(job, chunk, status, jobCacheDir)
         }
         if (status.state == BridgeJobState.FAILED) {
             dao.upsertChunk(
@@ -894,7 +894,9 @@ class BridgeJobEngine(
         status: JobStatusResponse,
         jobCacheDir: File,
     ): EngineOutcome {
-        val items = dao.itemsForChunk(job.localJobId, chunk.chunkIndex)
+        // One cancelled server chunk ends the local job. Mark every still-open item first
+        // (later chunks are often only prepared) so a CANCELLED bail-out is not their only pass.
+        val items = dao.itemsForJob(job.localJobId)
         for (item in items) {
             if (item.state == BridgeItemState.TAGGED ||
                 item.state == BridgeItemState.FAILED ||
@@ -918,6 +920,11 @@ class BridgeJobEngine(
                 message = status.message,
             ),
         )
+        for (other in dao.chunksForJob(job.localJobId)) {
+            if (other.chunkIndex == chunk.chunkIndex) continue
+            if (other.state in BridgeJobState.TERMINAL_STATES) continue
+            dao.upsertChunk(other.copy(state = BridgeJobState.CANCELLED, waitingFor = null))
+        }
         dao.refreshJobCounts(job.localJobId, clock())
         dao.updateJobState(job.localJobId, BridgeJobState.CANCELLED, null, status.message, clock())
         deleteCacheDir(jobCacheDir)
@@ -936,30 +943,65 @@ class BridgeJobEngine(
         return relevant.all { it.state == BridgeItemState.FAILED && it.error == "model_missing" }
     }
 
-    private suspend fun pauseForMissingModel(localJobId: String, chunkIndex: Int): EngineOutcome {
-        // Put model_missing rows back to an open state so a resume polls again, matching the HTTP pause.
-        // Leaving them FAILED would settle the chunk as completed on the next run.
-        val items = dao.itemsForChunk(localJobId, chunkIndex)
+    private suspend fun finishModelMissing(
+        job: BridgeJobEntity,
+        chunk: BridgeJobChunkEntity,
+        status: JobStatusResponse,
+        jobCacheDir: File,
+    ): EngineOutcome {
+        // The PC job stays failed. Leave model_missing rows FAILED and retryable so Retry failed
+        // can plan a new server job, and do not poll this server id again.
+        val items = dao.itemsForJob(job.localJobId)
         for (item in items) {
-            if (item.state == BridgeItemState.TAGGED || item.state == BridgeItemState.SKIPPED) continue
-            val fromModel = item.error == "model_missing" || item.state != BridgeItemState.FAILED
-            if (!fromModel) continue
-            val state = when (item.state) {
-                BridgeItemState.DECLARED, BridgeItemState.PREPARED -> item.state
-                BridgeItemState.FAILED -> BridgeItemState.QUEUED
-                else -> item.state
+            val failedForOtherReason = item.state == BridgeItemState.FAILED && item.error != "model_missing"
+            if (item.state == BridgeItemState.TAGGED ||
+                item.state == BridgeItemState.SKIPPED ||
+                failedForOtherReason
+            ) {
+                continue
             }
+            if (item.state == BridgeItemState.FAILED && item.error == "model_missing" && item.retryable) {
+                continue
+            }
+            val keptMessage = item.errorMessage?.takeIf { item.error == "model_missing" }
             dao.updateItemState(
                 id = item.id,
-                state = state,
+                state = BridgeItemState.FAILED,
                 error = "model_missing",
-                errorMessage = MODEL_MISSING_MESSAGE,
+                errorMessage = keptMessage ?: MODEL_MISSING_MESSAGE,
                 retryable = true,
             )
         }
-        dao.refreshJobCounts(localJobId, clock())
-        dao.updateJobState(localJobId, BridgeJobState.PAUSED, "model", MODEL_MISSING_MESSAGE, clock())
-        return EngineOutcome.RetryLater(MODEL_MISSING_MESSAGE)
+        dao.upsertChunk(
+            chunk.copy(
+                state = BridgeJobState.FAILED,
+                waitingFor = null,
+                modelSig = status.modelSig ?: chunk.modelSig,
+                message = status.message,
+            ),
+        )
+        for (other in dao.chunksForJob(job.localJobId)) {
+            if (other.chunkIndex == chunk.chunkIndex) continue
+            if (other.state in BridgeJobState.TERMINAL_STATES) continue
+            dao.upsertChunk(
+                other.copy(
+                    state = BridgeJobState.FAILED,
+                    waitingFor = null,
+                    message = other.message ?: MODEL_MISSING_MESSAGE,
+                ),
+            )
+        }
+        dao.refreshJobCounts(job.localJobId, clock())
+        dao.updateJobState(
+            job.localJobId,
+            BridgeJobState.COMPLETED_WITH_ERRORS,
+            null,
+            MODEL_MISSING_MESSAGE,
+            clock(),
+        )
+        deleteCacheDir(jobCacheDir)
+        val finished = dao.getJob(job.localJobId) ?: return EngineOutcome.Failed("Job removed")
+        return EngineOutcome.Finished(finished, dao.retryableItems(job.localJobId).isNotEmpty())
     }
 
     private fun messageCarriesCode(message: String?, code: String): Boolean {
