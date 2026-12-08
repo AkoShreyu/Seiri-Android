@@ -26,6 +26,8 @@ import com.akoshreyu.seiri.data.db.SeiriDatabase
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -159,6 +161,42 @@ class SidecarWriteBackTest {
         assertEquals(3, badges[1L]?.tagCount)
         assertEquals(true, badges[5L]?.hasSidecar)
         assertEquals(0, badges[5L]?.tagCount)
+    }
+
+    @Test
+    fun deletedPhotoDoesNotGetAnOrphanSidecar() = runBlocking {
+        val folder = File(tempRoot, "Gone").apply { mkdirs() }
+        val photo = File(folder, "gone.jpg").apply { writeBytes(byteArrayOf(9)) }
+        LibraryIndexer(indexDb, FileSidecarStore).index(listOf(scanned(1, photo)), FolderSync(emptySet(), emptyList()))
+        val seeded = repository.freshItem(1)
+        assertEquals(photo.absolutePath, seeded?.path)
+        indexDb.library().deleteItems(listOf(1L))
+
+        val jobId = "job-gone"
+        bridgeDb.bridge().insertFullJob(
+            job = BridgeJobEntity(
+                localJobId = jobId, pcId = "pc1", pcName = "PC", albumPath = folder.absolutePath, albumName = "Gone",
+                policy = BridgePolicy.REPLACE, wifiOnly = true, chargingOnly = false,
+                state = BridgeJobState.RUNNING, totalItems = 1, skippedVideos = 0, alreadyTaggedCount = 0,
+                createdAt = 1L, updatedAt = 1L,
+            ),
+            chunks = listOf(BridgeJobChunkEntity("$jobId:0", jobId, 0, "c1", "s1", BridgeJobState.RUNNING)),
+            items = listOf(itemEntity(jobId, 1, photo, "key-gone", existed = false, mtime = 0L, size = 0L)),
+        )
+        val outcome = writeBack.applyResults(
+            localJobId = jobId,
+            chunkIndex = 0,
+            policy = BridgePolicy.REPLACE,
+            results = listOf(BridgeTagResult(1, "key-gone", "tagged", "rating: general\nsolo\n", 2, "general", "m1")),
+        )
+        assertEquals(0, outcome.written)
+        assertFalse(FileSidecarStore.stat(photo.absolutePath).exists)
+        assertFalse(File(folder, "gone.txt").exists())
+        val stored = bridgeDb.bridge().itemsByKey(jobId, 0, "key-gone").single()
+        assertEquals(BridgeItemState.SKIPPED, stored.state)
+        assertEquals("media_missing", stored.error)
+        assertNull(repository.freshItem(1))
+        assertNull(repository.cachedItem(1))
     }
 
     private fun scanned(id: Long, file: File) = ScannedMedia(

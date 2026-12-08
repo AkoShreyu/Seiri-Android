@@ -15,6 +15,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.nio.file.Files
 
@@ -38,6 +39,31 @@ class UserPreferencesTest {
             assertEquals(setOf(renamed, "$renamed/nested"), stored.hiddenFolders)
             assertEquals(listOf("$renamed/kept", "/storage/emulated/0/Pictures/Twitter"), stored.pinnedPaths)
             assertEquals(null, preferences.currentHomePins())
+        } finally {
+            directory.toFile().deleteRecursively()
+        }
+    }
+
+    @Test
+    fun rewriteFolderMovesBackupAlbumsIncludingChildren() = runBlocking {
+        val directory = Files.createTempDirectory("seiri-backup-albums")
+        try {
+            val file = directory.resolve("seiri.preferences_pb").toFile()
+            val preferences = UserPreferences(
+                PreferenceDataStoreFactory.create(scope = CoroutineScope(Dispatchers.Unconfined)) { file },
+            )
+            val album = "/storage/emulated/0/Pictures/Twit"
+            val renamed = "/storage/emulated/0/Pictures/Renamed"
+            preferences.setBridgeAlbumBackup(album, true)
+            preferences.setBridgeAlbumBackup("$album/nested", true)
+            preferences.setBridgeAlbumBackup("/storage/emulated/0/Pictures/Twitter", true)
+            preferences.rewriteFolder(album, renamed)
+            assertEquals(
+                setOf(renamed, "$renamed/nested", "/storage/emulated/0/Pictures/Twitter"),
+                preferences.bridgeBackupAlbums.first(),
+            )
+            assertTrue(preferences.isAlbumBackupEnabled(renamed))
+            assertTrue(preferences.isAlbumBackupEnabled("$renamed/nested"))
         } finally {
             directory.toFile().deleteRecursively()
         }

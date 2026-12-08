@@ -115,8 +115,10 @@ class SidecarWriteBack(
 
             for (item in matchingItems) {
                 if (isSettled(item.state)) continue
-                val resolvedPath = target.freshMediaPath(item.mediaId) ?: item.mediaPath
-                if (!File(resolvedPath).isFile) {
+                // A missing library row is a deleted photo. Do not fall back to the job path:
+                // that writes an orphan .txt when the stamp is gone.
+                val resolvedPath = target.freshMediaPath(item.mediaId)
+                if (resolvedPath.isNullOrEmpty() || !File(resolvedPath).isFile) {
                     dao.updateItemResult(
                         id = item.id,
                         state = BridgeItemState.SKIPPED,

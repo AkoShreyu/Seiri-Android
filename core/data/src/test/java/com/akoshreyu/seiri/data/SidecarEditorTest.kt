@@ -56,6 +56,15 @@ class SidecarEditorTest {
     }
 
     @Test
+    fun saveDoesNotWriteWhenTheRowIsGone() = runBlocking {
+        val before = store.writes
+        val result = editor.save(99, "/storage/emulated/0/Pictures/Album/gone.jpg", "solo\n")
+        assertEquals(SidecarSaveResult.Failed, result)
+        assertEquals(before, store.writes)
+        assertNull(store.stat("/storage/emulated/0/Pictures/Album/gone.jpg").path)
+    }
+
+    @Test
     fun saveUpdatesRoomTagsUsageAndFts() = runBlocking {
         val first = media(1, "/storage/emulated/0/Pictures/Album/a.jpg")
         val second = media(2, "/storage/emulated/0/Pictures/Album/b.jpg")

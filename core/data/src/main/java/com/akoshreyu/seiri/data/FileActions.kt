@@ -65,6 +65,12 @@ interface ActionIndex {
 
     suspend fun itemsUnder(path: String): List<ItemEntity>
 
+    /**
+     * True when another indexed file resolves to [sidecarPath], including a trashed row whose
+     * kept stamp is that file. The caller then copies instead of moving, and skips the delete.
+     */
+    suspend fun sidecarSharedWithOther(exceptId: Long, sidecarPath: String): Boolean
+
     suspend fun foldersUnder(path: String): List<FolderEntity>
 
     suspend fun directItemIds(path: String): List<Long>
@@ -223,6 +229,23 @@ class RoomActionIndex(
         return dao.itemsUnder(FolderRules.likePrefix(folder))
     }
 
+    override suspend fun sidecarSharedWithOther(exceptId: Long, sidecarPath: String): Boolean {
+        val file = File(sidecarPath)
+        val key = file.invariantSeparatorsPath
+        val absolute = file.absolutePath.replace('\\', '/')
+        if (dao.otherSharingSidecar(exceptId, key, absolute) != null) return true
+        val parent = FileActions.parentOf(key) ?: return false
+        val like = FolderRules.likePrefix(FolderRules.normalizeFolderPath(parent))
+        for (other in dao.itemsUnder(like)) {
+            if (other.id == exceptId) continue
+            val resolved = File(
+                SidecarFiles.fileFor(SidecarFiles.originalMediaPath(other.path, other.sidecarPath)).path,
+            ).invariantSeparatorsPath
+            if (resolved == key || resolved == absolute) return true
+        }
+        return false
+    }
+
     override suspend fun foldersUnder(path: String): List<FolderEntity> {
         val folder = FolderRules.normalizeFolderPath(path)
         return dao.foldersUnder(folder, FolderRules.likePrefix(folder))
@@ -327,10 +350,14 @@ class FileActions(
             mediaPath = scanned.path
         }
         val sideTarget = SidecarFiles.fileFor(mediaPath).path
-        if (hadSidecar && oldSide != sideTarget) {
+        val sideMoved = hadSidecar && oldSide != sideTarget
+        // A sibling that still resolves to this sidecar keeps the original file.
+        val sideShared = sideMoved && sidecarSharedWithOther(item)
+        if (sideMoved) {
             try {
-                files.rename(oldSide, sideTarget)
+                if (sideShared) files.copy(oldSide, sideTarget) else files.rename(oldSide, sideTarget)
             } catch (_: IOException) {
+                if (sideShared) discard(sideTarget)
                 rollbackMedia(usedStore, mediaId, item, mediaPath)
                 return ActionReport(listOf(FileActionError(item.name, SIDECAR_ROLLBACK)))
             }
@@ -346,7 +373,9 @@ class FileActions(
         try {
             index.applyRename(item, stored, after)
         } catch (_: Exception) {
-            if (hadSidecar && oldSide != sideTarget) restoreFile(sideTarget, oldSide)
+            if (sideMoved) {
+                if (sideShared) discard(sideTarget) else restoreFile(sideTarget, oldSide)
+            }
             rollbackMedia(usedStore, mediaId, item, mediaPath)
             return ActionReport(listOf(FileActionError(item.name, ROOM_ROLLBACK)))
         }
@@ -526,7 +555,7 @@ class FileActions(
     }
 
     private suspend fun relocate(id: Long, destination: String, copying: Boolean): ActionReport {
-        val ready = prepare(id, destination)
+        val ready = prepare(id, destination, copying)
         if (ready is Prepared.Stop) return ready.report
         val place = (ready as Prepared.Go).place
         val item = place.item
@@ -573,10 +602,15 @@ class FileActions(
         }
         val sideTarget = SidecarFiles.fileFor(mediaPath).path
         val sideMoved = place.hadSidecar && place.oldSide != sideTarget
-        if (sideMoved) {
+        // The destination already holds this same sidecar (the other half of a pair moved first).
+        val sideAlready = sideMoved && files.exists(sideTarget)
+        val sideShared = sideMoved && !copying && sidecarSharedWithOther(item)
+        val sideCopied = sideMoved && !sideAlready && (copying || sideShared)
+        if (sideMoved && !sideAlready) {
             try {
-                if (copying) files.copy(place.oldSide, sideTarget) else files.rename(place.oldSide, sideTarget)
+                if (sideCopied) files.copy(place.oldSide, sideTarget) else files.rename(place.oldSide, sideTarget)
             } catch (_: IOException) {
+                if (sideCopied) discard(sideTarget)
                 if (copying) discard(mediaPath) else rollbackMoved(usedStore, mediaId, item, mediaPath)
                 val reason = if (copying) SIDECAR_COPY else SIDECAR_ROLLBACK
                 return ActionReport(listOf(FileActionError(item.name, reason)))
@@ -593,21 +627,32 @@ class FileActions(
         val folderId = try {
             index.ensureFolder(place.destination)
         } catch (error: Exception) {
-            undoPair(copying, usedStore, mediaId, item, mediaPath, sideMoved, sideTarget, place.oldSide)
+            undoPair(copying, usedStore, mediaId, item, mediaPath, sideMoved && !sideAlready, sideCopied, sideTarget, place.oldSide)
             if (error is kotlinx.coroutines.CancellationException) throw error
             return ActionReport(listOf(FileActionError(item.name, if (copying) ROOM_COPY else ROOM_ROLLBACK)))
         }
         try {
             index.applyRelocate(item, stored, after, folderId, copying)
         } catch (error: Exception) {
-            undoPair(copying, usedStore, mediaId, item, mediaPath, sideMoved, sideTarget, place.oldSide)
+            undoPair(copying, usedStore, mediaId, item, mediaPath, sideMoved && !sideAlready, sideCopied, sideTarget, place.oldSide)
             if (error is kotlinx.coroutines.CancellationException) throw error
             return ActionReport(listOf(FileActionError(item.name, if (copying) ROOM_COPY else ROOM_ROLLBACK)))
+        }
+        if (!copying && sideAlready && !sideShared) {
+            try {
+                files.delete(place.oldSide)
+            } catch (_: IOException) {
+                return ActionReport(
+                    listOf(FileActionError(item.name, SIDECAR_LEFT)),
+                    changed = true,
+                    affected = listOf(item.id, mediaId).distinct(),
+                )
+            }
         }
         return ActionReport(changed = true, affected = listOf(item.id, mediaId).distinct())
     }
 
-    private suspend fun prepare(id: Long, destination: String): Prepared {
+    private suspend fun prepare(id: Long, destination: String, copying: Boolean): Prepared {
         val item = index.item(id) ?: return Prepared.Stop(missing(id))
         if (item.isTrashed) return Prepared.Stop(ActionReport(listOf(FileActionError(item.name, TRASHED))))
         val destNorm = FolderRules.normalizeFolderPath(destination)
@@ -618,7 +663,7 @@ class FileActions(
         val destPath = "$destNorm/${item.name}"
         val oldSide = SidecarFiles.fileFor(item.path).path
         val newSide = SidecarFiles.fileFor(destPath).path
-        if (files.exists(destPath) || files.exists(newSide)) {
+        if (files.exists(destPath) || (files.exists(newSide) && (copying || !sameSidecarFile(oldSide, newSide)))) {
             return Prepared.Stop(ActionReport(listOf(FileActionError(item.name, COLLISION))))
         }
         val before = files.sidecarStat(item.path)
@@ -638,16 +683,14 @@ class FileActions(
         item: ItemEntity,
         mediaPath: String,
         sideMoved: Boolean,
+        sideCopied: Boolean,
         sideTarget: String,
         oldSide: String,
     ) {
-        if (copying) {
-            if (sideMoved) discard(sideTarget)
-            discard(mediaPath)
-        } else {
-            if (sideMoved) restoreFile(sideTarget, oldSide)
-            rollbackMoved(usedStore, mediaId, item, mediaPath)
+        if (sideMoved) {
+            if (copying || sideCopied) discard(sideTarget) else restoreFile(sideTarget, oldSide)
         }
+        if (copying) discard(mediaPath) else rollbackMoved(usedStore, mediaId, item, mediaPath)
     }
 
     private fun rollbackMoved(usedStore: Boolean, mediaId: Long, item: ItemEntity, mediaPath: String) {
@@ -797,9 +840,9 @@ class FileActions(
         for (id in ids) {
             val item = index.item(id) ?: continue
             val stat = files.sidecarStat(sidecarMediaPath(item))
-            if (stat.exists) {
+            if (stat.exists && !index.sidecarSharedWithOther(item.id, stat.path!!)) {
                 try {
-                    files.delete(stat.path!!)
+                    files.delete(stat.path)
                 } catch (_: IOException) {
                     errors += FileActionError(item.name, SIDECAR_LEFT)
                 }
@@ -822,6 +865,19 @@ class FileActions(
     /** Sidecar stays under the original file name, including after a MediaStore trash rename. */
     private fun sidecarMediaPath(item: ItemEntity): String =
         SidecarFiles.originalMediaPath(item.path, item.sidecarPath)
+
+    /** Another indexed file in this folder, or a trashed row, still resolves to this item's sidecar. */
+    private suspend fun sidecarSharedWithOther(item: ItemEntity): Boolean =
+        index.sidecarSharedWithOther(item.id, SidecarFiles.fileFor(sidecarMediaPath(item)).path)
+
+    /** True when both paths are the same sidecar bytes, so a move can adopt the destination file. */
+    private fun sameSidecarFile(left: String, right: String): Boolean {
+        if (!files.exists(left) || !files.exists(right)) return false
+        val source = File(left)
+        val destination = File(right)
+        if (!source.isFile || !destination.isFile || source.length() != destination.length()) return false
+        return source.readBytes().contentEquals(destination.readBytes())
+    }
 
     private fun stampMatches(item: ItemEntity, stat: SidecarStat): Boolean = sidecarMatchesIndex(
         indexedPath = item.sidecarPath,

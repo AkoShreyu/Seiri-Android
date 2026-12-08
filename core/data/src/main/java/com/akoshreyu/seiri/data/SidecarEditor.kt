@@ -185,7 +185,13 @@ class SidecarEditor(
             var result: SidecarSaveResult = SidecarSaveResult.Failed
             gate {
                 val stamp = database.library().sidecarStamp(itemId)
-                val path = SidecarFiles.originalMediaPath(mediaPath, stamp?.sidecarPath)
+                // No row means the photo was deleted. That used to match a missing sidecar and
+                // write an orphan .txt beside the old path.
+                if (stamp == null) {
+                    result = SidecarSaveResult.Failed
+                    return@gate
+                }
+                val path = SidecarFiles.originalMediaPath(mediaPath, stamp.sidecarPath)
                 val stat = sidecars.stat(path)
                 if (!matches(stamp, stat)) {
                     result = reload(itemId, path, stat)
