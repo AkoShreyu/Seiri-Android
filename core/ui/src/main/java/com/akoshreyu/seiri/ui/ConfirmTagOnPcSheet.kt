@@ -49,6 +49,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -95,9 +96,46 @@ fun ConfirmTagOnPcSheet(
     var backupEnabled by remember(prompt) { mutableStateOf(false) }
     var starting by remember(prompt) { mutableStateOf(false) }
 
+    val startAction: () -> Unit = {
+        val currentSummary = summary
+        val pcId = selectedPcId
+        if (currentSummary == null || pcId == null) {
+            starting = false
+        } else {
+            starting = true
+            scope.launch {
+                val res = bridge.startJob(
+                    imageIds = currentSummary.imageIds,
+                    pcId = pcId,
+                    albumPath = currentSummary.albumPath,
+                    albumName = currentSummary.albumName,
+                    policy = policy,
+                    wifiOnly = wifiOnly,
+                    chargingOnly = chargingOnly,
+                    backupEnabled = backupEnabled && (pcStatuses[pcId]?.backupAllowed != false),
+                )
+                starting = false
+                when (res) {
+                    is PlanJobResult.Planned -> {
+                        onStarted()
+                        onDismiss()
+                    }
+                    is PlanJobResult.Rejected -> {
+                        onMessage(res.message)
+                        onDismiss()
+                    }
+                }
+            }
+        }
+    }
+    val launchTagJob = rememberUpdatedState(startAction)
+
     val notificationLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission(),
-    ) { }
+    ) { _ ->
+        // Start from the permission result, granted or denied: the worker runs either way.
+        launchTagJob.value.invoke()
+    }
 
     DisposableEffect(Unit) {
         bridge.startDiscovery()
@@ -139,46 +177,34 @@ fun ConfirmTagOnPcSheet(
         chargingOnly = chargingOnly,
         backupEnabled = backupEnabled,
         starting = starting,
+        notificationPermissionGranted = {
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
+                PackageManager.PERMISSION_GRANTED
+        },
+        onRequestNotificationPermission = {
+            starting = true
+            notificationLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        },
         onSelectPc = { selectedPcId = it },
         onPolicyChange = { policy = it },
         onWifiOnlyChange = { wifiOnly = it },
         onChargingOnlyChange = { chargingOnly = it },
         onBackupEnabledChange = { backupEnabled = it },
         onDismiss = onDismiss,
-        onStart = {
-            val currentSummary = summary ?: return@ConfirmTagOnPcSheetContent
-            val pcId = selectedPcId ?: return@ConfirmTagOnPcSheetContent
-            starting = true
-            if (ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
-                PackageManager.PERMISSION_GRANTED
-            ) {
-                notificationLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-            }
-            scope.launch {
-                val res = bridge.startJob(
-                    imageIds = currentSummary.imageIds,
-                    pcId = pcId,
-                    albumPath = currentSummary.albumPath,
-                    albumName = currentSummary.albumName,
-                    policy = policy,
-                    wifiOnly = wifiOnly,
-                    chargingOnly = chargingOnly,
-                    backupEnabled = backupEnabled && (pcStatuses[pcId]?.backupAllowed != false),
-                )
-                starting = false
-                when (res) {
-                    is PlanJobResult.Planned -> {
-                        onStarted()
-                        onDismiss()
-                    }
-                    is PlanJobResult.Rejected -> {
-                        onMessage(res.message)
-                        onDismiss()
-                    }
-                }
-            }
-        },
+        onStart = { launchTagJob.value.invoke() },
     )
+}
+
+/**
+ * POST_NOTIFICATIONS is optional for the data-sync worker. When it is missing, ask first and
+ * start the job from the permission result, granted or denied. Do not start in the same click.
+ */
+internal fun tagOnPcStartClick(
+    notificationPermissionGranted: Boolean,
+    requestPermission: () -> Unit,
+    startJob: () -> Unit,
+) {
+    if (notificationPermissionGranted) startJob() else requestPermission()
 }
 
 @Composable
@@ -195,6 +221,8 @@ fun ConfirmTagOnPcSheetContent(
     chargingOnly: Boolean,
     backupEnabled: Boolean = false,
     starting: Boolean,
+    notificationPermissionGranted: () -> Boolean = { true },
+    onRequestNotificationPermission: () -> Unit = {},
     onSelectPc: (String) -> Unit,
     onPolicyChange: (String) -> Unit,
     onWifiOnlyChange: (Boolean) -> Unit,
@@ -438,7 +466,16 @@ fun ConfirmTagOnPcSheetContent(
                 TextButton(enabled = !starting, onClick = onDismiss) {
                     Text(stringResource(R.string.action_cancel))
                 }
-                Button(enabled = canStart, onClick = onStart) {
+                Button(
+                    enabled = canStart,
+                    onClick = {
+                        tagOnPcStartClick(
+                            notificationPermissionGranted = notificationPermissionGranted(),
+                            requestPermission = onRequestNotificationPermission,
+                            startJob = onStart,
+                        )
+                    },
+                ) {
                     Text(if (starting) "Starting…" else "Start")
                 }
             }

@@ -158,6 +158,49 @@ class TagOnPcUiTest {
     }
 
     @Test
+    fun confirmSheetRequestsNotificationPermissionWithoutStartingInTheSameClick() {
+        var started = false
+        var requested = false
+        val pc = PairedPc("b1", "Workstation", "abcd", "192.168.1.5", 47821, "d1", true, 1000L)
+        rule.setContent {
+            SeiriTheme {
+                ConfirmTagOnPcSheetContent(
+                    albumName = "Reddit",
+                    summary = BridgeSelectionSummary(
+                        imageIds = listOf(1L),
+                        albumPath = "/storage/emulated/0/Pictures/Reddit",
+                        albumName = "Reddit",
+                        skippedVideos = 0,
+                        alreadyTaggedCount = 0,
+                        totalOrigBytes = 1_000_000L,
+                        estimatedProxyBytes = 80_000L,
+                    ),
+                    estimatedProxyBytes = 80_000L,
+                    pcs = listOf(pc),
+                    selectedPcId = pc.bridgeId,
+                    pcStatuses = mapOf(pc.bridgeId to PcLiveStatus(pc.bridgeId, online = true, checkedAt = 1000L)),
+                    policy = BridgePolicy.MERGE,
+                    wifiOnly = true,
+                    chargingOnly = false,
+                    starting = false,
+                    notificationPermissionGranted = { false },
+                    onRequestNotificationPermission = { requested = true },
+                    onSelectPc = {},
+                    onPolicyChange = {},
+                    onWifiOnlyChange = {},
+                    onChargingOnlyChange = {},
+                    onDismiss = {},
+                    onStart = { started = true },
+                )
+            }
+        }
+        rule.onNodeWithText("Start").performScrollTo().performClick()
+        rule.waitForIdle()
+        assertTrue(requested)
+        assertTrue(!started)
+    }
+
+    @Test
     fun collectionsBarShowsResumeCueWhenInterrupted() {
         var openedStatus = false
         rule.setContent {

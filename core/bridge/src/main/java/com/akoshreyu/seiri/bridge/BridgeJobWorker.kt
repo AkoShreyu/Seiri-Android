@@ -93,7 +93,8 @@ class BridgeJobWorker(
     }
 
     private suspend fun showForeground(progress: EngineNotificationProgress) {
-        if (!LocalNetworkPermission.canNotify(applicationContext)) return
+        // A dataSync foreground service does not need POST_NOTIFICATIONS. The system hides
+        // the notification when that permission is denied; skipping setForeground drops the worker.
         try {
             setForeground(foregroundNotification(progress))
         } catch (error: Exception) {
