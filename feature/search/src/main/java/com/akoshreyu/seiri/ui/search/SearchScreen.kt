@@ -414,7 +414,7 @@ private fun SearchBuilderScreen(
         DateRangePickerDialog(
             onDismiss = { showModifiedPicker = false },
             onConfirm = { start, end ->
-                onSetModified(ValueBounds(lower = start, upper = end + 86400000L - 1L))
+                onSetModified(SearchGrammar.pickerDateBounds(start, end, zone))
             },
         )
     }
@@ -422,7 +422,7 @@ private fun SearchBuilderScreen(
         DateRangePickerDialog(
             onDismiss = { showTakenPicker = false },
             onConfirm = { start, end ->
-                onSetTaken(ValueBounds(lower = start, upper = end + 86400000L - 1L))
+                onSetTaken(SearchGrammar.pickerDateBounds(start, end, zone))
             },
         )
     }

@@ -53,16 +53,16 @@ object FilterSheet {
             .filter { it.polarity == ChipPolarity.Include }
             .map { it.extension }
             .distinct(),
-        size = chips.filterIsInstance<SearchChip.Size>().firstOrNull()?.bounds,
-        modified = chips.filterIsInstance<SearchChip.Modified>().firstOrNull()?.bounds,
-        taken = chips.filterIsInstance<SearchChip.Taken>().firstOrNull()?.bounds,
+        size = foldBounds(chips.filterIsInstance<SearchChip.Size>().map { it.bounds }),
+        modified = foldBounds(chips.filterIsInstance<SearchChip.Modified>().map { it.bounds }),
+        taken = foldBounds(chips.filterIsInstance<SearchChip.Taken>().map { it.bounds }),
         includeFolders = chips.filterIsInstance<SearchChip.Folder>()
             .filter { it.polarity == ChipPolarity.Include }
             .map { it.name }
             .distinctBy { it.lowercase() },
         tagStatus = chips.filterIsInstance<SearchChip.TagStatus>()
             .firstOrNull { it.polarity == ChipPolarity.Include },
-        tagCount = chips.filterIsInstance<SearchChip.TagCount>().firstOrNull()?.bounds,
+        tagCount = foldBounds(chips.filterIsInstance<SearchChip.TagCount>().map { it.bounds }),
         fileName = chips.filterIsInstance<SearchChip.FileName>()
             .firstOrNull { it.polarity == ChipPolarity.Include }
             ?.text,
@@ -305,6 +305,16 @@ object FilterSheet {
         is SearchChip.TagStatus -> chip.polarity == ChipPolarity.Include
         is SearchChip.Size, is SearchChip.Modified, is SearchChip.Taken, is SearchChip.TagCount -> true
         is SearchChip.Invalid -> false
+    }
+
+    /** One bounds for every chip of a kind. An empty intersection cannot be shown as one chip. */
+    private fun foldBounds(bounds: List<ValueBounds>): ValueBounds? {
+        if (bounds.isEmpty()) return null
+        var folded = bounds[0]
+        for (index in 1 until bounds.size) {
+            folded = intersect(folded, bounds[index]) ?: return null
+        }
+        return folded
     }
 
     private fun distinctNames(names: List<String>): List<String> {

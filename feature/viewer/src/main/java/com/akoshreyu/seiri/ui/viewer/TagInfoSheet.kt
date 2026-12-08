@@ -149,6 +149,14 @@ sealed interface TagSheetEvent {
     data object UnknownRating : TagSheetEvent
 }
 
+/** Delete Undo is the viewer snackbar. The sheet's own snackbar cannot restore the sidecar. */
+internal enum class TagUndoHost { Viewer, Sheet }
+
+internal fun tagUndoHost(event: TagSheetEvent): TagUndoHost = when (event) {
+    is TagSheetEvent.Deleted -> TagUndoHost.Viewer
+    TagSheetEvent.Conflict, TagSheetEvent.WriteFailed, TagSheetEvent.UnknownRating -> TagUndoHost.Sheet
+}
+
 @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class, kotlinx.coroutines.FlowPreview::class)
 class TagInfoViewModel(
     private val repository: MediaRepository,
@@ -397,24 +405,30 @@ fun TagInfoSheet(
         viewModel.events.collect { pendingEvent = it }
     }
     val event = pendingEvent
-    if (event is TagSheetEvent.Deleted) {
-        val message = stringResource(R.string.tag_deleted, event.name)
-        val action = stringResource(R.string.tag_undo)
-        val previous = event.previousText
-        LaunchedEffect(event) {
-            onDeleted(message, action, previous)
-            snackbarHostState.showSnackbar(message = message, actionLabel = action)
-            pendingEvent = null
-        }
-    } else if (event != null) {
-        val message = when (event) {
-            TagSheetEvent.Conflict -> stringResource(R.string.tag_conflict)
-            TagSheetEvent.WriteFailed -> stringResource(R.string.tag_write_failed)
-            TagSheetEvent.UnknownRating -> stringResource(R.string.tag_bad_rating)
-        }
-        LaunchedEffect(event) {
-            snackbarHostState.showSnackbar(message)
-            pendingEvent = null
+    if (event != null) {
+        when (tagUndoHost(event)) {
+            TagUndoHost.Viewer -> {
+                val deleted = event as TagSheetEvent.Deleted
+                val message = stringResource(R.string.tag_deleted, deleted.name)
+                val action = stringResource(R.string.tag_undo)
+                val previous = deleted.previousText
+                LaunchedEffect(event) {
+                    onDeleted(message, action, previous)
+                    pendingEvent = null
+                }
+            }
+            TagUndoHost.Sheet -> {
+                val message = when (event) {
+                    TagSheetEvent.Conflict -> stringResource(R.string.tag_conflict)
+                    TagSheetEvent.WriteFailed -> stringResource(R.string.tag_write_failed)
+                    TagSheetEvent.UnknownRating -> stringResource(R.string.tag_bad_rating)
+                    is TagSheetEvent.Deleted -> error("delete undo is shown by the viewer")
+                }
+                LaunchedEffect(event) {
+                    snackbarHostState.showSnackbar(message)
+                    pendingEvent = null
+                }
+            }
         }
     }
     val context = LocalContext.current

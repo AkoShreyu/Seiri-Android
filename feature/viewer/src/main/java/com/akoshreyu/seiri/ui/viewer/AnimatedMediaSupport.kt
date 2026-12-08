@@ -16,12 +16,9 @@ import android.graphics.ImageDecoder
 import android.graphics.Movie
 import android.graphics.drawable.AnimatedImageDrawable
 import android.net.Uri
-import android.widget.ImageView
 import androidx.annotation.OptIn
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -64,7 +61,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.net.toUri
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem as PlaybackItem
@@ -224,6 +220,9 @@ internal sealed interface AnimatedMediaController {
     val supportsSeek: Boolean
     val positionMs: Long
     val durationMs: Long
+
+    /** A platform view would take pinch and double-tap if it were drawn above the photo. */
+    val coversPhoto: Boolean
     fun togglePlay()
     fun seekTo(positionMs: Long)
 }
@@ -233,6 +232,7 @@ private class GifControllerImpl(
 ) : AnimatedMediaController {
     override var playing by mutableStateOf(true)
     override val supportsSeek: Boolean = true
+    override val coversPhoto: Boolean = false
     override var positionMs by mutableLongStateOf(0L)
     override val durationMs: Long = movie.duration().coerceAtLeast(1).toLong()
 
@@ -269,6 +269,7 @@ private class DrawableControllerImpl(
 ) : AnimatedMediaController {
     override var playing by mutableStateOf(initialPlaying)
     override val supportsSeek: Boolean = false
+    override val coversPhoto: Boolean = false
     override val positionMs: Long = 0L
     override val durationMs: Long = 0L
     var drawable: AnimatedImageDrawable? by mutableStateOf(null)
@@ -307,6 +308,7 @@ private fun rememberDrawableController(path: String): AnimatedMediaController {
 private class MotionPhotoControllerImpl(
     val player: ExoPlayer,
     override val supportsSeek: Boolean = true,
+    override val coversPhoto: Boolean = true,
 ) : AnimatedMediaController {
     override var playing by mutableStateOf(true)
     override var positionMs by mutableLongStateOf(0L)
@@ -384,15 +386,9 @@ private fun rememberMotionPhotoController(
 @Composable
 internal fun AnimatedMediaPageOverlay(
     controller: AnimatedMediaController,
-    onToggleChrome: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val interaction = remember { MutableInteractionSource() }
-    Box(
-        modifier = modifier
-            .fillMaxSize()
-            .clickable(interactionSource = interaction, indication = null, onClick = onToggleChrome),
-    ) {
+    Box(modifier = modifier.fillMaxSize()) {
         when (controller) {
             is MotionPhotoControllerImpl -> {
                 ContentFrame(
@@ -403,21 +399,32 @@ internal fun AnimatedMediaPageOverlay(
             }
             is DrawableControllerImpl -> {
                 val drawable = controller.drawable
+                var frame by remember(drawable) { mutableIntStateOf(0) }
+                LaunchedEffect(drawable, controller.playing) {
+                    if (drawable == null) return@LaunchedEffect
+                    if (controller.playing) drawable.start() else drawable.stop()
+                    while (isActive && controller.playing) {
+                        withFrameNanos { frame++ }
+                    }
+                }
                 if (drawable != null) {
-                    AndroidView(
-                        factory = { ctx ->
-                            ImageView(ctx).apply {
-                                scaleType = ImageView.ScaleType.FIT_CENTER
-                            }
-                        },
-                        update = { imageView ->
-                            if (imageView.drawable !== drawable) {
-                                imageView.setImageDrawable(drawable)
-                            }
-                            if (controller.playing) drawable.start() else drawable.stop()
-                        },
-                        modifier = Modifier.fillMaxSize(),
-                    )
+                    Canvas(modifier = Modifier.fillMaxSize()) {
+                        // Read [frame] so each animation tick redraws the current drawable time.
+                        if (frame < 0) return@Canvas
+                        val dw = drawable.intrinsicWidth.toFloat().coerceAtLeast(1f)
+                        val dh = drawable.intrinsicHeight.toFloat().coerceAtLeast(1f)
+                        val scale = minOf(size.width / dw, size.height / dh)
+                        val dx = (size.width - dw * scale) / 2f
+                        val dy = (size.height - dh * scale) / 2f
+                        drawIntoCanvas { canvas ->
+                            canvas.nativeCanvas.save()
+                            canvas.nativeCanvas.translate(dx, dy)
+                            canvas.nativeCanvas.scale(scale, scale)
+                            drawable.setBounds(0, 0, dw.toInt(), dh.toInt())
+                            drawable.draw(canvas.nativeCanvas)
+                            canvas.nativeCanvas.restore()
+                        }
+                    }
                 }
             }
             is GifControllerImpl -> {

@@ -118,6 +118,7 @@ fun MediaPagesGrid(
     selection: ItemSelection,
     revealItemId: Long? = null,
     scrubTimes: LongArray = LongArray(0),
+    indexedIds: LongArray = LongArray(0),
     level: GridZoomLevel = GridZoomLevel.Day,
     fixedColumns: Int? = null,
     onLevel: (GridZoomLevel) -> Unit = {},
@@ -127,6 +128,7 @@ fun MediaPagesGrid(
     onDrag: (List<Long>, Long) -> Unit = { _, _ -> },
     onDragEnd: () -> Unit = {},
     onSelectSection: (List<Long>) -> Unit = {},
+    onSelectSpan: ((Int, Int) -> Unit)? = null,
     modifier: Modifier = Modifier,
     bottomContentPadding: Dp = 0.dp,
     showUntagged: Boolean = false,
@@ -1270,10 +1272,12 @@ fun MediaPagesGrid(
                                         SectionHeaderSlot(
                                             span = span,
                                             snapshot = snapshot,
+                                            indexedIds = indexedIds,
                                             today = today,
                                             grain = headerGrain,
                                             selection = selection,
                                             onSelectSection = onSelectSection,
+                                            onSelectSpan = onSelectSpan,
                                         )
                                     }
                                     is GridSlot.Cell -> Box {
@@ -1323,10 +1327,12 @@ fun MediaPagesGrid(
                                         SectionHeaderSlot(
                                             span = span,
                                             snapshot = snapshot,
+                                            indexedIds = indexedIds,
                                             today = today,
                                             grain = headerGrain,
                                             selection = selection,
                                             onSelectSection = onSelectSection,
+                                            onSelectSpan = onSelectSpan,
                                         )
                                     }
                                     is GridSlot.Cell -> Box {
@@ -1376,10 +1382,12 @@ fun MediaPagesGrid(
                                         SectionHeaderSlot(
                                             span = span,
                                             snapshot = snapshot,
+                                            indexedIds = indexedIds,
                                             today = today,
                                             grain = headerGrain,
                                             selection = selection,
                                             onSelectSection = onSelectSection,
+                                            onSelectSpan = onSelectSpan,
                                         )
                                     }
                                     is GridSlot.Cell -> {
@@ -1436,10 +1444,12 @@ fun MediaPagesGrid(
                                         SectionHeaderSlot(
                                             span = span,
                                             snapshot = snapshot,
+                                            indexedIds = indexedIds,
                                             today = today,
                                             grain = headerGrain,
                                             selection = selection,
                                             onSelectSection = onSelectSection,
+                                            onSelectSpan = onSelectSpan,
                                         )
                                     }
                                     is GridSlot.Row -> Box(
@@ -1508,10 +1518,12 @@ fun MediaPagesGrid(
                         SectionHeaderSlot(
                             span = morphSpans[secIndex],
                             snapshot = currentItemSnapshot,
+                            indexedIds = indexedIds,
                             today = today,
                             grain = headerGrain,
                             selection = selection,
                             onSelectSection = onSelectSection,
+                            onSelectSpan = onSelectSpan,
                         )
                     }
                 },
@@ -1631,18 +1643,30 @@ private fun slotContentType(slot: GridSlot): String = when (slot) {
 private fun SectionHeaderSlot(
     span: SectionSpan,
     snapshot: List<MediaItem?>,
+    indexedIds: LongArray,
     today: java.time.LocalDate,
     grain: SectionGrain,
     selection: ItemSelection,
     onSelectSection: (List<Long>) -> Unit,
+    onSelectSpan: ((Int, Int) -> Unit)?,
 ) {
     val bucket = span.bucket ?: return
-    val ids = (span.start until span.endExclusive).mapNotNull { snapshot.getOrNull(it)?.id }
+    val count = span.endExclusive - span.start
+    val ids = sectionSelectionIds(span.start, span.endExclusive, indexedIds) { index ->
+        snapshot.getOrNull(index)?.id
+    }
+    val complete = count > 0 && ids.size == count
     DateSectionHeader(
         title = sectionTitleText(sectionTitle(bucket, grain, today)),
         selectionActive = selection.active,
-        checked = ids.isNotEmpty() && ids.all { it in selection.ids },
-        onClick = { onSelectSection(ids) },
+        checked = complete && ids.all { it in selection.ids },
+        onClick = {
+            when {
+                complete -> onSelectSection(ids)
+                onSelectSpan != null -> onSelectSpan(span.start, span.endExclusive)
+                ids.isNotEmpty() -> onSelectSection(ids)
+            }
+        },
     )
 }
 

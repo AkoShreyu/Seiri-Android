@@ -99,6 +99,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onSizeChanged
@@ -1011,13 +1012,23 @@ fun ViewerContent(
                             thumbnail = thumbnail,
                         )
                     } else {
+                        val animatedFrame = animatedController?.takeIf {
+                            page == pagerState.currentPage && atFit && !dismissing && !isExiting && !isPredictiveActive
+                        }
                         Box(Modifier.fillMaxSize()) {
-                            image(item, Modifier.fillMaxSize(), shareKey, onToggleChrome)
-                            if (page == pagerState.currentPage && animatedController != null && atFit && !dismissing && !isExiting && !isPredictiveActive) {
-                                AnimatedMediaPageOverlay(
-                                    controller = animatedController,
-                                    onToggleChrome = onToggleChrome,
-                                )
+                            if (animatedFrame != null && animatedFrame.coversPhoto) {
+                                AnimatedMediaPageOverlay(controller = animatedFrame)
+                            }
+                            image(
+                                item,
+                                Modifier
+                                    .fillMaxSize()
+                                    .then(if (animatedFrame?.coversPhoto == true) Modifier.alpha(0f) else Modifier),
+                                shareKey,
+                                onToggleChrome,
+                            )
+                            if (animatedFrame != null && !animatedFrame.coversPhoto) {
+                                AnimatedMediaPageOverlay(controller = animatedFrame)
                             }
                         }
                     }

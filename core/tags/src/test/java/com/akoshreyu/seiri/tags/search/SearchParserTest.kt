@@ -16,6 +16,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.LocalDate
+import java.time.ZoneId
 import java.time.ZoneOffset
 
 class SearchParserTest {
@@ -100,6 +101,19 @@ class SearchParserTest {
         assertEquals(count(lower = 0, upper = 0), parse("tag_count:0").single())
         assertEquals(count(lower = 1, upper = 3), parse("tag_count:1..3").single())
         assertEquals(count(lower = 2), parse("tag_count:>=2").single())
+    }
+
+    @Test
+    fun pickerDaysMatchTypedRangesInTheLocalZone() {
+        val kolkata = ZoneId.of("Asia/Kolkata")
+        val start = LocalDate.parse("2024-06-15").atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
+        val end = LocalDate.parse("2024-06-16").atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
+        val bounds = SearchGrammar.pickerDateBounds(start, end, kolkata)
+        val typed = SearchGrammar.parse("taken:2024-06-15..2024-06-16", SearchLexicon.EMPTY, kolkata).single() as SearchChip.Taken
+        assertEquals(typed.bounds, bounds)
+        assertEquals(SearchGrammar.pickerDateBounds(start, start, kolkata), (SearchGrammar.parse("taken:2024-06-15", SearchLexicon.EMPTY, kolkata).single() as SearchChip.Taken).bounds)
+        val utcDay = LocalDate.parse("2024-06-15").atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
+        assertTrue(bounds.lower!! < utcDay)
     }
 
     @Test

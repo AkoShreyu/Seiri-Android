@@ -197,6 +197,16 @@ class GridSectionsTest {
     }
 
     @Test
+    fun sectionSelectionIdsUseTheIndexWhenPlaceholdersAreMissing() {
+        val indexed = longArrayOf(1L, 2L, 3L, 4L, 5L)
+        val snapshot = listOf<Long?>(1L, null, null, 4L, 5L)
+        assertEquals(listOf(2L, 3L, 4L), sectionSelectionIds(1, 4, indexed) { snapshot[it] })
+        assertEquals(listOf(1L, 4L), sectionSelectionIds(0, 4, LongArray(0)) { snapshot[it] })
+        assertEquals(emptyList<Long>(), sectionSelectionIds(2, 2, indexed) { snapshot[it] })
+        assertEquals(emptyList<Long>(), sectionSelectionIds(3, 1, indexed) { snapshot[it] })
+    }
+
+    @Test
     fun sectionSpansFromTimesMatchesSectionSpansAndHandlesEmpty() {
         assertEquals(emptyList<SectionSpan>(), sectionSpansFromTimes(LongArray(0), SectionGrain.Day, utc))
 

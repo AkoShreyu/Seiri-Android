@@ -128,6 +128,29 @@ fun sectionSpans(buckets: List<Long?>): List<SectionSpan> {
 }
 
 /** Fast primitive span calculation directly from sorted timestamps, with zero intermediate list/Long object allocations. */
+/**
+ * Ids for one date header.
+ * [indexedIds] is the whole grid in order, including rows the pager has not loaded.
+ * [snapshotIdAt] only knows loaded rows, so a long day would otherwise select that page alone.
+ */
+fun sectionSelectionIds(
+    start: Int,
+    endExclusive: Int,
+    indexedIds: LongArray,
+    snapshotIdAt: (Int) -> Long?,
+): List<Long> {
+    if (endExclusive <= start || start < 0) return emptyList()
+    if (indexedIds.size >= endExclusive) {
+        return List(endExclusive - start) { indexedIds[start + it] }
+    }
+    val ids = ArrayList<Long>(endExclusive - start)
+    for (index in start until endExclusive) {
+        val id = snapshotIdAt(index) ?: continue
+        ids += id
+    }
+    return ids
+}
+
 fun sectionSpansFromTimes(scrubTimes: LongArray, grain: SectionGrain, zone: ZoneId): List<SectionSpan> {
     if (scrubTimes.isEmpty()) return emptyList()
     val out = ArrayList<SectionSpan>()

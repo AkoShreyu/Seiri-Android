@@ -53,17 +53,49 @@ class FilterSheetTest {
     }
 
     @Test
+    fun readFoldsEveryRangeOfAKindIntoOneBounds() {
+        val chips = listOf(
+            SearchChip.Size(bounds("size:>1mb")),
+            SearchChip.Rating("explicit", ChipPolarity.Exclude),
+            SearchChip.Size(bounds("size:<5mb")),
+            SearchChip.Modified(bounds("modified:>=2024-01-01")),
+            SearchChip.Modified(bounds("modified:<=2024-06-30")),
+            SearchChip.Taken(bounds("taken:>=2024-02-01")),
+            SearchChip.Taken(bounds("taken:<2024-03-01")),
+            SearchChip.TagCount(bounds("tag_count:>=2")),
+            SearchChip.TagCount(bounds("tag_count:<=5")),
+        )
+        val controls = FilterSheet.read(chips)
+        val size = intersect(bounds("size:>1mb"), bounds("size:<5mb"))
+        val modified = intersect(bounds("modified:>=2024-01-01"), bounds("modified:<=2024-06-30"))
+        val taken = intersect(bounds("taken:>=2024-02-01"), bounds("taken:<2024-03-01"))
+        val count = intersect(bounds("tag_count:>=2"), bounds("tag_count:<=5"))
+        assertEquals(size, controls.size)
+        assertEquals(modified, controls.modified)
+        assertEquals(taken, controls.taken)
+        assertEquals(count, controls.tagCount)
+        val applied = FilterSheet.apply(chips, controls)
+        assertEquals(listOf(SearchChip.Size(size!!)), applied.filterIsInstance<SearchChip.Size>())
+        assertEquals(listOf(SearchChip.Modified(modified!!)), applied.filterIsInstance<SearchChip.Modified>())
+        assertEquals(listOf(SearchChip.Taken(taken!!)), applied.filterIsInstance<SearchChip.Taken>())
+        assertEquals(listOf(SearchChip.TagCount(count!!)), applied.filterIsInstance<SearchChip.TagCount>())
+        assertTrue(applied.any { it is SearchChip.Rating && it.rating == "explicit" })
+        assertEquals(null, FilterSheet.read(listOf(SearchChip.Size(bounds("size:1mb..3mb")), SearchChip.Size(bounds("size:>5mb")))).size)
+    }
+
+    @Test
     fun removingAControlRemovesThatChipAndDoesNotKeepASecondCopy() {
-        val size = bounds("size:1mb..3mb")
-        val other = bounds("size:>5mb")
+        val lower = bounds("size:>1mb")
+        val upper = bounds("size:<5mb")
         val exclude = SearchChip.Rating("explicit", ChipPolarity.Exclude)
         val chips = listOf(
             exclude,
-            SearchChip.Size(size),
-            SearchChip.Size(other),
+            SearchChip.Size(lower),
+            SearchChip.Size(upper),
         )
+        val folded = intersect(lower, upper)
         val collapsed = FilterSheet.apply(chips, FilterSheet.read(chips))
-        assertEquals(listOf(exclude, SearchChip.Size(size)), collapsed)
+        assertEquals(listOf(exclude, SearchChip.Size(folded!!)), collapsed)
         val cleared = FilterSheet.setSize(collapsed, null)
         assertFalse(cleared.any { it is SearchChip.Size })
         assertEquals(listOf(exclude), cleared)

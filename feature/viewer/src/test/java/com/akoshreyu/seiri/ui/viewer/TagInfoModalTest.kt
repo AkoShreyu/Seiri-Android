@@ -27,6 +27,14 @@ class TagInfoModalTest {
     }
 
     @Test
+    fun tagDeleteUndoIsShownByTheViewerNotTheSheet() {
+        assertEquals(TagUndoHost.Viewer, tagUndoHost(TagSheetEvent.Deleted("solo", "old")))
+        assertEquals(TagUndoHost.Sheet, tagUndoHost(TagSheetEvent.Conflict))
+        assertEquals(TagUndoHost.Sheet, tagUndoHost(TagSheetEvent.WriteFailed))
+        assertEquals(TagUndoHost.Sheet, tagUndoHost(TagSheetEvent.UnknownRating))
+    }
+
+    @Test
     fun newCandidateHiddenWhenExactMatchOrBlank() {
         assertNull(
             resolveNewTagCandidate(
