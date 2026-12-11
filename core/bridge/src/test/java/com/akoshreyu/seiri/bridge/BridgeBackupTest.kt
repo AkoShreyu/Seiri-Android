@@ -35,6 +35,7 @@ import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -195,6 +196,137 @@ class BridgeBackupTest {
     }
 
     @Test
+    fun diskFullDuringBackupResumesOnNextRun() = runBlocking {
+        val album = File(tempRoot, "Pictures/Reddit").apply { mkdirs() }
+        val img = createPng(File(album, "hold.png"), Color.MAGENTA)
+        LibraryIndexer(indexDb, FileSidecarStore).index(listOf(scanned(1, img)), FolderSync(emptySet(), emptyList()))
+        val pc = pcRepository.defaultOrFirst()!!
+        val planned = planner.planJob(
+            items = listOf(media(1, img)),
+            pc = pc,
+            albumPath = album.absolutePath,
+            albumName = "Reddit",
+            policy = BridgePolicy.MERGE,
+            wifiOnly = true,
+            chargingOnly = false,
+            backupEnabled = true,
+        ) as PlanJobResult.Planned
+
+        api.failOriginalWithDiskFull = true
+        val engine = BridgeJobEngine(
+            context = context,
+            dao = bridgeDb.bridge(),
+            pcRepository = pcRepository,
+            api = api,
+            writeBack = writeBack,
+            cacheRootProvider = { File(tempRoot, "cache") },
+            pollIntervalMs = 10L,
+        )
+        val first = engine.run(planned.job.localJobId, { false }, { WorkInfo.STOP_REASON_NOT_STOPPED })
+        assertTrue(first is EngineOutcome.RetryLater)
+        val paused = bridgeDb.bridge().getJob(planned.job.localJobId)!!
+        assertEquals(BridgeJobState.PAUSED, paused.state)
+        assertEquals(BridgeJobState.COMPLETED, bridgeDb.bridge().chunksForJob(planned.job.localJobId).single().state)
+        assertEquals(BridgeBackupState.PENDING, bridgeDb.bridge().itemsForJob(planned.job.localJobId).single().backupState)
+
+        api.failOriginalWithDiskFull = false
+        val second = engine.run(planned.job.localJobId, { false }, { WorkInfo.STOP_REASON_NOT_STOPPED })
+        assertTrue(second is EngineOutcome.Finished)
+        val finished = second as EngineOutcome.Finished
+        assertEquals(BridgeJobState.COMPLETED, finished.job.state)
+        assertEquals(1, finished.job.backedUpCount)
+        assertEquals(BridgeBackupState.BACKED_UP, bridgeDb.bridge().itemsForJob(planned.job.localJobId).single().backupState)
+    }
+
+    @Test
+    fun backupUnauthorizedSkipsItemsWithoutRevokingTheDevice() = runBlocking {
+        val album = File(tempRoot, "Pictures/Reddit").apply { mkdirs() }
+        val img1 = createPng(File(album, "one.png"), Color.RED)
+        val img2 = createPng(File(album, "two.png"), Color.BLUE)
+        LibraryIndexer(indexDb, FileSidecarStore).index(
+            listOf(scanned(1, img1), scanned(2, img2)),
+            FolderSync(emptySet(), emptyList()),
+        )
+        val pc = pcRepository.defaultOrFirst()!!
+        val planned = planner.planJob(
+            items = listOf(media(1, img1), media(2, img2)),
+            pc = pc,
+            albumPath = album.absolutePath,
+            albumName = "Reddit",
+            policy = BridgePolicy.MERGE,
+            wifiOnly = true,
+            chargingOnly = false,
+            backupEnabled = true,
+        ) as PlanJobResult.Planned
+
+        api.originalUnauthorized = true
+        val engine = BridgeJobEngine(
+            context = context,
+            dao = bridgeDb.bridge(),
+            pcRepository = pcRepository,
+            api = api,
+            writeBack = writeBack,
+            cacheRootProvider = { File(tempRoot, "cache") },
+            pollIntervalMs = 10L,
+        )
+        val outcome = engine.run(planned.job.localJobId, { false }, { WorkInfo.STOP_REASON_NOT_STOPPED })
+        assertTrue(outcome is EngineOutcome.Finished)
+        val finished = outcome as EngineOutcome.Finished
+        assertEquals(BridgeJobState.COMPLETED, finished.job.state)
+        assertEquals(2, finished.job.taggedCount)
+        assertEquals(0, finished.job.backedUpCount)
+        assertEquals(1, api.originalPutCalls)
+        val items = bridgeDb.bridge().itemsForJob(planned.job.localJobId)
+        assertTrue(items.all { it.backupState == BridgeBackupState.SKIPPED })
+        assertFalse(pcRepository.get(pc.bridgeId)!!.revoked)
+    }
+
+    @Test
+    fun backupUnavailableSkipsRemainingBackupsWithoutFailingTheJob() = runBlocking {
+        val album = File(tempRoot, "Pictures/Reddit").apply { mkdirs() }
+        val img1 = createPng(File(album, "one.png"), Color.RED)
+        val img2 = createPng(File(album, "two.png"), Color.BLUE)
+        LibraryIndexer(indexDb, FileSidecarStore).index(
+            listOf(scanned(1, img1), scanned(2, img2)),
+            FolderSync(emptySet(), emptyList()),
+        )
+        val pc = pcRepository.defaultOrFirst()!!
+        val planned = planner.planJob(
+            items = listOf(media(1, img1), media(2, img2)),
+            pc = pc,
+            albumPath = album.absolutePath,
+            albumName = "Reddit",
+            policy = BridgePolicy.MERGE,
+            wifiOnly = true,
+            chargingOnly = false,
+            backupEnabled = true,
+        ) as PlanJobResult.Planned
+
+        api.originalBackupUnavailable = true
+        val engine = BridgeJobEngine(
+            context = context,
+            dao = bridgeDb.bridge(),
+            pcRepository = pcRepository,
+            api = api,
+            writeBack = writeBack,
+            cacheRootProvider = { File(tempRoot, "cache") },
+            pollIntervalMs = 10L,
+        )
+        val outcome = engine.run(planned.job.localJobId, { false }, { WorkInfo.STOP_REASON_NOT_STOPPED })
+        assertTrue(outcome is EngineOutcome.Finished)
+        val finished = outcome as EngineOutcome.Finished
+        assertEquals(BridgeJobState.COMPLETED, finished.job.state)
+        assertEquals(2, finished.job.taggedCount)
+        assertEquals(0, finished.job.failedCount)
+        assertEquals(0, finished.job.backedUpCount)
+        assertEquals(1, api.originalPutCalls)
+        val items = bridgeDb.bridge().itemsForJob(planned.job.localJobId)
+        assertTrue(items.all { it.state == BridgeItemState.TAGGED })
+        assertTrue(items.all { it.backupState == BridgeBackupState.SKIPPED })
+        assertFalse(pcRepository.get(pc.bridgeId)!!.revoked)
+    }
+
+    @Test
     fun migration1To2PreservesV1Rows() {
         val dbFile = File(tempRoot, "v1-bridge.db")
         val helper = FrameworkSQLiteOpenHelperFactory().create(
@@ -255,10 +387,14 @@ class BridgeBackupTest {
     private class BackupFakeApi : BridgeApi {
         var backupAllowed = true
         var failOriginalWithDiskFull = false
+        var originalUnauthorized = false
+        var originalBackupUnavailable = false
+        var originalPutCalls = 0
         var initialHeadOffset = 0L
         var forceOriginalConflictOnce = false
         var lastOriginalSha256Header: String? = null
         private val results = ArrayList<BridgeTagResult>()
+        private var seq = 0
 
         override suspend fun fetchInfo(host: String, port: Int, spkiPinHex: String?, deviceId: String?, token: String?) =
             BridgeApiResult.Success(
@@ -301,7 +437,8 @@ class BridgeBackupTest {
             BridgeApiResult.Success(0L)
 
         override suspend fun putProxy(endpoint: BridgeEndpoint, serverJobId: String, itemKey: String, offset: Long, proxyFile: File): BridgeApiResult<PutProxyResult> {
-            results += BridgeTagResult(1, itemKey, "tagged", "rating: general\n1girl\n", 2, "general", "m1")
+            seq++
+            results += BridgeTagResult(seq, itemKey, "tagged", "rating: general\n1girl\n", 2, "general", "m1")
             return BridgeApiResult.Success(PutProxyResult.Ok(PutChunkResponse(proxyFile.length(), complete = true)))
         }
 
@@ -317,6 +454,13 @@ class BridgeBackupTest {
             originalFile: File,
             originalSha256Hex: String,
         ): BridgeApiResult<PutProxyResult> {
+            originalPutCalls++
+            if (originalUnauthorized) {
+                return BridgeApiResult.HttpError(403, "unauthorized", "Backup disabled on this PC")
+            }
+            if (originalBackupUnavailable) {
+                return BridgeApiResult.HttpError(403, "backup_unavailable", "Backup root is not configured")
+            }
             if (failOriginalWithDiskFull) {
                 return BridgeApiResult.HttpError(507, "disk_full", "Not enough space on backup drive")
             }

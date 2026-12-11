@@ -53,16 +53,16 @@ object FilterSheet {
             .filter { it.polarity == ChipPolarity.Include }
             .map { it.extension }
             .distinct(),
-        size = chips.filterIsInstance<SearchChip.Size>().firstOrNull()?.bounds,
-        modified = chips.filterIsInstance<SearchChip.Modified>().firstOrNull()?.bounds,
-        taken = chips.filterIsInstance<SearchChip.Taken>().firstOrNull()?.bounds,
+        size = shownFold(chips.filterIsInstance<SearchChip.Size>().map { it.bounds }) { SearchChip.Size(it) },
+        modified = foldBounds(chips.filterIsInstance<SearchChip.Modified>().map { it.bounds }),
+        taken = foldBounds(chips.filterIsInstance<SearchChip.Taken>().map { it.bounds }),
         includeFolders = chips.filterIsInstance<SearchChip.Folder>()
             .filter { it.polarity == ChipPolarity.Include }
             .map { it.name }
             .distinctBy { it.lowercase() },
         tagStatus = chips.filterIsInstance<SearchChip.TagStatus>()
             .firstOrNull { it.polarity == ChipPolarity.Include },
-        tagCount = chips.filterIsInstance<SearchChip.TagCount>().firstOrNull()?.bounds,
+        tagCount = shownFold(chips.filterIsInstance<SearchChip.TagCount>().map { it.bounds }) { SearchChip.TagCount(it) },
         fileName = chips.filterIsInstance<SearchChip.FileName>()
             .firstOrNull { it.polarity == ChipPolarity.Include }
             ?.text,
@@ -95,22 +95,14 @@ object FilterSheet {
         }
     }
 
-    /** Keeps chips the sheet does not edit, then one copy of [controls]. */
-    fun apply(chips: List<SearchChip>, controls: Controls): List<SearchChip> {
-        val desired = toChips(controls)
-        if (chips.none { owned(it) }) return chips + desired
-        val result = ArrayList<SearchChip>(chips.size + desired.size)
-        var placed = false
-        for (chip in chips) {
-            if (!owned(chip)) {
-                result += chip
-            } else if (!placed) {
-                result += desired
-                placed = true
-            }
-        }
-        return result
-    }
+    /**
+     * Keeps chips the sheet does not edit, then one copy of [controls].
+     * A size or count fold that [SearchGrammar.canonical] cannot parse back to the same bounds is
+     * left as the original chips, and so is an empty intersection. Writing either one back would
+     * drop the chips or replace them with `0`.
+     */
+    fun apply(chips: List<SearchChip>, controls: Controls): List<SearchChip> =
+        write(chips, controls, forced = emptySet())
 
     fun addTag(
         chips: List<SearchChip>,
@@ -213,26 +205,26 @@ object FilterSheet {
 
     fun setSize(chips: List<SearchChip>, bounds: ValueBounds?): List<SearchChip> {
         val controls = read(chips)
-        if (controls.size == bounds && chips.count { it is SearchChip.Size } <= 1) return chips
-        return apply(chips, controls.copy(size = bounds))
+        if (controls.size == bounds && (bounds == null || chips.count { it is SearchChip.Size } <= 1)) return chips
+        return write(chips, controls.copy(size = bounds), forced = setOf(BoundsKind.Size))
     }
 
     fun setModified(chips: List<SearchChip>, bounds: ValueBounds?): List<SearchChip> {
         val controls = read(chips)
-        if (controls.modified == bounds && chips.count { it is SearchChip.Modified } <= 1) return chips
-        return apply(chips, controls.copy(modified = bounds))
+        if (controls.modified == bounds && (bounds == null || chips.count { it is SearchChip.Modified } <= 1)) return chips
+        return write(chips, controls.copy(modified = bounds), forced = setOf(BoundsKind.Modified))
     }
 
     fun setTaken(chips: List<SearchChip>, bounds: ValueBounds?): List<SearchChip> {
         val controls = read(chips)
-        if (controls.taken == bounds && chips.count { it is SearchChip.Taken } <= 1) return chips
-        return apply(chips, controls.copy(taken = bounds))
+        if (controls.taken == bounds && (bounds == null || chips.count { it is SearchChip.Taken } <= 1)) return chips
+        return write(chips, controls.copy(taken = bounds), forced = setOf(BoundsKind.Taken))
     }
 
     fun setCount(chips: List<SearchChip>, bounds: ValueBounds?): List<SearchChip> {
         val controls = read(chips)
-        if (controls.tagCount == bounds && chips.count { it is SearchChip.TagCount } <= 1) return chips
-        return apply(chips, controls.copy(tagCount = bounds))
+        if (controls.tagCount == bounds && (bounds == null || chips.count { it is SearchChip.TagCount } <= 1)) return chips
+        return write(chips, controls.copy(tagCount = bounds), forced = setOf(BoundsKind.Count))
     }
 
     fun setFileName(chips: List<SearchChip>, text: String): List<SearchChip> {
@@ -279,7 +271,10 @@ object FilterSheet {
     fun fieldText(chip: SearchChip, zone: ZoneId): String {
         val token = SearchGrammar.canonical(listOf(chip), zone)
         val colon = token.indexOf(':')
-        return if (colon < 0) token else token.substring(colon + 1)
+        val body = if (colon < 0) token else token.substring(colon + 1)
+        if ((chip is SearchChip.Size || chip is SearchChip.TagCount) && !prints(chip)) return ""
+        if (misleadingZero(chip, body)) return ""
+        return body
     }
 
     private fun boundsField(
@@ -307,6 +302,88 @@ object FilterSheet {
         is SearchChip.Invalid -> false
     }
 
+    /** One bounds for every chip of a kind. An empty intersection cannot be shown as one chip. */
+    private fun foldBounds(bounds: List<ValueBounds>): ValueBounds? {
+        if (bounds.isEmpty()) return null
+        var folded = bounds[0]
+        for (index in 1 until bounds.size) {
+            folded = intersect(folded, bounds[index]) ?: return null
+        }
+        return folded
+    }
+
+    /** Like [foldBounds], but null when several chips fold into a token that does not parse back. */
+    private fun shownFold(bounds: List<ValueBounds>, toChip: (ValueBounds) -> SearchChip): ValueBounds? {
+        val folded = foldBounds(bounds) ?: return null
+        if (bounds.size > 1 && !prints(toChip(folded))) return null
+        return folded
+    }
+
+    private enum class BoundsKind { Size, Modified, Taken, Count }
+
+    private fun write(chips: List<SearchChip>, controls: Controls, forced: Set<BoundsKind>): List<SearchChip> {
+        val kept = HashSet<BoundsKind>()
+        fun consider(
+            kind: BoundsKind,
+            existing: Int,
+            desired: ValueBounds?,
+            checkPrint: Boolean,
+            toChip: (ValueBounds) -> SearchChip,
+        ) {
+            if (kind in forced || existing == 0) return
+            if (desired == null || (checkPrint && !prints(toChip(desired)))) kept += kind
+        }
+        consider(BoundsKind.Size, chips.count { it is SearchChip.Size }, controls.size, true) { SearchChip.Size(it) }
+        consider(BoundsKind.Modified, chips.count { it is SearchChip.Modified }, controls.modified, false) { SearchChip.Modified(it) }
+        consider(BoundsKind.Taken, chips.count { it is SearchChip.Taken }, controls.taken, false) { SearchChip.Taken(it) }
+        consider(BoundsKind.Count, chips.count { it is SearchChip.TagCount }, controls.tagCount, true) { SearchChip.TagCount(it) }
+        val desired = toChips(controls).filterNot { boundsKind(it) in kept }
+        if (chips.none { replaced(it, kept) }) return chips + desired
+        val result = ArrayList<SearchChip>(chips.size + desired.size)
+        var placed = false
+        for (chip in chips) {
+            val kind = boundsKind(chip)
+            if (kind != null && kind in kept) {
+                result += chip
+            } else if (!owned(chip)) {
+                result += chip
+            } else if (!placed) {
+                result += desired
+                placed = true
+            }
+        }
+        return result
+    }
+
+    private fun replaced(chip: SearchChip, kept: Set<BoundsKind>): Boolean = owned(chip) && boundsKind(chip) !in kept
+
+    private fun boundsKind(chip: SearchChip): BoundsKind? = when (chip) {
+        is SearchChip.Size -> BoundsKind.Size
+        is SearchChip.Modified -> BoundsKind.Modified
+        is SearchChip.Taken -> BoundsKind.Taken
+        is SearchChip.TagCount -> BoundsKind.Count
+        else -> null
+    }
+
+    /** True when [chip] formats to a token that parses back to the same chip. */
+    private fun prints(chip: SearchChip): Boolean {
+        val text = SearchGrammar.canonical(listOf(chip), SearchGrammar.UTC)
+        val parsed = SearchGrammar.parse(text, SearchLexicon.EMPTY, SearchGrammar.UTC)
+        return parsed.size == 1 && parsed[0] == chip
+    }
+
+    private fun misleadingZero(chip: SearchChip, body: String): Boolean {
+        val bounds = when (chip) {
+            is SearchChip.Size -> chip.bounds
+            is SearchChip.Modified -> chip.bounds
+            is SearchChip.Taken -> chip.bounds
+            is SearchChip.TagCount -> chip.bounds
+            else -> return false
+        }
+        if (bounds.lower == 0L && bounds.upper == 0L && !bounds.lowerExclusive && !bounds.upperExclusive) return false
+        return body == "0" || body.matches(zeroUnit)
+    }
+
     private fun distinctNames(names: List<String>): List<String> {
         val seen = HashSet<String>()
         val out = ArrayList<String>()
@@ -328,4 +405,5 @@ object FilterSheet {
     private val typeOrder = listOf("image", "video")
     private val types = setOf("image", "video")
     private val extension = Regex("[a-z0-9]{1,8}")
+    private val zeroUnit = Regex("0(b|kb|mb|gb)")
 }

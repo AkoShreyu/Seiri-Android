@@ -207,6 +207,7 @@ import com.akoshreyu.seiri.ui.layoutComfortableSections
 import com.akoshreyu.seiri.ui.layoutSquareSections
 import com.akoshreyu.seiri.ui.scrollFraction
 import com.akoshreyu.seiri.ui.sectionGrain
+import com.akoshreyu.seiri.ui.verifiedSpanIds
 import com.akoshreyu.seiri.ui.sectionSpans
 import com.akoshreyu.seiri.ui.sectionTitle
 import com.akoshreyu.seiri.ui.sectionTitleText
@@ -339,10 +340,12 @@ class AlbumViewModel(
 
     private val selectionState = MutableStateFlow(ItemSelection())
     val selection: StateFlow<ItemSelection> = selectionState.asStateFlow()
+
     @OptIn(ExperimentalCoroutinesApi::class)
     val scrubTimes: StateFlow<LongArray> = sortState.flatMapLatest { sortOrder ->
         repository.albumSortTimes(albumKey, sortOrder)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), LongArray(0))
+
     private val actions = ItemActionController(repository, viewModelScope, onChanged = ::clearSelection)
 
     init {
@@ -370,7 +373,7 @@ class AlbumViewModel(
         selectionState.update { it.endDrag() }
     }
 
-    /** Header tap selects the loaded ids in that day or month, or clears them when they are all in. */
+    /** Header tap selects every id in that day or month, or clears them when they are all in. */
     fun selectSection(ids: List<Long>) {
         if (ids.isEmpty()) return
         selectionState.update { state ->
@@ -383,6 +386,48 @@ class AlbumViewModel(
                 base.copy(active = true, ids = base.ids + picked)
             }
         }
+    }
+
+    fun libraryGeneration(): Long = repository.libraryGeneration().toLong()
+
+    /**
+     * Header tap when the paging snapshot does not already prove the section.
+     * Loads the album once and keeps the slice only when it is still the tapped sequence.
+     */
+    fun selectSpan(
+        start: Int,
+        endExclusive: Int,
+        pageCount: Int,
+        timesAtTap: LongArray,
+        generationAtTap: Long,
+    ) {
+        if (endExclusive <= start || start < 0 || pageCount <= 0) return
+        if (timesAtTap.size != pageCount) return
+        val capturedTimes = timesAtTap.copyOf()
+        val sortAtTap = sortState.value
+        viewModelScope.launch {
+            if (sortState.value != sortAtTap) return@launch
+            if (repository.libraryGeneration().toLong() != generationAtTap) return@launch
+            val items = repository.loadAlbum(albumKey, sortAtTap)
+            if (sortState.value != sortAtTap) return@launch
+            val ids = verifiedSpanIds(
+                start = start,
+                endExclusive = endExclusive,
+                pageCountAtTap = pageCount,
+                generationAtTap = generationAtTap,
+                generationNow = repository.libraryGeneration().toLong(),
+                capturedTimes = capturedTimes,
+                loadedIds = LongArray(items.size) { items[it].id },
+                loadedTimes = LongArray(items.size) { items[it].sortTimeMillis() },
+            )
+            if (ids.isEmpty()) return@launch
+            selectSection(ids)
+        }
+    }
+
+    suspend fun mediaForSelection(ids: Set<Long>): List<MediaItem> {
+        if (ids.isEmpty()) return emptyList()
+        return repository.loadAlbum(albumKey, sortState.value).filter { it.id in ids }
     }
 
     fun toggleItem(id: Long) {
@@ -637,6 +682,15 @@ fun AlbumScreen(
         onDrag = viewModel::dragTo,
         onDragEnd = viewModel::endDrag,
         onSelectSection = viewModel::selectSection,
+        onSelectSpan = { start, end, _ ->
+            viewModel.selectSpan(
+                start,
+                end,
+                pages.itemCount,
+                scrubTimes,
+                viewModel.libraryGeneration(),
+            )
+        },
         onToggleItem = viewModel::toggleItem,
         onClearSelection = viewModel::clearSelection,
         onSelectUntagged = viewModel::selectUntagged,
@@ -649,10 +703,13 @@ fun AlbumScreen(
         onRename = if (selection.ids.size == 1) viewModel::requestRename else null,
         onMove = viewModel::requestMove,
         onCopy = {
-            val items = pages.itemSnapshotList.filterNotNull().filter { it.id in selection.ids }
-            ClipboardCopy.copyMediaList(context, items)
-            viewModel.clearSelection()
-            scope.launch { snackbarHostState.showSnackbar(copiedMessage) }
+            val selected = selection.ids
+            scope.launch {
+                val items = ClipboardCopy.itemsForClipboard(selected, viewModel.mediaForSelection(selected)) ?: return@launch
+                if (!ClipboardCopy.copyMediaList(context, items)) return@launch
+                viewModel.clearSelection()
+                snackbarHostState.showSnackbar(copiedMessage)
+            }
         },
         onTrash = {
             if (trashNeedsConfirm(confirmTrash, restoring = viewModel.inTrash)) {
@@ -711,6 +768,7 @@ private fun AlbumBrowseContent(
     onDrag: (List<Long>, Long) -> Unit,
     onDragEnd: () -> Unit,
     onSelectSection: (List<Long>) -> Unit,
+    onSelectSpan: (Int, Int, SectionGrain) -> Unit,
     onToggleItem: (Long) -> Unit,
     onClearSelection: () -> Unit,
     onSelectUntagged: () -> Unit,
@@ -941,6 +999,7 @@ private fun AlbumBrowseContent(
                 onDrag = onDrag,
                 onDragEnd = onDragEnd,
                 onSelectSection = onSelectSection,
+                onSelectSpan = onSelectSpan,
                 bottomContentPadding = bottomContentPadding,
                 showUntagged = showUntagged,
                 showCountBadges = showCountBadges,

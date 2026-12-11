@@ -12,12 +12,31 @@ package com.akoshreyu.seiri.tags
 import java.io.File
 
 object SidecarFiles {
-    /** `foo.bar.jpg` pairs with `foo.bar.txt` in the same directory. */
-    fun fileFor(mediaPath: String): File {
+    private val TRASHED_NAME = Regex("""^\.trashed-\d+-(.+)$""")
+
+    /**
+     * MediaStore renames a trashed file to `.trashed-<digits>-name` and leaves the sidecar as
+     * `name.txt`. A file under `.trash-storage` no longer sits in its album, so [keptSidecarPath]
+     * (the stamp Seiri kept) is that sidecar.
+     */
+    fun originalMediaPath(mediaPath: String, keptSidecarPath: String? = null): String {
+        if (!keptSidecarPath.isNullOrEmpty() && inTrashStorage(mediaPath)) return keptSidecarPath
         val media = File(mediaPath)
+        val original = TRASHED_NAME.matchEntire(media.name)?.groupValues?.get(1)
+        if (original.isNullOrEmpty() || original == "." || original == "..") return mediaPath
+        val parent = media.parentFile ?: return original
+        return File(parent, original).path
+    }
+
+    /** `foo.bar.jpg` pairs with `foo.bar.txt`. A `.trashed-<digits>-` name uses the original file name. */
+    fun fileFor(mediaPath: String): File {
+        val media = File(originalMediaPath(mediaPath))
         val name = media.name
         val dot = name.lastIndexOf('.')
         val base = if (dot <= 0) name else name.substring(0, dot)
         return File(media.parentFile, "$base.txt")
     }
+
+    private fun inTrashStorage(mediaPath: String): Boolean =
+        File(mediaPath).parentFile?.name == ".trash-storage"
 }

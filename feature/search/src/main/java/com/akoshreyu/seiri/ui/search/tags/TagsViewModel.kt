@@ -26,6 +26,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -147,21 +148,14 @@ class TagsViewModel(
         }
         if (preferences != null) {
             viewModelScope.launch {
-                preferences.tagDefaultSort.collect { defaultSort ->
-                    if (!loadedOnce) {
-                        sort.value = if (defaultSort == "name") TagSort.Name else TagSort.Count
-                    }
-                }
+                val defaultSort = preferences.tagDefaultSort.first()
+                sort.value = if (defaultSort == "name") TagSort.Name else TagSort.Count
             }
             viewModelScope.launch {
                 preferences.tagShowCounts.collect { showCounts.value = it }
             }
             viewModelScope.launch {
-                preferences.tagAutoCollapseCharacters.collect { autoCollapse ->
-                    if (!loadedOnce) {
-                        charactersCollapsed.value = autoCollapse
-                    }
-                }
+                charactersCollapsed.value = preferences.tagAutoCollapseCharacters.first()
             }
             viewModelScope.launch {
                 preferences.tagGroupByCategory.collect { groupByCategory.value = it }

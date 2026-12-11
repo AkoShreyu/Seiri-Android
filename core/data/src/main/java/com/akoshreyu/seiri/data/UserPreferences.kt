@@ -664,7 +664,7 @@ class UserPreferences private constructor(
         }
     }
 
-    /** Keeps hide and pin attached when a folder path changes, including nested paths. */
+    /** Keeps hide, pin, and backup-originals attached when a folder path changes, including nested paths. */
     suspend fun rewriteFolder(from: String, to: String) {
         val source = FolderRules.normalizeFolderPath(from)
         val dest = FolderRules.normalizeFolderPath(to)
@@ -677,6 +677,8 @@ class UserPreferences private constructor(
             if (HOME_PINS in prefs) {
                 writeHomePins(prefs, HomePins.rewriteFolder(readHomePins(prefs), source, dest))
             }
+            val backups = prefs[BRIDGE_BACKUP_ALBUMS].orEmpty().map { FolderRules.rewriteRoot(it, source, dest) }.toSet()
+            if (backups.isEmpty()) prefs.remove(BRIDGE_BACKUP_ALBUMS) else prefs[BRIDGE_BACKUP_ALBUMS] = backups
         }
     }
 

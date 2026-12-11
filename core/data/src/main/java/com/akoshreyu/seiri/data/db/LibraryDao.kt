@@ -237,6 +237,18 @@ interface LibraryDao {
     @Query("SELECT * FROM items WHERE path LIKE :like ESCAPE '\\'")
     suspend fun itemsUnder(like: String): List<ItemEntity>
 
+    /** Another row whose stored stamp is this sidecar. Trashed files keep that stamp. */
+    @Query(
+        """
+        SELECT * FROM items
+        WHERE id != :exceptId
+          AND sidecar_path IS NOT NULL
+          AND (sidecar_path = :sidecarPath OR sidecar_path = :absolutePath)
+        LIMIT 1
+        """,
+    )
+    suspend fun otherSharingSidecar(exceptId: Long, sidecarPath: String, absolutePath: String): ItemEntity?
+
     @Query(
         """
         SELECT id FROM items

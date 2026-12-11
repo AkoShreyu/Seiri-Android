@@ -88,6 +88,32 @@ class SidecarParserTest {
         assertEquals("/a/b/foo.txt", SidecarFiles.fileFor("/a/b/foo.jpg").invariantSeparatorsPath)
         assertEquals("/a/b/foo.bar.txt", SidecarFiles.fileFor("/a/b/foo.bar.jpg").invariantSeparatorsPath)
     }
+
+    @Test
+    fun trashedNameMapsBackToTheOriginalSidecar() {
+        assertEquals(
+            "/a/b/photo.jpg",
+            File(SidecarFiles.originalMediaPath("/a/b/.trashed-1710000000-photo.jpg")).invariantSeparatorsPath,
+        )
+        assertEquals(
+            "/a/b/foo.bar.txt",
+            SidecarFiles.fileFor("/a/b/.trashed-9-foo.bar.jpg").invariantSeparatorsPath,
+        )
+        assertEquals("/a/b/photo.jpg", SidecarFiles.originalMediaPath("/a/b/photo.jpg"))
+        assertEquals(
+            "/a/b/trashed-9-photo.jpg",
+            File(SidecarFiles.originalMediaPath("/a/b/trashed-9-photo.jpg")).invariantSeparatorsPath,
+        )
+        val kept = "/storage/emulated/0/Pictures/Album/a.txt"
+        val stored = "/storage/emulated/0/.trash-storage/.trashed-9-a.jpg"
+        assertEquals(kept, SidecarFiles.originalMediaPath(stored, kept))
+        assertEquals(
+            "/storage/emulated/0/DCIM/photo.jpg",
+            File(SidecarFiles.originalMediaPath("/storage/emulated/0/DCIM/.trashed-9-photo.jpg", kept)).invariantSeparatorsPath,
+        )
+        assertEquals("/a/b/.trashed-9-.", SidecarFiles.originalMediaPath("/a/b/.trashed-9-."))
+        assertEquals("/a/b/.trashed-9-..", SidecarFiles.originalMediaPath("/a/b/.trashed-9-.."))
+    }
 }
 
 class SidecarCorpusTest {

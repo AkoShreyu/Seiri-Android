@@ -325,7 +325,9 @@ Item: `declared → uploading → queued → tagging → tagged | failed | skipp
 `sidecar` is the **exact text to write** (profile applied on the PC). `tagCount` lets the phone show the badge without parsing. `modelSig` is stored for provenance (Phase 7) and shown in the job summary.
 
 ### 5.6 Errors
-`{"error":{"code":"hash_mismatch","message":"...","retryAfterSec":null}}` with HTTP status. Codes: `unauthorized`, `device_revoked`, `pairing_closed`, `pairing_failed`, `protocol_unsupported`, `busy`, `too_many_jobs`, `too_large`, `unsupported_type`, `hash_mismatch`, `disk_full`, `not_found`, `model_missing`, `decode_failed`, `worker_crashed`, `cancelled`.
+`{"error":{"code":"hash_mismatch","message":"...","retryAfterSec":null}}` with HTTP status. Codes: `unauthorized`, `device_revoked`, `pairing_closed`, `pairing_failed`, `protocol_unsupported`, `busy`, `too_many_jobs`, `too_large`, `unsupported_type`, `hash_mismatch`, `disk_full`, `not_found`, `model_missing`, `decode_failed`, `worker_crashed`, `cancelled`, `backup_unavailable`.
+
+`backup_unavailable` is HTTP 403 when backups are disabled, this device is not allowed, or the backup root is missing or empty. `GET /info` then reports `backup.allowed: false`. Older builds sent `unauthorized` for those same backup refusals.
 
 ### 5.7 Versioning and compatibility
 - `GET /info` → `protocol:{min,max}`; the phone sends the version it speaks. Within a major version only **additive** changes (new optional fields, new endpoints); unknown JSON fields are ignored on both sides.

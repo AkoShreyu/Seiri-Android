@@ -113,11 +113,12 @@ fun FileActionHost(
         val browse by graph.repository.browse.collectAsStateWithLifecycle()
         AlbumPickerSheet(
             albums = browse.albums,
+            copy = picking.copy,
             onDismiss = { folder = null },
             onPick = { path ->
                 val request = picking
                 folder = null
-                onRelocate(false, request.ids, path)
+                onRelocate(request.copy, request.ids, path)
             },
         )
     }

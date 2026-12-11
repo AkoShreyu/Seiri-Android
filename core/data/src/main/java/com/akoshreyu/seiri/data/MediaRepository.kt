@@ -136,6 +136,12 @@ class MediaRepository(
     val tagCatalogFlow: StateFlow<List<TagCatalogEntry>?> = _tagCatalog.asStateFlow()
     private val generation = MutableStateFlow(0)
 
+    /** Library generation at this moment. Header selection reads it at the tap and after the load. */
+    fun libraryGeneration(): Int = generation.value
+
+    /** Search-index generation at this moment. Search header selection reads it with [libraryGeneration]. */
+    fun searchGenerationNow(): Int = searchGeneration.value
+
     private val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
         override fun onChange(selfChange: Boolean) {
             signals.tryEmit(Unit)
@@ -211,7 +217,8 @@ class MediaRepository(
         scope.launch {
             writeGate.withLock { deleteIndexedFolder(folder) }
             preferences.hideFolder(folder)
-            reloadCatalog(invalidatePages = false)
+            // The open photo pager captured the previous hidden set.
+            reloadCatalog(invalidatePages = true)
             tagCatalog()
         }
     }
@@ -577,11 +584,14 @@ class MediaRepository(
     private suspend fun publishActions(ids: List<Long>) {
         val dao = database.library()
         dao.refreshFolderStats()
-        val present = dao.badgesFor(ids.distinct()).associate { row ->
+        val distinct = ids.distinct()
+        val present = dao.badgesFor(distinct).associate { row ->
             row.id to TagBadge(row.tagCount, row.hasSidecar != 0)
         }
+        val rows = dao.itemsByIds(distinct).associateBy { it.id }
+        for (id in distinct) storeSeed(id, rows[id]?.toMediaItem())
         synchronized(lock) {
-            for (id in ids) if (id !in present) badgeBuffer.remove(id)
+            for (id in distinct) if (id !in present) badgeBuffer.remove(id)
             badgeBuffer.putAll(present)
         }
         _tagBadges.value = synchronized(lock) { badgeBuffer.toMap() }
@@ -663,9 +673,11 @@ class MediaRepository(
         database.library().item(id)?.toMediaItem()?.also { itemSeedCache[id] = it }
     }
 
+    /** Library row only. A deleted id is dropped from [itemSeedCache] and comes back null. */
     suspend fun freshItem(id: Long): MediaItem? = withContext(Dispatchers.IO) {
-        database.library().item(id)?.toMediaItem()?.also { itemSeedCache[id] = it }
-            ?: itemSeedCache[id]
+        val fresh = database.library().item(id)?.toMediaItem()
+        storeSeed(id, fresh)
+        fresh
     }
 
     suspend fun itemsByIds(ids: Collection<Long>): List<MediaItem> = withContext(Dispatchers.IO) {
@@ -744,10 +756,12 @@ class MediaRepository(
                 when (res) {
                     is SidecarSaveResult.Saved -> {
                         batchBadges[write.itemId] = TagBadge(res.parsed.tagCount, res.stat.exists)
+                        rememberSeed(write.itemId)
                         anyChanged = true
                     }
                     is SidecarSaveResult.Conflict -> {
                         batchBadges[write.itemId] = TagBadge(res.parsed.tagCount, res.stat.exists)
+                        rememberSeed(write.itemId)
                         anyChanged = true
                     }
                     SidecarSaveResult.Failed -> Unit
@@ -765,9 +779,19 @@ class MediaRepository(
     }
 
     private suspend fun publishEdit(itemId: Long, parsed: ParsedSidecar, stat: SidecarStat) {
+        rememberSeed(itemId)
         mergeBadges(mapOf(itemId to TagBadge(tagCount = parsed.tagCount, hasSidecar = stat.exists)))
         _tagBadges.value = synchronized(lock) { badgeBuffer.toMap() }
         _untaggedCounts.value = database.library().untaggedByFolder().associate { it.path to it.count }
+    }
+
+    /** Replaces the scroll cache with the current row, or drops it when the row is gone. */
+    private suspend fun rememberSeed(id: Long) {
+        storeSeed(id, database.library().item(id)?.toMediaItem())
+    }
+
+    private fun storeSeed(id: Long, fresh: MediaItem?) {
+        if (fresh == null) itemSeedCache.remove(id) else itemSeedCache[id] = fresh
     }
 
     private fun ensureWorker() {

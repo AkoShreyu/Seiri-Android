@@ -18,6 +18,7 @@ import com.akoshreyu.seiri.data.db.SeiriDatabase
 import com.akoshreyu.seiri.data.db.TagEntity
 import com.akoshreyu.seiri.data.db.TagSuggestion
 import com.akoshreyu.seiri.tags.ParsedSidecar
+import com.akoshreyu.seiri.tags.SidecarFiles
 import com.akoshreyu.seiri.tags.SidecarParser
 import com.akoshreyu.seiri.tags.TagCategory
 import com.akoshreyu.seiri.tags.TagNormalizer
@@ -85,11 +86,12 @@ class SidecarEditor(
     @Volatile private var referenceSeeded = false
 
     suspend fun load(mediaPath: String): LoadedSidecar = withContext(Dispatchers.IO) {
-        val stat = sidecars.stat(mediaPath)
+        val path = SidecarFiles.originalMediaPath(mediaPath)
+        val stat = sidecars.stat(path)
         if (!stat.exists) {
             return@withContext LoadedSidecar(text = null, parsed = EMPTY, hasFile = false)
         }
-        val text = sidecars.read(mediaPath)
+        val text = sidecars.read(path)
         LoadedSidecar(text = text, parsed = SidecarParser.parse(text), hasFile = true)
     }
 
@@ -183,13 +185,20 @@ class SidecarEditor(
             var result: SidecarSaveResult = SidecarSaveResult.Failed
             gate {
                 val stamp = database.library().sidecarStamp(itemId)
-                val stat = sidecars.stat(mediaPath)
+                // No row means the photo was deleted. That used to match a missing sidecar and
+                // write an orphan .txt beside the old path.
+                if (stamp == null) {
+                    result = SidecarSaveResult.Failed
+                    return@gate
+                }
+                val path = SidecarFiles.originalMediaPath(mediaPath, stamp.sidecarPath)
+                val stat = sidecars.stat(path)
                 if (!matches(stamp, stat)) {
-                    result = reload(itemId, mediaPath, stat)
+                    result = reload(itemId, path, stat)
                     return@gate
                 }
                 val written = try {
-                    sidecars.write(mediaPath, text)
+                    sidecars.write(path, text)
                 } catch (_: IOException) {
                     result = SidecarSaveResult.Failed
                     return@gate
@@ -203,7 +212,9 @@ class SidecarEditor(
 
     /** Reads the sidecar now on disk into Room. Does not write the file. Caller holds the write lock. */
     suspend fun reloadFromDisk(itemId: Long, mediaPath: String) {
-        reload(itemId, mediaPath, sidecars.stat(mediaPath))
+        val stamp = database.library().sidecarStamp(itemId)
+        val path = SidecarFiles.originalMediaPath(mediaPath, stamp?.sidecarPath)
+        reload(itemId, path, sidecars.stat(path))
     }
 
     private suspend fun reload(itemId: Long, mediaPath: String, stat: SidecarStat): SidecarSaveResult {

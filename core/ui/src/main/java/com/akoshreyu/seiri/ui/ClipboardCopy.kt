@@ -23,6 +23,18 @@ object ClipboardCopy {
         return true
     }
 
+    /**
+     * Items to place on the clipboard. Null when [resolved] is not every selected id,
+     * so a loaded page is not reported as the whole selection.
+     */
+    fun itemsForClipboard(selected: Set<Long>, resolved: List<MediaItem>): List<MediaItem>? {
+        if (selected.isEmpty() || resolved.size != selected.size) return null
+        for (item in resolved) {
+            if (item.id !in selected) return null
+        }
+        return resolved
+    }
+
     fun copyMediaList(context: Context, items: List<MediaItem>): Boolean {
         if (items.isEmpty()) return false
         val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return false

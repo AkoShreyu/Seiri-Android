@@ -40,6 +40,9 @@ data class PairedPcEntity(
     @ColumnInfo(name = "last_seen_at") val lastSeenAt: Long,
     val revoked: Boolean = false,
     @ColumnInfo(name = "model_sig") val modelSig: String? = null,
+    /** Last host whose TLS certificate matched [spkiSha256]. Discovery must not overwrite this. */
+    @ColumnInfo(name = "pinned_host") val pinnedHost: String = "",
+    @ColumnInfo(name = "pinned_port") val pinnedPort: Int = 0,
 )
 
 @Entity(tableName = "bridge_job")
@@ -147,7 +150,18 @@ interface BridgeDao {
     @Query("UPDATE bridge_pc SET is_default = CASE WHEN bridge_id = :bridgeId THEN 1 ELSE 0 END")
     suspend fun setDefaultPc(bridgeId: String)
 
-    @Query("UPDATE bridge_pc SET last_host = :host, last_port = :port, last_seen_at = :seenAt, revoked = 0 WHERE bridge_id = :bridgeId")
+    @Query(
+        """
+        UPDATE bridge_pc SET
+            last_host = :host,
+            last_port = :port,
+            pinned_host = :host,
+            pinned_port = :port,
+            last_seen_at = :seenAt,
+            revoked = 0
+        WHERE bridge_id = :bridgeId
+        """,
+    )
     suspend fun updatePcSeen(bridgeId: String, host: String, port: Int, seenAt: Long)
 
     @Query("UPDATE bridge_pc SET last_host = :host, last_port = :port WHERE bridge_id = :bridgeId")
@@ -403,7 +417,7 @@ interface BridgeDao {
         BridgeJobChunkEntity::class,
         BridgeJobItemEntity::class,
     ],
-    version = 2,
+    version = 3,
     exportSchema = true,
 )
 abstract class BridgeDatabase : RoomDatabase() {
@@ -420,9 +434,17 @@ abstract class BridgeDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE bridge_pc ADD COLUMN pinned_host TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE bridge_pc ADD COLUMN pinned_port INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("UPDATE bridge_pc SET pinned_host = last_host, pinned_port = last_port")
+            }
+        }
+
         fun create(context: Context): BridgeDatabase =
             Room.databaseBuilder(context.applicationContext, BridgeDatabase::class.java, "seiri-bridge.db")
-                .addMigrations(MIGRATION_1_2)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                 .build()
     }
 }

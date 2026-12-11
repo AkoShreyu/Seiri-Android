@@ -197,6 +197,93 @@ class GridSectionsTest {
     }
 
     @Test
+    fun sectionSelectionIdsRequireAProvablyCompleteSnapshot() {
+        val holes = listOf<Long?>(1L, null, null, 4L, 5L)
+        assertEquals(
+            emptyList<Long>(),
+            sectionSelectionIds(0, 4, pageCount = 5, listComplete = false) { holes[it] },
+        )
+        assertEquals(emptyList<Long>(), sectionSelectionIds(2, 2, pageCount = 5, listComplete = true) { holes[it] })
+        val loaded = listOf<Long?>(1L, 2L, 3L, 4L, 5L)
+        assertEquals(
+            listOf(1L, 2L),
+            sectionSelectionIds(0, 2, pageCount = 5, listComplete = false) { loaded[it] },
+        )
+        assertEquals(
+            emptyList<Long>(),
+            sectionSelectionIds(0, 5, pageCount = 5, listComplete = false) { loaded[it] },
+        )
+        assertEquals(
+            listOf(1L, 2L, 3L, 4L, 5L),
+            sectionSelectionIds(0, 5, pageCount = 5, listComplete = true) { loaded[it] },
+        )
+    }
+
+    @Test
+    fun verifiedSpanIdsDropAListThatIsNoLongerTheTappedSequence() {
+        val times = longArrayOf(5L, 5L, 4L)
+        val ids = longArrayOf(1L, 2L, 3L)
+        assertEquals(
+            listOf(2L, 3L),
+            verifiedSpanIds(1, 3, pageCountAtTap = 3, generationAtTap = 4L, generationNow = 4L, times, ids, times),
+        )
+        assertEquals(
+            emptyList<Long>(),
+            verifiedSpanIds(1, 3, pageCountAtTap = 3, generationAtTap = 4L, generationNow = 5L, times, ids, times),
+        )
+        assertEquals(
+            emptyList<Long>(),
+            verifiedSpanIds(0, 2, pageCountAtTap = 3, generationAtTap = 4L, generationNow = 4L, times, longArrayOf(1L, 2L), longArrayOf(5L, 5L)),
+        )
+        val shiftedTimes = longArrayOf(9L, 5L, 4L)
+        assertEquals(
+            emptyList<Long>(),
+            verifiedSpanIds(0, 2, pageCountAtTap = 3, generationAtTap = 4L, generationNow = 4L, times, ids, shiftedTimes),
+        )
+        assertEquals(
+            emptyList<Long>(),
+            verifiedSpanIds(0, 4, pageCountAtTap = 3, generationAtTap = 4L, generationNow = 4L, times, ids, times),
+        )
+    }
+
+    @Test
+    fun verifiedLoadedSpanIdsRequireTheTappedPageAndTheSameBounds() {
+        val ids = longArrayOf(10L, 11L, 12L, 13L)
+        val times = longArrayOf(1L, 1L, 2L, 2L)
+        val snapshot = listOf<Long?>(10L, 11L, 12L, 13L)
+        assertEquals(
+            listOf(10L, 11L),
+            verifiedLoadedSpanIds(0, 2, 4, 7L, 7L, { snapshot[it] }, ids, times) { it },
+        )
+        assertEquals(
+            emptyList<Long>(),
+            verifiedLoadedSpanIds(0, 2, 4, 7L, 8L, { snapshot[it] }, ids, times) { it },
+        )
+        assertEquals(
+            emptyList<Long>(),
+            verifiedLoadedSpanIds(0, 2, 2, 7L, 7L, { listOf<Long?>(10L, 11L)[it] }, ids, times) { it },
+        )
+        val shifted = listOf<Long?>(10L, 99L, 12L, 13L)
+        assertEquals(
+            emptyList<Long>(),
+            verifiedLoadedSpanIds(0, 2, 4, 7L, 7L, { shifted[it] }, ids, times) { it },
+        )
+        val holes = listOf<Long?>(10L, null, 12L, 13L)
+        assertEquals(
+            listOf(12L, 13L),
+            verifiedLoadedSpanIds(2, 4, 4, 7L, 7L, { holes[it] }, ids, times) { it },
+        )
+        assertEquals(
+            emptyList<Long>(),
+            verifiedLoadedSpanIds(0, 3, 4, 7L, 7L, { snapshot[it] }, ids, times) { it },
+        )
+        assertEquals(
+            emptyList<Long>(),
+            verifiedLoadedSpanIds(1, 3, 4, 7L, 7L, { snapshot[it] }, ids, times) { it },
+        )
+    }
+
+    @Test
     fun sectionSpansFromTimesMatchesSectionSpansAndHandlesEmpty() {
         assertEquals(emptyList<SectionSpan>(), sectionSpansFromTimes(LongArray(0), SectionGrain.Day, utc))
 

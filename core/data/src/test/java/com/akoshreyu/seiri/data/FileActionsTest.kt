@@ -182,6 +182,54 @@ class FileActionsTest {
     }
 
     @Test
+    fun permanentDeleteOfAnInPlaceTrashedPhotoRemovesTheOriginalSidecar() = runBlocking {
+        val item = seed(12, "photo.jpg", "gone\n")
+        val tagId = database.library().insertTag(
+            TagEntity(name = "gone", displayName = "gone", category = TagCategory.GENERAL, usageCount = 1),
+        )
+        database.library().insertItemTags(listOf(ItemTagEntity(item.id, tagId)))
+        val side = SidecarFiles.fileFor(item.path)
+        val trashed = File(root, ".trashed-9-photo.jpg")
+        database.library().setTrashed(item.id, trashed.invariantSeparatorsPath, trashed.name, true)
+        val report = actions.delete(listOf(item.id))
+        assertTrue(report.errors.toString(), report.errors.isEmpty())
+        assertNull(database.library().item(item.id))
+        assertFalse(side.exists())
+        assertFalse(File(root, ".trashed-9-photo.txt").exists())
+        assertTrue(database.library().itemTagIds(item.id).isEmpty())
+    }
+
+    @Test
+    fun permanentDeleteOfATrashStoragePhotoRemovesTheAlbumSidecar() = runBlocking {
+        val item = seed(13, "photo.jpg", "gone\n")
+        val side = SidecarFiles.fileFor(item.path)
+        val trashed = File(root, ".trash-storage/.trashed-9-photo.jpg")
+        database.library().setTrashed(item.id, trashed.invariantSeparatorsPath, trashed.name, true)
+        val report = actions.delete(listOf(item.id))
+        assertTrue(report.errors.toString(), report.errors.isEmpty())
+        assertNull(database.library().item(item.id))
+        assertFalse(side.exists())
+        assertFalse(File(trashed.parentFile, "photo.txt").exists())
+        assertFalse(File(trashed.parentFile, ".trashed-9-photo.txt").exists())
+    }
+
+    @Test
+    fun trashedDeleteReloadsTheOriginalSidecarWhenItChangedOutside() = runBlocking {
+        val item = seed(14, "photo.jpg", "stay\n")
+        val side = SidecarFiles.fileFor(item.path)
+        val trashed = File(root, ".trashed-9-photo.jpg")
+        database.library().setTrashed(item.id, trashed.invariantSeparatorsPath, trashed.name, true)
+        side.writeText("rating: general\nedited\n")
+        val report = actions.delete(listOf(item.id))
+        assertEquals(FileActions.OUTSIDE, report.errors.single().reason)
+        assertEquals("rating: general\nedited\n", side.readText())
+        val row = database.library().item(item.id)!!
+        assertEquals("general", row.rating)
+        assertEquals(2, row.tagCount)
+        assertTrue(row.sidecarPath!!.endsWith("photo.txt"))
+    }
+
+    @Test
     fun permanentDeleteRemovesTheSidecarAndTheRow() = runBlocking {
         val item = seed(11, "photo.jpg", "gone\n")
         val tagId = database.library().insertTag(
@@ -442,6 +490,149 @@ class FileActionsTest {
     }
 
     @Test
+    fun moveOfAnUnsharedSidecarStillTakesIt() = runBlocking {
+        val item = seed(40, "photo.jpg", "smile\n")
+        val dest = File(root, "dest").apply { mkdirs() }
+        media.scanId = 70
+        val report = actions.move(item.id, dest.path)
+        assertTrue(report.errors.toString(), report.errors.isEmpty())
+        assertFalse(SidecarFiles.fileFor(item.path).exists())
+        assertEquals("smile\n", SidecarFiles.fileFor(File(dest, "photo.jpg").path).readText())
+    }
+
+    @Test
+    fun moveCopiesASharedSidecarAndLeavesTheSibling() = runBlocking {
+        val jpeg = seed(41, "shot.jpg", "smile\n")
+        val png = seed(42, "shot.png", "smile\n")
+        alignSidecar(jpeg.id)
+        alignSidecar(png.id)
+        val dest = File(root, "dest").apply { mkdirs() }
+        media.scanId = 71
+        val report = actions.move(jpeg.id, dest.path)
+        assertTrue(report.errors.toString(), report.errors.isEmpty())
+        assertEquals("smile\n", SidecarFiles.fileFor(png.path).readText())
+        assertTrue(SidecarFiles.fileFor(png.path).exists())
+        assertEquals("smile\n", SidecarFiles.fileFor(File(dest, "shot.jpg").path).readText())
+        assertFalse(File(jpeg.path).exists())
+        val kept = database.library().item(png.id)!!
+        assertEquals(
+            SidecarFiles.fileFor(png.path).invariantSeparatorsPath,
+            File(kept.sidecarPath!!).invariantSeparatorsPath,
+        )
+    }
+
+    @Test
+    fun renameCopiesASharedSidecarAndLeavesTheSibling() = runBlocking {
+        val jpeg = seed(43, "shot.jpg", "smile\n")
+        val png = seed(44, "shot.png", "smile\n")
+        alignSidecar(jpeg.id)
+        alignSidecar(png.id)
+        media.scanId = jpeg.id
+        val report = actions.rename(jpeg.id, "portrait")
+        assertTrue(report.errors.toString(), report.errors.isEmpty())
+        assertEquals("smile\n", SidecarFiles.fileFor(png.path).readText())
+        assertEquals("smile\n", SidecarFiles.fileFor(File(root, "portrait.jpg").path).readText())
+        assertTrue(SidecarFiles.fileFor(png.path).exists())
+        assertFalse(File(jpeg.path).exists())
+    }
+
+    @Test
+    fun sharedSidecarRenameRollsBackWithoutTakingTheSiblingFile() = runBlocking {
+        val jpeg = seed(45, "shot.jpg", "keep\n")
+        seed(46, "shot.png", "keep\n")
+        alignSidecar(jpeg.id)
+        alignSidecar(46)
+        val real = RoomActionIndex(database, SidecarEditor(database, FileSidecarStore))
+        actions = FileActions(ThrowingRename(real), files, media)
+        media.scanId = jpeg.id
+        val report = actions.rename(jpeg.id, "portrait")
+        assertEquals(FileActions.ROOM_ROLLBACK, report.errors.single().reason)
+        assertEquals("keep\n", SidecarFiles.fileFor(jpeg.path).readText())
+        assertFalse(File(root, "portrait.jpg").exists())
+        assertFalse(SidecarFiles.fileFor(File(root, "portrait.jpg").path).exists())
+        assertTrue(File(jpeg.path).exists())
+    }
+
+    @Test
+    fun deleteKeepsASharedSidecarUntilTheLastFile() = runBlocking {
+        val jpeg = seed(47, "shot.jpg", "smile\n")
+        val png = seed(48, "shot.png", "smile\n")
+        alignSidecar(jpeg.id)
+        alignSidecar(png.id)
+        val side = SidecarFiles.fileFor(jpeg.path)
+        val first = actions.delete(listOf(jpeg.id))
+        assertTrue(first.errors.toString(), first.errors.isEmpty())
+        assertNull(database.library().item(jpeg.id))
+        assertTrue(side.exists())
+        assertEquals("smile\n", side.readText())
+        val second = actions.delete(listOf(png.id))
+        assertTrue(second.errors.toString(), second.errors.isEmpty())
+        assertFalse(side.exists())
+    }
+
+    @Test
+    fun deleteKeepsSidecarWhenAnUntaggedSiblingResolvesToIt() = runBlocking {
+        val jpeg = seed(49, "IMG_1.HEIC", "smile\n")
+        seed(50, "IMG_1.MOV", null)
+        val report = actions.delete(listOf(jpeg.id))
+        assertTrue(report.errors.toString(), report.errors.isEmpty())
+        val side = SidecarFiles.fileFor(jpeg.path)
+        assertTrue(side.exists())
+        assertEquals("smile\n", side.readText())
+    }
+
+    @Test
+    fun deleteKeepsSidecarWhileATrashedSiblingOutsideTheFolderStillUsesIt() = runBlocking {
+        val jpeg = seed(51, "shot.jpg", "smile\n")
+        val png = seed(52, "shot.png", "smile\n")
+        val trashed = File(root.parentFile, "trash-hold/.trash-storage/.trashed-9-shot.jpg")
+        trashed.parentFile!!.mkdirs()
+        database.library().setTrashed(jpeg.id, trashed.invariantSeparatorsPath, trashed.name, true)
+        val report = actions.delete(listOf(png.id))
+        assertTrue(report.errors.toString(), report.errors.isEmpty())
+        val side = SidecarFiles.fileFor(File(root, "shot.jpg").path)
+        assertTrue(side.exists())
+        assertEquals("smile\n", side.readText())
+        assertNull(database.library().item(png.id))
+        assertTrue(database.library().item(jpeg.id)!!.isTrashed)
+    }
+
+    @Test
+    fun moveOfBothSharedFilesLeavesOneSidecarAtTheDestination() = runBlocking {
+        val jpeg = seed(53, "shot.jpg", "smile\n")
+        val png = seed(54, "shot.png", "smile\n")
+        alignSidecar(jpeg.id)
+        alignSidecar(png.id)
+        val dest = File(root, "dest").apply { mkdirs() }
+        media.scanIds = { path -> if (path.endsWith("shot.jpg")) 81L else 82L }
+        val report = actions.moveAll(listOf(jpeg.id, png.id), dest.path)
+        assertTrue(report.errors.toString(), report.errors.isEmpty())
+        val destSide = SidecarFiles.fileFor(File(dest, "shot.jpg").path)
+        assertEquals("smile\n", destSide.readText())
+        assertEquals(destSide.invariantSeparatorsPath, SidecarFiles.fileFor(File(dest, "shot.png").path).invariantSeparatorsPath)
+        assertFalse(SidecarFiles.fileFor(jpeg.path).exists())
+        assertFalse(File(jpeg.path).exists())
+        assertFalse(File(png.path).exists())
+    }
+
+    @Test
+    fun sharedSidecarMoveRefusesADifferentDestinationSidecar() = runBlocking {
+        val jpeg = seed(55, "shot.jpg", "smile\n")
+        seed(56, "shot.png", "smile\n")
+        alignSidecar(jpeg.id)
+        alignSidecar(56)
+        val dest = File(root, "dest").apply { mkdirs() }
+        val blocking = SidecarFiles.fileFor(File(dest, "shot.jpg").path)
+        blocking.parentFile!!.mkdirs()
+        blocking.writeText("other\n")
+        val report = actions.move(jpeg.id, dest.path)
+        assertEquals(FileActions.COLLISION, report.errors.single().reason)
+        assertEquals("other\n", blocking.readText())
+        assertEquals("smile\n", SidecarFiles.fileFor(jpeg.path).readText())
+        assertTrue(File(jpeg.path).exists())
+    }
+
+    @Test
     fun destinationTempsAreDeleted() {
         val dest = File(root, "dest").apply { mkdirs() }
         File(dest, "photo.jpg${JavaPairIo.TEMP_SUFFIX}").writeText("partial")
@@ -449,6 +640,20 @@ class FileActionsTest {
         files.deleteTemps(dest.path)
         assertFalse(File(dest, "photo.jpg${JavaPairIo.TEMP_SUFFIX}").exists())
         assertEquals("y", File(dest, "keep.jpg").readText())
+    }
+
+    /** Second seed rewrites the shared .txt, so both rows must match the file that remains. */
+    private suspend fun alignSidecar(id: Long) {
+        val row = database.library().item(id)!!
+        val side = SidecarFiles.fileFor(row.path)
+        database.library().updateSidecar(
+            id = id,
+            sidecarPath = side.invariantSeparatorsPath,
+            sidecarMtime = side.lastModified(),
+            sidecarSize = side.length(),
+            rating = row.rating,
+            tagCount = row.tagCount,
+        )
     }
 
     private fun usage(tagId: Long): Int {

@@ -17,11 +17,13 @@ import androidx.sqlite.db.framework.FrameworkSQLiteOpenHelperFactory
 import androidx.test.core.app.ApplicationProvider
 import com.akoshreyu.seiri.data.db.SeiriDatabase
 import com.akoshreyu.seiri.tags.SidecarDocument
+import com.akoshreyu.seiri.tags.SidecarFiles
 import com.akoshreyu.seiri.tags.SidecarSerializer
 import com.akoshreyu.seiri.tags.TagCategory
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -30,6 +32,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.io.ByteArrayInputStream
+import java.io.File
 import java.io.IOException
 
 @RunWith(RobolectricTestRunner::class)
@@ -50,6 +53,15 @@ class SidecarEditorTest {
     @After
     fun tearDown() {
         database.close()
+    }
+
+    @Test
+    fun saveDoesNotWriteWhenTheRowIsGone() = runBlocking {
+        val before = store.writes
+        val result = editor.save(99, "/storage/emulated/0/Pictures/Album/gone.jpg", "solo\n")
+        assertEquals(SidecarSaveResult.Failed, result)
+        assertEquals(before, store.writes)
+        assertNull(store.stat("/storage/emulated/0/Pictures/Album/gone.jpg").path)
     }
 
     @Test
@@ -141,6 +153,53 @@ class SidecarEditorTest {
             ),
             tagsFor(item.id),
         )
+    }
+
+    @Test
+    fun trashedPathLoadsAndSavesTheOriginalSidecar() = runBlocking {
+        val item = media(8, "/storage/emulated/0/Pictures/Album/a.jpg")
+        store.set(item.path, "rating: general\nstay\n", 5, 8)
+        LibraryIndexer(database, store).index(listOf(item), FolderSync(emptySet(), emptyList()))
+        val trashed = "/storage/emulated/0/Pictures/Album/.trashed-9-a.jpg"
+        val loaded = editor.load(trashed)
+        assertTrue(loaded.hasFile)
+        assertTrue(loaded.text!!.contains("stay"))
+        val saved = editor.save(item.id, trashed, "rating: explicit\nsolo\n")
+        assertTrue(saved is SidecarSaveResult.Saved)
+        assertTrue(store.read(item.path).contains("explicit"))
+        assertNull(store.stat(trashed).path)
+        assertFalse(store.read(item.path).contains(".trashed-"))
+    }
+
+    @Test
+    fun trashStorageSaveUpdatesTheAlbumSidecar() = runBlocking {
+        val root = java.nio.file.Files.createTempDirectory("seiri-trash-side").toFile()
+        try {
+            val album = File(root, "Pictures/Album").apply { mkdirs() }
+            val mediaFile = File(album, "a.jpg").apply { writeText("img") }
+            FileSidecarStore.write(mediaFile.absolutePath, "rating: general\nstay\n")
+            val item = media(9, mediaFile.absolutePath)
+            LibraryIndexer(database, FileSidecarStore).index(listOf(item), FolderSync(emptySet(), emptyList()))
+            val trashed = File(root, ".trash-storage/.trashed-9-a.jpg")
+            val onDisk = SidecarEditor(database, FileSidecarStore)
+            val kept = database.library().item(item.id)!!.sidecarPath
+            val loaded = onDisk.load(SidecarFiles.originalMediaPath(trashed.path, kept))
+            assertTrue(loaded.hasFile)
+            assertTrue(loaded.text!!.contains("stay"))
+            val saved = onDisk.save(item.id, trashed.path, "rating: explicit\nsolo\n")
+            assertTrue(saved is SidecarSaveResult.Saved)
+            assertEquals("rating: explicit\nsolo\n", SidecarFiles.fileFor(mediaFile.path).readText())
+            assertFalse(File(trashed.parentFile, "a.txt").exists())
+            assertFalse(File(trashed.parentFile, ".trashed-9-a.txt").exists())
+            val restored = media(9, mediaFile.absolutePath)
+            onDisk.reloadFromDisk(restored.id, restored.path)
+            val row = database.library().item(item.id)!!
+            assertEquals("explicit", row.rating)
+            assertTrue(row.sidecarPath!!.endsWith("a.txt"))
+            assertTrue(SidecarFiles.fileFor(mediaFile.path).exists())
+        } finally {
+            root.deleteRecursively()
+        }
     }
 
     @Test

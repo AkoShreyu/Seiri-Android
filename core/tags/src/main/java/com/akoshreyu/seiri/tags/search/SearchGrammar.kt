@@ -886,6 +886,19 @@ object SearchGrammar {
 
     private fun dateShaped(text: String): Boolean = dateToken.matches(text)
 
+    /**
+     * Picker millis are UTC midnights. Typed ranges use [startOf] in [zone],
+     * so a picked day is the device's local day, not a UTC day.
+     * [upper] is the next local midnight and is exclusive.
+     */
+    fun pickerDateBounds(startUtcMillis: Long, endUtcMillis: Long, zone: ZoneId): ValueBounds {
+        val startDay = Instant.ofEpochMilli(startUtcMillis).atZone(ZoneOffset.UTC).toLocalDate()
+        val endDay = Instant.ofEpochMilli(endUtcMillis).atZone(ZoneOffset.UTC).toLocalDate()
+        val first = if (startDay <= endDay) startDay else endDay
+        val last = if (startDay <= endDay) endDay else startDay
+        return ValueBounds(startOf(first, zone), false, startOf(last.plusDays(1), zone), true)
+    }
+
     private fun startOf(day: LocalDate, zone: ZoneId): Long =
         day.atStartOfDay(zone).toInstant().toEpochMilli()
 

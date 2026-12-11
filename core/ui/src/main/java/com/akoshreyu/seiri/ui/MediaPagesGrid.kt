@@ -126,6 +126,7 @@ fun MediaPagesGrid(
     onDrag: (List<Long>, Long) -> Unit = { _, _ -> },
     onDragEnd: () -> Unit = {},
     onSelectSection: (List<Long>) -> Unit = {},
+    onSelectSpan: ((Int, Int, SectionGrain) -> Unit)? = null,
     modifier: Modifier = Modifier,
     bottomContentPadding: Dp = 0.dp,
     showUntagged: Boolean = false,
@@ -187,6 +188,9 @@ fun MediaPagesGrid(
     val headerPx = with(density) { GridHeaderMotion.HEIGHT_DP.dp.toPx() }
     val snapshot = pages.itemSnapshotList
     val pageCount = pages.itemCount
+    val listComplete = pages.loadState.append.endOfPaginationReached &&
+        pages.loadState.prepend.endOfPaginationReached &&
+        pages.loadState.refresh is LoadState.NotLoading
     fun buckets(grain: SectionGrain): List<Long?> {
         if (scrubTimes.size == pageCount && pageCount > 0) {
             return List(pageCount) { index -> timeBucket(scrubTimes[index], grain, zone) }
@@ -216,6 +220,11 @@ fun MediaPagesGrid(
         AlbumGrouping.None -> if (pageCount > 0) listOf(SectionSpan(bucket = null, start = 0, endExclusive = pageCount)) else emptyList()
         AlbumGrouping.Month -> monthSpans
         AlbumGrouping.Day -> if (mode == GalleryLayoutMode.COMPACT_GRID) monthSpans else daySpans
+    }
+    fun spanGrain(mode: GalleryLayoutMode): SectionGrain = when (grouping) {
+        AlbumGrouping.Month -> SectionGrain.Month
+        AlbumGrouping.None -> SectionGrain.Day
+        AlbumGrouping.Day -> if (mode == GalleryLayoutMode.COMPACT_GRID) SectionGrain.Month else SectionGrain.Day
     }
     val spans = spansFor(activeGridMode)
     val headerGrain = if (grouping == AlbumGrouping.Month || shown == GridZoomLevel.Month) SectionGrain.Month else SectionGrain.Day
@@ -1269,10 +1278,14 @@ fun MediaPagesGrid(
                                         SectionHeaderSlot(
                                             span = span,
                                             snapshot = snapshot,
+                                            pageCount = pageCount,
+                                            listComplete = listComplete,
+                                            spanGrain = spanGrain(activeGridMode),
                                             today = today,
                                             grain = headerGrain,
                                             selection = selection,
                                             onSelectSection = onSelectSection,
+                                            onSelectSpan = onSelectSpan,
                                         )
                                     }
                                     is GridSlot.Cell -> Box {
@@ -1322,10 +1335,14 @@ fun MediaPagesGrid(
                                         SectionHeaderSlot(
                                             span = span,
                                             snapshot = snapshot,
+                                            pageCount = pageCount,
+                                            listComplete = listComplete,
+                                            spanGrain = spanGrain(activeGridMode),
                                             today = today,
                                             grain = headerGrain,
                                             selection = selection,
                                             onSelectSection = onSelectSection,
+                                            onSelectSpan = onSelectSpan,
                                         )
                                     }
                                     is GridSlot.Cell -> Box {
@@ -1375,10 +1392,14 @@ fun MediaPagesGrid(
                                         SectionHeaderSlot(
                                             span = span,
                                             snapshot = snapshot,
+                                            pageCount = pageCount,
+                                            listComplete = listComplete,
+                                            spanGrain = spanGrain(activeGridMode),
                                             today = today,
                                             grain = headerGrain,
                                             selection = selection,
                                             onSelectSection = onSelectSection,
+                                            onSelectSpan = onSelectSpan,
                                         )
                                     }
                                     is GridSlot.Cell -> {
@@ -1435,10 +1456,14 @@ fun MediaPagesGrid(
                                         SectionHeaderSlot(
                                             span = span,
                                             snapshot = snapshot,
+                                            pageCount = pageCount,
+                                            listComplete = listComplete,
+                                            spanGrain = spanGrain(activeGridMode),
                                             today = today,
                                             grain = headerGrain,
                                             selection = selection,
                                             onSelectSection = onSelectSection,
+                                            onSelectSpan = onSelectSpan,
                                         )
                                     }
                                     is GridSlot.Row -> Box(
@@ -1507,10 +1532,14 @@ fun MediaPagesGrid(
                         SectionHeaderSlot(
                             span = morphSpans[secIndex],
                             snapshot = currentItemSnapshot,
+                            pageCount = pageCount,
+                            listComplete = listComplete,
+                            spanGrain = spanGrain(morphSourceMode),
                             today = today,
                             grain = headerGrain,
                             selection = selection,
                             onSelectSection = onSelectSection,
+                            onSelectSpan = onSelectSpan,
                         )
                     }
                 },
@@ -1630,18 +1659,35 @@ private fun slotContentType(slot: GridSlot): String = when (slot) {
 private fun SectionHeaderSlot(
     span: SectionSpan,
     snapshot: List<MediaItem?>,
+    pageCount: Int,
+    listComplete: Boolean,
+    spanGrain: SectionGrain,
     today: java.time.LocalDate,
     grain: SectionGrain,
     selection: ItemSelection,
     onSelectSection: (List<Long>) -> Unit,
+    onSelectSpan: ((Int, Int, SectionGrain) -> Unit)?,
 ) {
     val bucket = span.bucket ?: return
-    val ids = (span.start until span.endExclusive).mapNotNull { snapshot.getOrNull(it)?.id }
+    val ids = sectionSelectionIds(
+        start = span.start,
+        endExclusive = span.endExclusive,
+        pageCount = pageCount,
+        listComplete = listComplete,
+        snapshotIdAt = { index -> snapshot.getOrNull(index)?.id },
+    )
+    val proven = ids.isNotEmpty()
     DateSectionHeader(
         title = sectionTitleText(sectionTitle(bucket, grain, today)),
         selectionActive = selection.active,
-        checked = ids.isNotEmpty() && ids.all { it in selection.ids },
-        onClick = { onSelectSection(ids) },
+        checked = proven && ids.all { it in selection.ids },
+        onClick = {
+            if (proven) {
+                onSelectSection(ids)
+            } else {
+                onSelectSpan?.invoke(span.start, span.endExclusive, spanGrain)
+            }
+        },
     )
 }
 
