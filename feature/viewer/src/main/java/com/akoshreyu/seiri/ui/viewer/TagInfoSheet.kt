@@ -45,8 +45,8 @@ import androidx.compose.material.icons.outlined.Storage
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
+import com.akoshreyu.seiri.ui.SeiriLoadingIndicator
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -488,7 +488,7 @@ private fun TagInfoContent(
     ) {
         if (state.loading) {
             Box(Modifier.fillMaxWidth().padding(vertical = 24.dp), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator()
+                SeiriLoadingIndicator()
             }
         } else {
             // Render sections dynamically according to viewerInfoOrder

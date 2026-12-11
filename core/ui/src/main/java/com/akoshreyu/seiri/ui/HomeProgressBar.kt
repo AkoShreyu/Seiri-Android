@@ -22,8 +22,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ProgressIndicatorDefaults
 import androidx.compose.material3.Text
@@ -31,8 +29,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 
@@ -54,11 +50,13 @@ fun HomeProgressBar(
         exit = fadeOut() + shrinkVertically(),
         modifier = modifier,
     ) {
+        val animationsEnabled = rememberSeiriAnimationsEnabled()
         val animatedProgress by animateFloatAsState(
             targetValue = fraction.coerceIn(0f, 1f),
             animationSpec = ProgressIndicatorDefaults.ProgressAnimationSpec,
             label = "homeProgress",
         )
+        val progressValue = if (animationsEnabled) animatedProgress else fraction.coerceIn(0f, 1f)
         val clickMod = if (onClick != null) {
             Modifier.clickable(onClick = onClick)
         } else {
@@ -81,21 +79,16 @@ fun HomeProgressBar(
                     style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
                     color = MaterialTheme.colorScheme.primary,
                 )
-                Text(
+                SeiriAnimatedCountText(
                     text = countLabel,
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            LinearProgressIndicator(
-                progress = { animatedProgress },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(6.dp)
-                    .clip(RoundedCornerShape(3.dp)),
+            SeiriLinearProgressIndicator(
+                progress = { progressValue },
                 color = MaterialTheme.colorScheme.primary,
                 trackColor = MaterialTheme.colorScheme.secondaryContainer,
-                strokeCap = StrokeCap.Round,
             )
         }
     }

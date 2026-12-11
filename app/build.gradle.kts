@@ -6,7 +6,27 @@ plugins {
     alias(libs.plugins.baselineprofile)
 }
 
+val releaseKeystoreFile = System.getenv("SEIRI_KEYSTORE_FILE")?.takeIf { it.isNotBlank() }
+val releaseKeystorePassword = System.getenv("SEIRI_KEYSTORE_PASSWORD")?.takeIf { it.isNotBlank() }
+val releaseKeyAlias = System.getenv("SEIRI_KEY_ALIAS")?.takeIf { it.isNotBlank() }
+val releaseKeyPassword = System.getenv("SEIRI_KEY_PASSWORD")?.takeIf { it.isNotBlank() }
+val hasReleaseSigning = releaseKeystoreFile != null &&
+    releaseKeystorePassword != null &&
+    releaseKeyAlias != null &&
+    releaseKeyPassword != null
+
 android {
+    signingConfigs {
+        if (hasReleaseSigning) {
+            create("release") {
+                storeFile = file(releaseKeystoreFile!!)
+                storePassword = releaseKeystorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
+            }
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = true
@@ -15,8 +35,12 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",
             )
-            // Personal sideloaded app: sign release with the local debug key so it installs over test builds.
-            signingConfig = signingConfigs.getByName("debug")
+            // Use release signing when SEIRI_KEYSTORE_* env vars are supplied; otherwise keep debug signing for local/CI builds.
+            signingConfig = if (hasReleaseSigning) {
+                signingConfigs.getByName("release")
+            } else {
+                signingConfigs.getByName("debug")
+            }
         }
     }
 
@@ -28,8 +52,9 @@ android {
         applicationId = "com.akoshreyu.seiri"
         minSdk = 35
         targetSdk = 37
-        versionCode = 1
-        versionName = "0.1.0"
+        // MAJOR * 10000 + MINOR * 100 + PATCH (0.6.0 -> 600, 0.6.2 -> 602, 1.0.0 -> 10000)
+        versionCode = 600
+        versionName = "0.6.0"
     }
     buildFeatures {
         compose = true

@@ -13,7 +13,9 @@ package com.akoshreyu.seiri.ui
 // GalleryTheme.kt — dynamic Material You colors that follow the system theme.
 
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MotionScheme
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.dynamicDarkColorScheme
@@ -442,5 +444,11 @@ fun SeiriTheme(
         baseScheme
     }
     val typography = remember { seiriTypography() }
-    MaterialTheme(colorScheme = colorScheme, typography = typography, content = content)
+    @OptIn(ExperimentalMaterial3ExpressiveApi::class)
+    MaterialTheme(
+        colorScheme = colorScheme,
+        motionScheme = MotionScheme.expressive(),
+        typography = typography,
+        content = content,
+    )
 }

@@ -67,18 +67,17 @@ import androidx.compose.material.icons.outlined.Star
 import androidx.compose.material.icons.outlined.Tag
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ProgressIndicatorDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
@@ -137,15 +136,18 @@ import com.akoshreyu.seiri.data.ItemActionController
 import com.akoshreyu.seiri.data.MediaItem
 import com.akoshreyu.seiri.data.MediaRepository
 import com.akoshreyu.seiri.data.UserPreferences
+import com.akoshreyu.seiri.data.update.AvailableUpdate
 import com.akoshreyu.seiri.ui.AlbumSelectionBar
 import com.akoshreyu.seiri.ui.ClearSelectionOnBack
 import com.akoshreyu.seiri.ui.FileActionHost
 import com.akoshreyu.seiri.ui.HomeProgressBar
 import com.akoshreyu.seiri.ui.LocalSeiriGraph
-import com.akoshreyu.seiri.ui.Lora
 import com.akoshreyu.seiri.ui.MediaThumbnail
 import com.akoshreyu.seiri.ui.R as UiR
 import com.akoshreyu.seiri.tags.search.SearchGrammar
+import com.akoshreyu.seiri.ui.SeiriBrandHeader
+import com.akoshreyu.seiri.ui.SeiriCircularProgressIndicator
+import com.akoshreyu.seiri.ui.SeiriLoadingIndicator
 import com.akoshreyu.seiri.ui.TrashConfirmDialog
 import com.akoshreyu.seiri.ui.text
 import com.akoshreyu.seiri.ui.trashNeedsConfirm
@@ -180,6 +182,7 @@ data class AlbumsHomeUiState(
     val refreshing: Boolean = false,
     val bridgeEnabled: Boolean = false,
     val bridgeProgress: BridgeProgressUi? = null,
+    val availableUpdate: AvailableUpdate? = null,
 )
 
 class AlbumsViewModel(
@@ -324,12 +327,14 @@ fun AlbumsHomeScreen(
     onSelectionActiveChange: (Boolean) -> Unit = {},
     contentBottomPadding: Dp = 0.dp,
     onOpenTagOnPc: () -> Unit = {},
+    onOpenUpdates: () -> Unit = {},
 ) {
     val graph = LocalSeiriGraph.current
     val viewModel: AlbumsViewModel = viewModel(
         factory = AlbumsViewModel.factory(graph.repository, graph.preferences, graph.bridge),
     )
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val availableUpdate by graph.updater.bannerUpdate.collectAsStateWithLifecycle(null)
     val selection by viewModel.selection.collectAsStateWithLifecycle()
     val tagChoices by viewModel.tagChoices.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
@@ -360,7 +365,7 @@ fun AlbumsHomeScreen(
         )
     }
     AlbumsHomeContent(
-        state = state,
+        state = state.copy(availableUpdate = availableUpdate),
         selection = selection,
         overflowExpanded = overflowExpanded,
         onOverflowExpandedChange = onOverflowExpandedChange,
@@ -392,6 +397,8 @@ fun AlbumsHomeScreen(
         contentBottomPadding = contentBottomPadding,
         snackbarHostState = snackbarHostState,
         onOpenTagOnPc = onOpenTagOnPc,
+        onOpenUpdates = onOpenUpdates,
+        onDismissUpdate = graph.updater::dismissBanner,
     )
 }
 
@@ -424,6 +431,8 @@ fun AlbumsHomeContent(
     snackbarHostState: SnackbarHostState? = null,
     modifier: Modifier = Modifier,
     onOpenTagOnPc: () -> Unit = {},
+    onOpenUpdates: () -> Unit = {},
+    onDismissUpdate: (String) -> Unit = {},
     thumbnail: @Composable (MediaItem, Modifier) -> Unit = { item, itemModifier ->
         MediaThumbnail(item, itemModifier)
     },
@@ -487,14 +496,7 @@ fun AlbumsHomeContent(
                 )
             } else {
                 TopAppBar(
-                    title = {
-                        Text(
-                            text = stringResource(UiR.string.app_display_name),
-                            fontFamily = Lora,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 24.sp,
-                        )
-                    },
+                    title = { SeiriBrandHeader() },
                     actions = {
                         if (state.bridgeEnabled) {
                             TagOnPcActionButton(
@@ -583,6 +585,15 @@ fun AlbumsHomeContent(
                     item(key = "tag_on_pc_progress", contentType = "progress") {
                         TagOnPcProgressBar(state, onClick = onOpenTagOnPc)
                     }
+                    state.availableUpdate?.let { update ->
+                        item(key = "update_banner", contentType = "banner") {
+                            UpdateAvailableBanner(
+                                update = update,
+                                onOpenUpdates = onOpenUpdates,
+                                onDismiss = { onDismissUpdate(update.tagName) },
+                            )
+                        }
+                    }
                     if (pinnedRows.isNotEmpty()) {
                         item(key = "pinned_header", contentType = "header") {
                             Column {
@@ -658,7 +669,7 @@ fun AlbumsHomeContent(
                             item(key = "albums_loading", contentType = "status") {
                                 val loadingDescription = stringResource(UiR.string.loading)
                                 Box(Modifier.fillMaxWidth().height(160.dp), contentAlignment = Alignment.Center) {
-                                    CircularProgressIndicator(
+                                    SeiriLoadingIndicator(
                                         Modifier.semantics { contentDescription = loadingDescription },
                                     )
                                 }
@@ -733,10 +744,9 @@ private fun TagOnPcActionButton(
                 contentDescription = stringResource(UiR.string.action_tag_on_pc),
             )
             if (progress != null && !progress.paused) {
-                CircularProgressIndicator(
-                    modifier = Modifier
-                        .size(12.dp)
-                        .align(Alignment.BottomEnd),
+                SeiriCircularProgressIndicator(
+                    modifier = Modifier.align(Alignment.BottomEnd),
+                    size = 14.dp,
                     strokeWidth = 2.dp,
                     color = MaterialTheme.colorScheme.primary,
                 )
@@ -793,6 +803,49 @@ private fun TagOnPcProgressBar(
         modifier = modifier,
         onClick = onClick,
     )
+}
+
+@Composable
+private fun UpdateAvailableBanner(
+    update: AvailableUpdate,
+    onOpenUpdates: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 6.dp),
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.secondaryContainer,
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Seiri v${update.versionName} available",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                )
+                Text(
+                    text = "Tap View to download in Settings → About",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                )
+            }
+            TextButton(onClick = onOpenUpdates) {
+                Text("View")
+            }
+            TextButton(onClick = onDismiss) {
+                Text("Dismiss")
+            }
+        }
+    }
 }
 
 @Composable

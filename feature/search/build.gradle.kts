@@ -15,7 +15,10 @@ android {
     }
     defaultConfig { minSdk = 35 }
     buildFeatures { compose = true }
-    testOptions { unitTests.isIncludeAndroidResources = true }
+    testOptions {
+        unitTests.isIncludeAndroidResources = true
+        unitTests.all { it.setForkEvery(1) }
+    }
     lint { abortOnError = true }
 }
 

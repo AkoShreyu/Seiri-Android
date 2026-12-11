@@ -36,7 +36,7 @@ class SeiriWorkerWiringTest {
         assertNotNull(app.container.bridge)
         assertTrue(app is BridgeRetryHost)
 
-        val factory = SeiriWorkerFactory(app.container.repository, app.container.bridge)
+        val factory = SeiriWorkerFactory(app.container.repository, app.container.bridge, app.container.updater)
         assertNotNull(factory)
         assertEquals("seiri-bridge-job-42", BridgeJobWorker.uniqueWorkName("job-42"))
     }

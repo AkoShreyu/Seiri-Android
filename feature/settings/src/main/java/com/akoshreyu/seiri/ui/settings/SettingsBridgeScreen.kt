@@ -47,11 +47,11 @@ import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Wifi
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
@@ -94,6 +94,7 @@ import com.akoshreyu.seiri.data.FolderRules
 import com.akoshreyu.seiri.settings.R
 import com.akoshreyu.seiri.ui.LocalSeiriGraph
 import com.akoshreyu.seiri.ui.R as UiR
+import com.akoshreyu.seiri.ui.SeiriCircularProgressIndicator
 import kotlinx.coroutines.launch
 
 @Composable
@@ -223,9 +224,7 @@ fun SettingsBridgeScreen(
                 pairDialogExpectedPin = null
             },
             onPair = { hostPort, code, expectedPin ->
-                val appVersion = runCatching {
-                    context.packageManager.getPackageInfo(context.packageName, 0).versionName
-                }.getOrNull() ?: "0.1.0"
+                val appVersion = resolveAppVersionName(context)
                 bridge.pairManual(hostPort, code, appVersion, expectedPin)
             },
         )
@@ -732,9 +731,10 @@ fun PairPcDialog(
                 onClick = { submitPair(host, code, expectedPin) },
             ) {
                 if (busy) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(16.dp),
+                    SeiriCircularProgressIndicator(
+                        size = 16.dp,
                         strokeWidth = 2.dp,
+                        color = LocalContentColor.current,
                     )
                     Spacer(Modifier.width(8.dp))
                 }

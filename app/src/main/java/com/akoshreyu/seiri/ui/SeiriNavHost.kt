@@ -9,8 +9,11 @@
 
 package com.akoshreyu.seiri.ui
 
+import android.app.Activity
+import android.content.Intent
 import android.os.Environment
 import android.provider.MediaStore
+import com.akoshreyu.seiri.data.update.UpdateUiState
 import androidx.compose.animation.AnimatedContentScope
 import androidx.compose.animation.AnimatedContentTransitionScope
 import androidx.compose.animation.AnimatedVisibility
@@ -169,6 +172,16 @@ fun SeiriNavHost(
     val observedStartTab by graph.preferences.startTab.collectAsStateWithLifecycle(initialValue = null)
     val homeTabRoute = remember(observedStartTab) { startTabRouteForKey(observedStartTab ?: UserPreferences.START_TAB_PHOTOS) }
     val browseCatalog by graph.repository.browse.collectAsStateWithLifecycle()
+    val updateState by graph.updater.state.collectAsStateWithLifecycle()
+
+    LaunchedEffect(updateState) {
+        val pending = updateState as? UpdateUiState.PendingUserAction ?: return@LaunchedEffect
+        val intent = Intent(pending.confirmIntent).apply {
+            if (context !is Activity) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        runCatching { context.startActivity(intent) }
+        graph.updater.onUserActionLaunched()
+    }
 
     LifecycleResumeEffect(context) {
         permissionsViewModel.refresh(context)
@@ -380,6 +393,7 @@ fun SeiriNavHost(
                                 onSelectionActiveChange = { selecting = it },
                                 contentBottomPadding = underBar,
                                 onOpenTagOnPc = { navController.navigate(TagOnPcRoute) },
+                                onOpenUpdates = { navController.navigate(SettingsAboutRoute) },
                             )
                         }
                     }

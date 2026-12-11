@@ -43,7 +43,7 @@ import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Numbers
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.SortByAlpha
-import androidx.compose.material3.CircularProgressIndicator
+import com.akoshreyu.seiri.ui.SeiriLoadingIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -83,9 +83,9 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.akoshreyu.seiri.search.R
 import com.akoshreyu.seiri.tags.TagCategory
 import com.akoshreyu.seiri.tags.search.ChipPolarity
-import com.akoshreyu.seiri.ui.Lora
 import com.akoshreyu.seiri.ui.LocalSeiriGraph
 import com.akoshreyu.seiri.ui.R as UiR
+import com.akoshreyu.seiri.ui.SeiriBrandHeader
 
 private val FieldShape = RoundedCornerShape(8.dp)
 
@@ -177,14 +177,7 @@ internal fun TagsContent(
         modifier = modifier.fillMaxSize(),
         topBar = {
             TopAppBar(
-                title = {
-                    Text(
-                        text = stringResource(UiR.string.app_display_name),
-                        fontFamily = Lora,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 24.sp,
-                    )
-                },
+                title = { SeiriBrandHeader() },
                 actions = {
                     IconButton(onClick = onOpenSettings) {
                         Icon(
@@ -222,7 +215,7 @@ internal fun TagsContent(
             }
             when {
                 state.loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator()
+                    SeiriLoadingIndicator()
                 }
                 state.tiles.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Text(

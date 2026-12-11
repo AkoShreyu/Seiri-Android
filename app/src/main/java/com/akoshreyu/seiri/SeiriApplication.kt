@@ -49,7 +49,7 @@ class SeiriApplication : Application(), SingletonImageLoader.Factory, BridgeRetr
             WorkManager.initialize(
                 this,
                 Configuration.Builder()
-                    .setWorkerFactory(SeiriWorkerFactory(container.repository, container.bridge))
+                    .setWorkerFactory(SeiriWorkerFactory(container.repository, container.bridge, container.updater))
                     .build(),
             )
         }

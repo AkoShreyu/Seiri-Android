@@ -15,6 +15,7 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
@@ -538,6 +539,88 @@ class UserPreferences private constructor(
             .distinctUntilChanged()
     }
 
+    val updateAutoCheck: Flow<Boolean> by lazy {
+        dataStore.data.map { it[UPDATE_AUTO_CHECK] ?: true }.distinctUntilChanged()
+    }
+
+    val updateIncludePrereleases: Flow<Boolean> by lazy {
+        dataStore.data.map { it[UPDATE_INCLUDE_PRERELEASES] ?: false }.distinctUntilChanged()
+    }
+
+    val updateLastCheckAt: Flow<Long> by lazy {
+        dataStore.data.map { it[UPDATE_LAST_CHECK_AT] ?: 0L }.distinctUntilChanged()
+    }
+
+    val updateLastEtag: Flow<String?> by lazy {
+        dataStore.data.map { it[UPDATE_LAST_ETAG] }.distinctUntilChanged()
+    }
+
+    val updateCachedReleaseJson: Flow<String?> by lazy {
+        dataStore.data.map { it[UPDATE_CACHED_RELEASE_JSON] }.distinctUntilChanged()
+    }
+
+    val updateDismissedTag: Flow<String?> by lazy {
+        dataStore.data.map { it[UPDATE_DISMISSED_TAG] }.distinctUntilChanged()
+    }
+
+    val updateDismissedAt: Flow<Long> by lazy {
+        dataStore.data.map { it[UPDATE_DISMISSED_AT] ?: 0L }.distinctUntilChanged()
+    }
+
+    val updateInstalledFromVersion: Flow<String?> by lazy {
+        dataStore.data.map { it[UPDATE_INSTALLED_FROM_VERSION] }.distinctUntilChanged()
+    }
+
+    suspend fun setUpdateAutoCheck(enabled: Boolean) {
+        dataStore.edit { prefs ->
+            if (enabled) prefs.remove(UPDATE_AUTO_CHECK) else prefs[UPDATE_AUTO_CHECK] = false
+        }
+    }
+
+    suspend fun setUpdateIncludePrereleases(include: Boolean) {
+        dataStore.edit { prefs ->
+            if (include) prefs[UPDATE_INCLUDE_PRERELEASES] = true else prefs.remove(UPDATE_INCLUDE_PRERELEASES)
+            prefs.remove(UPDATE_LAST_ETAG)
+            prefs.remove(UPDATE_CACHED_RELEASE_JSON)
+            prefs.remove(UPDATE_LAST_CHECK_AT)
+        }
+    }
+
+    suspend fun recordUpdateCheck(checkedAtMillis: Long, etag: String?, cachedReleaseJson: String?) {
+        dataStore.edit { prefs ->
+            prefs[UPDATE_LAST_CHECK_AT] = checkedAtMillis
+            if (etag.isNullOrBlank()) prefs.remove(UPDATE_LAST_ETAG) else prefs[UPDATE_LAST_ETAG] = etag
+            if (cachedReleaseJson.isNullOrBlank()) {
+                prefs.remove(UPDATE_CACHED_RELEASE_JSON)
+            } else {
+                prefs[UPDATE_CACHED_RELEASE_JSON] = cachedReleaseJson
+            }
+        }
+    }
+
+    suspend fun touchUpdateCheckTime(checkedAtMillis: Long) {
+        dataStore.edit { prefs ->
+            prefs[UPDATE_LAST_CHECK_AT] = checkedAtMillis
+        }
+    }
+
+    suspend fun dismissUpdateBanner(tag: String, dismissedAtMillis: Long) {
+        dataStore.edit { prefs ->
+            prefs[UPDATE_DISMISSED_TAG] = tag
+            prefs[UPDATE_DISMISSED_AT] = dismissedAtMillis
+        }
+    }
+
+    suspend fun setUpdateInstalledFromVersion(version: String?) {
+        dataStore.edit { prefs ->
+            if (version.isNullOrBlank()) {
+                prefs.remove(UPDATE_INSTALLED_FROM_VERSION)
+            } else {
+                prefs[UPDATE_INSTALLED_FROM_VERSION] = version
+            }
+        }
+    }
+
     suspend fun setHomePins(pins: List<HomePin>) {
         dataStore.edit { prefs -> writeHomePins(prefs, pins) }
     }
@@ -693,6 +776,14 @@ class UserPreferences private constructor(
         private val BRIDGE_RETAG_POLICY = stringPreferencesKey("bridge_retag_policy")
         private val BRIDGE_BACKUP_DEFAULT = booleanPreferencesKey("bridge_backup_default")
         private val BRIDGE_BACKUP_ALBUMS = stringSetPreferencesKey("bridge_backup_albums")
+        private val UPDATE_AUTO_CHECK = booleanPreferencesKey("update_auto_check")
+        private val UPDATE_INCLUDE_PRERELEASES = booleanPreferencesKey("update_include_prereleases")
+        private val UPDATE_LAST_CHECK_AT = longPreferencesKey("update_last_check_at")
+        private val UPDATE_LAST_ETAG = stringPreferencesKey("update_last_etag")
+        private val UPDATE_CACHED_RELEASE_JSON = stringPreferencesKey("update_cached_release_json")
+        private val UPDATE_DISMISSED_TAG = stringPreferencesKey("update_dismissed_tag")
+        private val UPDATE_DISMISSED_AT = longPreferencesKey("update_dismissed_at")
+        private val UPDATE_INSTALLED_FROM_VERSION = stringPreferencesKey("update_installed_from_version")
         private val SHORTCUT_KEYS = setOf(AlbumSources.ALL, AlbumSources.FAVORITES, AlbumSources.TRASH)
     }
 }
