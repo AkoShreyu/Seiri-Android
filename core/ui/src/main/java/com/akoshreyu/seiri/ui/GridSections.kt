@@ -127,30 +127,101 @@ fun sectionSpans(buckets: List<Long?>): List<SectionSpan> {
     return out
 }
 
-/** Fast primitive span calculation directly from sorted timestamps, with zero intermediate list/Long object allocations. */
 /**
- * Ids for one date header.
- * [indexedIds] is the whole grid in order, including rows the pager has not loaded.
- * [snapshotIdAt] only knows loaded rows, so a long day would otherwise select that page alone.
+ * Ids for one date header when the paging snapshot already proves the section.
+ * Every row in the span must be loaded, and either the next row is loaded or the list is finished.
+ * A short list is never returned. Anything incomplete is empty so the caller can load and verify.
  */
 fun sectionSelectionIds(
     start: Int,
     endExclusive: Int,
-    indexedIds: LongArray,
+    pageCount: Int,
+    listComplete: Boolean,
     snapshotIdAt: (Int) -> Long?,
 ): List<Long> {
-    if (endExclusive <= start || start < 0) return emptyList()
-    if (indexedIds.size >= endExclusive) {
-        return List(endExclusive - start) { indexedIds[start + it] }
+    if (endExclusive <= start || start < 0 || pageCount <= 0 || endExclusive > pageCount) return emptyList()
+    val bounded = if (endExclusive < pageCount) {
+        snapshotIdAt(endExclusive) != null
+    } else {
+        listComplete && endExclusive == pageCount
     }
+    if (!bounded) return emptyList()
     val ids = ArrayList<Long>(endExclusive - start)
     for (index in start until endExclusive) {
-        val id = snapshotIdAt(index) ?: continue
+        val id = snapshotIdAt(index) ?: return emptyList()
         ids += id
     }
     return ids
 }
 
+/**
+ * Ids for a search header after one full load, or empty when that load is not the tapped page.
+ * [loadedIds] must be the whole paging list. Every loaded snapshot row must match it, and the
+ * section bounds from [loadedTimes] must be the tapped span.
+ */
+fun verifiedLoadedSpanIds(
+    start: Int,
+    endExclusive: Int,
+    pageCountAtTap: Int,
+    generationAtTap: Long,
+    generationNow: Long,
+    snapshotIdAt: (Int) -> Long?,
+    loadedIds: LongArray,
+    loadedTimes: LongArray,
+    bucketOfTime: (Long) -> Long,
+): List<Long> {
+    if (endExclusive <= start || start < 0) return emptyList()
+    if (generationAtTap != generationNow) return emptyList()
+    if (pageCountAtTap <= 0 || endExclusive > pageCountAtTap) return emptyList()
+    if (loadedIds.size != pageCountAtTap || loadedTimes.size != pageCountAtTap) return emptyList()
+    for (index in 0 until pageCountAtTap) {
+        val seen = snapshotIdAt(index) ?: continue
+        if (seen != loadedIds[index]) return emptyList()
+    }
+    if (!loadedSpanMatches(start, endExclusive, loadedTimes, bucketOfTime)) return emptyList()
+    return List(endExclusive - start) { loadedIds[start + it] }
+}
+
+private fun loadedSpanMatches(
+    start: Int,
+    endExclusive: Int,
+    loadedTimes: LongArray,
+    bucketOfTime: (Long) -> Long,
+): Boolean {
+    if (start >= loadedTimes.size) return false
+    val bucket = bucketOfTime(loadedTimes[start])
+    if (start > 0 && bucketOfTime(loadedTimes[start - 1]) == bucket) return false
+    var end = start + 1
+    while (end < loadedTimes.size && bucketOfTime(loadedTimes[end]) == bucket) end++
+    return end == endExclusive
+}
+
+/**
+ * Id slice from a header tap, or empty when the loaded list is no longer that sequence.
+ * [capturedTimes] is the time index at the tap. The load must still have that length,
+ * those timestamps, and [generationAtTap].
+ */
+fun verifiedSpanIds(
+    start: Int,
+    endExclusive: Int,
+    pageCountAtTap: Int,
+    generationAtTap: Long,
+    generationNow: Long,
+    capturedTimes: LongArray,
+    loadedIds: LongArray,
+    loadedTimes: LongArray,
+): List<Long> {
+    if (endExclusive <= start || start < 0) return emptyList()
+    if (generationAtTap != generationNow) return emptyList()
+    if (pageCountAtTap <= 0 || capturedTimes.size != pageCountAtTap || endExclusive > pageCountAtTap) {
+        return emptyList()
+    }
+    if (loadedIds.size != pageCountAtTap || loadedTimes.size != pageCountAtTap) return emptyList()
+    if (!loadedTimes.contentEquals(capturedTimes)) return emptyList()
+    return List(endExclusive - start) { loadedIds[start + it] }
+}
+
+/** Fast primitive span calculation directly from sorted timestamps, with zero intermediate list allocations. */
 fun sectionSpansFromTimes(scrubTimes: LongArray, grain: SectionGrain, zone: ZoneId): List<SectionSpan> {
     if (scrubTimes.isEmpty()) return emptyList()
     val out = ArrayList<SectionSpan>()

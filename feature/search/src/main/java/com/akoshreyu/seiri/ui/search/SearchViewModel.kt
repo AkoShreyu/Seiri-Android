@@ -35,7 +35,10 @@ import com.akoshreyu.seiri.tags.search.SearchSort
 import com.akoshreyu.seiri.tags.search.SearchState
 import com.akoshreyu.seiri.tags.search.ValueBounds
 import com.akoshreyu.seiri.ui.AlbumGrouping
+import com.akoshreyu.seiri.ui.SectionGrain
 import com.akoshreyu.seiri.ui.albumGroupingFromKey
+import com.akoshreyu.seiri.ui.timeBucket
+import com.akoshreyu.seiri.ui.verifiedLoadedSpanIds
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
@@ -335,7 +338,7 @@ class SearchViewModel(
         selectionState.update { it.tap(id) }
     }
 
-    /** Header tap selects the loaded ids in that day or month, or clears them when they are all in. */
+    /** Header tap selects these ids, or clears them when they are all already in. */
     fun selectSection(ids: List<Long>) {
         if (ids.isEmpty()) return
         selectionState.update { state ->
@@ -347,6 +350,52 @@ class SearchViewModel(
                 base.copy(ids = base.ids + picked, active = true)
             }
         }
+    }
+
+    /**
+     * Header tap when the paging snapshot does not already prove the section.
+     * Loads the current result once. Selects the span only when that load is still
+     * the page the user tapped.
+     */
+    fun selectSpan(
+        start: Int,
+        endExclusive: Int,
+        pageCount: Int,
+        snapshotIds: List<Long?>,
+        grain: SectionGrain,
+    ) {
+        if (endExclusive <= start || start < 0 || pageCount <= 0) return
+        val epochAtTap = searchEpoch()
+        val editor = state.value
+        val scopeAtTap = scope.value
+        val sortAtTap = sort.value
+        viewModelScope.launch {
+            if (searchEpoch() != epochAtTap) return@launch
+            if (state.value.chips != editor.chips || scope.value != scopeAtTap || sort.value != sortAtTap) return@launch
+            val bound = repository.bindSearch(editor.chips, scopeAtTap, sortAtTap) ?: return@launch
+            val items = repository.loadSearch(bound)
+            if (searchEpoch() != epochAtTap) return@launch
+            if (state.value.chips != editor.chips || scope.value != scopeAtTap || sort.value != sortAtTap) return@launch
+            val ids = verifiedLoadedSpanIds(
+                start = start,
+                endExclusive = endExclusive,
+                pageCountAtTap = pageCount,
+                generationAtTap = epochAtTap,
+                generationNow = searchEpoch(),
+                snapshotIdAt = { index -> snapshotIds.getOrNull(index) },
+                loadedIds = LongArray(items.size) { items[it].id },
+                loadedTimes = LongArray(items.size) { items[it].sortTimeMillis() },
+                bucketOfTime = { time -> timeBucket(time, grain, zone) },
+            )
+            if (ids.isEmpty()) return@launch
+            selectSection(ids)
+        }
+    }
+
+    private fun searchEpoch(): Long {
+        val library = repository.libraryGeneration().toLong() and 0xffffffffL
+        val search = repository.searchGenerationNow().toLong() and 0xffffffffL
+        return library shl 32 or search
     }
 
     fun clearSelection() {

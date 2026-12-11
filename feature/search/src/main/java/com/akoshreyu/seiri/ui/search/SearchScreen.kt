@@ -163,6 +163,7 @@ import com.akoshreyu.seiri.ui.R as UiR
 import com.akoshreyu.seiri.ui.SeiriShare
 import com.akoshreyu.seiri.ui.SelectionBar
 import com.akoshreyu.seiri.ui.SortGroupMenu
+import com.akoshreyu.seiri.ui.SectionGrain
 import com.akoshreyu.seiri.ui.displayedBadge
 import com.akoshreyu.seiri.ui.gridPlaceholderColor
 import com.akoshreyu.seiri.ui.photoDragSelect
@@ -337,6 +338,12 @@ fun SearchScreen(
             onLongPressItem = viewModel::longPressItem,
             onToggleItem = viewModel::toggleItem,
             onSelectSection = viewModel::selectSection,
+            onSelectSpan = { start, end, grain ->
+                val count = pages.itemCount
+                val snapshot = pages.itemSnapshotList
+                val seen = List(count) { index -> snapshot.getOrNull(index)?.id }
+                viewModel.selectSpan(start, end, count, seen, grain)
+            },
             onClearSelection = viewModel::clearSelection,
             onSelectUntagged = viewModel::selectUntagged,
             onSelectAll = viewModel::selectAll,
@@ -1058,6 +1065,7 @@ private fun SearchResultsScreen(
     onLongPressItem: (Long) -> Unit,
     onToggleItem: (Long) -> Unit,
     onSelectSection: (List<Long>) -> Unit,
+    onSelectSpan: ((Int, Int, SectionGrain) -> Unit)? = null,
     onClearSelection: () -> Unit,
     onSelectUntagged: () -> Unit,
     onSelectAll: (() -> Unit)? = null,
@@ -1189,6 +1197,7 @@ private fun SearchResultsScreen(
                         onDrag = onDrag,
                         onDragEnd = onDragEnd,
                         onSelectSection = onSelectSection,
+                        onSelectSpan = onSelectSpan,
                         showUntagged = showUntagged,
                         showCountBadges = showCountBadges,
                         zoomedInLayout = zoomedInLayout,

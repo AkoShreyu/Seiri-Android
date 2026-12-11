@@ -136,6 +136,12 @@ class MediaRepository(
     val tagCatalogFlow: StateFlow<List<TagCatalogEntry>?> = _tagCatalog.asStateFlow()
     private val generation = MutableStateFlow(0)
 
+    /** Library generation at this moment. Header selection reads it at the tap and after the load. */
+    fun libraryGeneration(): Int = generation.value
+
+    /** Search-index generation at this moment. Search header selection reads it with [libraryGeneration]. */
+    fun searchGenerationNow(): Int = searchGeneration.value
+
     private val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
         override fun onChange(selfChange: Boolean) {
             signals.tryEmit(Unit)

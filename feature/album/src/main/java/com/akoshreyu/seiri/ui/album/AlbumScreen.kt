@@ -202,11 +202,11 @@ import com.akoshreyu.seiri.ui.AlbumGrouping
 import com.akoshreyu.seiri.ui.albumGroupingFromKey
 import com.akoshreyu.seiri.ui.SortGroupMenu
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.flow
 import com.akoshreyu.seiri.ui.layoutComfortableSections
 import com.akoshreyu.seiri.ui.layoutSquareSections
 import com.akoshreyu.seiri.ui.scrollFraction
 import com.akoshreyu.seiri.ui.sectionGrain
+import com.akoshreyu.seiri.ui.verifiedSpanIds
 import com.akoshreyu.seiri.ui.sectionSpans
 import com.akoshreyu.seiri.ui.sectionTitle
 import com.akoshreyu.seiri.ui.sectionTitleText
@@ -339,29 +339,12 @@ class AlbumViewModel(
 
     private val selectionState = MutableStateFlow(ItemSelection())
     val selection: StateFlow<ItemSelection> = selectionState.asStateFlow()
+
     @OptIn(ExperimentalCoroutinesApi::class)
     val scrubTimes: StateFlow<LongArray> = sortState.flatMapLatest { sortOrder ->
         repository.albumSortTimes(albumKey, sortOrder)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), LongArray(0))
 
-    /**
-     * Id of every row in grid order. The date index ([scrubTimes]) refreshes with the library;
-     * this follows it so a date header can name rows the pager has not loaded yet.
-     */
-    @OptIn(ExperimentalCoroutinesApi::class)
-    val sectionIds: StateFlow<LongArray> = sortState.flatMapLatest { sortOrder ->
-        repository.albumSortTimes(albumKey, sortOrder).flatMapLatest { times ->
-            flow {
-                if (times.isEmpty()) {
-                    emit(LongArray(0))
-                    return@flow
-                }
-                emit(LongArray(0))
-                val ids = repository.loadAlbum(albumKey, sortOrder).map { it.id }.toLongArray()
-                emit(if (ids.size == times.size) ids else LongArray(0))
-            }
-        }
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), LongArray(0))
     private val actions = ItemActionController(repository, viewModelScope, onChanged = ::clearSelection)
 
     init {
@@ -404,22 +387,40 @@ class AlbumViewModel(
         }
     }
 
+    fun libraryGeneration(): Long = repository.libraryGeneration().toLong()
+
     /**
-     * Header tap before [sectionIds] is ready.
-     * [start] until [endExclusive] is the section in grid order, including placeholders.
+     * Header tap when the paging snapshot does not already prove the section.
+     * Loads the album once and keeps the slice only when it is still the tapped sequence.
      */
-    fun selectSpan(start: Int, endExclusive: Int) {
-        if (endExclusive <= start || start < 0) return
-        val known = sectionIds.value
-        if (endExclusive <= known.size) {
-            selectSection((start until endExclusive).map { known[it] })
-            return
-        }
-        val sort = sortState.value
+    fun selectSpan(
+        start: Int,
+        endExclusive: Int,
+        pageCount: Int,
+        timesAtTap: LongArray,
+        generationAtTap: Long,
+    ) {
+        if (endExclusive <= start || start < 0 || pageCount <= 0) return
+        if (timesAtTap.size != pageCount) return
+        val capturedTimes = timesAtTap.copyOf()
+        val sortAtTap = sortState.value
         viewModelScope.launch {
-            val items = repository.loadAlbum(albumKey, sort)
-            if (sort != sortState.value || endExclusive > items.size) return@launch
-            selectSection(items.subList(start, endExclusive).map { it.id })
+            if (sortState.value != sortAtTap) return@launch
+            if (repository.libraryGeneration().toLong() != generationAtTap) return@launch
+            val items = repository.loadAlbum(albumKey, sortAtTap)
+            if (sortState.value != sortAtTap) return@launch
+            val ids = verifiedSpanIds(
+                start = start,
+                endExclusive = endExclusive,
+                pageCountAtTap = pageCount,
+                generationAtTap = generationAtTap,
+                generationNow = repository.libraryGeneration().toLong(),
+                capturedTimes = capturedTimes,
+                loadedIds = LongArray(items.size) { items[it].id },
+                loadedTimes = LongArray(items.size) { items[it].sortTimeMillis() },
+            )
+            if (ids.isEmpty()) return@launch
+            selectSection(ids)
         }
     }
 
@@ -570,7 +571,6 @@ fun AlbumScreen(
     val badges by viewModel.badges.collectAsStateWithLifecycle()
     val selection by viewModel.selection.collectAsStateWithLifecycle()
     val scrubTimes by viewModel.scrubTimes.collectAsStateWithLifecycle()
-    val sectionIds by viewModel.sectionIds.collectAsStateWithLifecycle()
     val observedZoomedInLayout by preferences.zoomedInLayout.collectAsStateWithLifecycle(
         initialValue = initialZoomedInLayout ?: UserPreferences.ZOOMED_IN_RIVER,
     )
@@ -674,7 +674,6 @@ fun AlbumScreen(
         revealItemId = revealItemId,
         selection = selection,
         scrubTimes = scrubTimes,
-        sectionIds = sectionIds,
         onBack = onBack,
         onOpenItem = { index, itemId -> onOpenItem(index, itemId, currentSort.key) },
         onSearch = onSearch,
@@ -682,7 +681,15 @@ fun AlbumScreen(
         onDrag = viewModel::dragTo,
         onDragEnd = viewModel::endDrag,
         onSelectSection = viewModel::selectSection,
-        onSelectSpan = viewModel::selectSpan,
+        onSelectSpan = { start, end, _ ->
+            viewModel.selectSpan(
+                start,
+                end,
+                pages.itemCount,
+                scrubTimes,
+                viewModel.libraryGeneration(),
+            )
+        },
         onToggleItem = viewModel::toggleItem,
         onClearSelection = viewModel::clearSelection,
         onSelectUntagged = viewModel::selectUntagged,
@@ -753,7 +760,6 @@ private fun AlbumBrowseContent(
     revealItemId: Long?,
     selection: ItemSelection,
     scrubTimes: LongArray,
-    sectionIds: LongArray,
     onBack: () -> Unit,
     onOpenItem: (Int, Long) -> Unit,
     onSearch: () -> Unit,
@@ -761,7 +767,7 @@ private fun AlbumBrowseContent(
     onDrag: (List<Long>, Long) -> Unit,
     onDragEnd: () -> Unit,
     onSelectSection: (List<Long>) -> Unit,
-    onSelectSpan: (Int, Int) -> Unit,
+    onSelectSpan: (Int, Int, SectionGrain) -> Unit,
     onToggleItem: (Long) -> Unit,
     onClearSelection: () -> Unit,
     onSelectUntagged: () -> Unit,
@@ -983,7 +989,6 @@ private fun AlbumBrowseContent(
                 revealItemId = revealItemId,
                 selection = selection,
                 scrubTimes = scrubTimes,
-                indexedIds = sectionIds,
                 level = level,
                 fixedColumns = null,
                 onLevel = onLevel,
