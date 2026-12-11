@@ -7,4 +7,9 @@
     <string name="job_progress">%1$d of %2$d</string>
     <string name="job_cancel">Cancel</string>
     <string name="job_errors">Some files were skipped</string>
+    <string name="update_notif_channel">App updates</string>
+    <string name="update_notif_title">Downloading Seiri %1$s</string>
+    <string name="update_notif_verifying">Verifying update package…</string>
+    <string name="update_notif_progress">%1$s / %2$s</string>
+    <string name="update_notif_starting">Preparing download…</string>
 </resources>

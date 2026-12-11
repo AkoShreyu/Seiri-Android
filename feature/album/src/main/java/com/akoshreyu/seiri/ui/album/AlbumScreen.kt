@@ -105,7 +105,8 @@ import com.akoshreyu.seiri.tags.search.SearchSort
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
-import androidx.compose.material3.CircularProgressIndicator
+import com.akoshreyu.seiri.ui.SeiriBrandHeader
+import com.akoshreyu.seiri.ui.SeiriLoadingIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -772,7 +773,7 @@ private fun AlbumBrowseContent(
         ) { innerPadding ->
             Box(Modifier.fillMaxSize().padding(innerPadding).padding(bottom = bottomContentPadding), contentAlignment = Alignment.Center) {
                 if (waiting || pages.loadState.refresh is LoadState.Loading) {
-                    CircularProgressIndicator(Modifier.semantics { contentDescription = loadingDescription })
+                    SeiriLoadingIndicator(Modifier.semantics { contentDescription = loadingDescription })
                 } else {
                     Text(
                         stringResource(UiR.string.album_empty),
@@ -962,6 +963,7 @@ fun AlbumContent(
     onSearch: () -> Unit = {},
     modifier: Modifier = Modifier,
     columns: Int? = null,
+    showBack: Boolean = true,
     showTagCountBadges: Boolean = false,
     showUntaggedCounts: Boolean = false,
     thumbnail: @Composable (MediaItem, Modifier) -> Unit = { item, itemModifier ->
@@ -974,8 +976,8 @@ fun AlbumContent(
             modifier = modifier.fillMaxSize(),
             topBar = {
                 LibraryTopBar(
-                    title = state.title.text(),
-                    onBack = onBack,
+                    title = if (!showBack) stringResource(UiR.string.app_display_name) else state.title.text(),
+                    onBack = if (showBack) onBack else null,
                 ) {
                     IconButton(onClick = onSearch) {
                         Icon(Icons.Filled.Search, contentDescription = stringResource(UiR.string.search))
@@ -985,7 +987,7 @@ fun AlbumContent(
         ) { innerPadding ->
             Box(Modifier.fillMaxSize().padding(innerPadding), contentAlignment = Alignment.Center) {
                 if (state.loading) {
-                    CircularProgressIndicator(Modifier.semantics { contentDescription = loadingDescription })
+                    SeiriLoadingIndicator(Modifier.semantics { contentDescription = loadingDescription })
                 } else {
                     Text(
                         stringResource(UiR.string.album_empty),
@@ -1074,20 +1076,30 @@ private fun LibraryTopBar(
         ),
         title = {
             if (title.isNotEmpty()) {
-                val isBrand = title == stringResource(UiR.string.app_display_name)
-                Text(
-                    text = title,
-                    fontFamily = if (isBrand || onBack != null) Lora else null,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = if (isBrand) 24.sp else 20.sp,
-                    lineHeight = 28.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.graphicsLayer {
-                        alpha = titleAlpha
-                        translationY = titleTranslationY
-                    },
-                )
+                val isBrand = onBack == null && title == stringResource(UiR.string.app_display_name)
+                if (isBrand) {
+                    SeiriBrandHeader(
+                        title = title,
+                        modifier = Modifier.graphicsLayer {
+                            alpha = titleAlpha
+                            translationY = titleTranslationY
+                        },
+                    )
+                } else {
+                    Text(
+                        text = title,
+                        fontFamily = if (onBack != null) Lora else null,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 20.sp,
+                        lineHeight = 28.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.graphicsLayer {
+                            alpha = titleAlpha
+                            translationY = titleTranslationY
+                        },
+                    )
+                }
             }
         },
         navigationIcon = {

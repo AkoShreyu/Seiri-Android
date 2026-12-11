@@ -17,11 +17,14 @@ import com.akoshreyu.seiri.bridge.BridgeController
 import com.akoshreyu.seiri.bridge.BridgeJobWorker
 import com.akoshreyu.seiri.data.FileJobWorker
 import com.akoshreyu.seiri.data.MediaRepository
+import com.akoshreyu.seiri.data.update.UpdateController
+import com.akoshreyu.seiri.data.update.UpdateDownloadWorker
 
-/** Builds [FileJobWorker] and [BridgeJobWorker] with the app container's dependencies. */
+/** Builds [FileJobWorker], [BridgeJobWorker], and [UpdateDownloadWorker] with the app container's dependencies. */
 class SeiriWorkerFactory(
     private val repository: MediaRepository,
     private val bridge: BridgeController,
+    private val updater: UpdateController,
 ) : WorkerFactory() {
     override fun createWorker(
         appContext: Context,
@@ -30,6 +33,20 @@ class SeiriWorkerFactory(
     ): ListenableWorker? = when (workerClassName) {
         FileJobWorker::class.java.name -> FileJobWorker(appContext, workerParameters, repository)
         BridgeJobWorker::class.java.name -> BridgeJobWorker(appContext, workerParameters, bridge)
+        UpdateDownloadWorker::class.java.name -> UpdateDownloadWorker(
+            context = appContext,
+            params = workerParameters,
+            httpClient = updater.httpClient,
+            apkVerifier = updater.apkVerifier,
+            installedVersionProvider = {
+                runCatching {
+                    appContext.packageManager.getPackageInfo(
+                        appContext.packageName,
+                        android.content.pm.PackageManager.PackageInfoFlags.of(0),
+                    ).versionName
+                }.getOrNull()?.takeIf { it.isNotBlank() } ?: "0.6.0"
+            },
+        )
         else -> null
     }
 }

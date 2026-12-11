@@ -1,0 +1,153 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v[0-9]*.[0-9]*.[0-9]*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@v6
+        with:
+          cache-read-only: "${{ !startsWith(github.ref, 'refs/tags/') }}"
+
+      - name: Verify version and release notes
+        run: |
+          python3 - <<'PY'
+          import os, re, sys
+
+          gradle = open("app/build.gradle.kts", encoding="utf-8").read()
+          name_m = re.search(r'versionName\s*=\s*"([^"]+)"', gradle)
+          code_m = re.search(r'versionCode\s*=\s*(\d+)', gradle)
+          if not name_m or not code_m:
+              sys.exit("Could not find versionName/versionCode in app/build.gradle.kts")
+          ver = name_m.group(1)
+          code = int(code_m.group(1))
+
+          sem_m = re.match(r'^(\d+)\.(\d+)\.(\d+)(-[0-9A-Za-z.-]+)?$', ver)
+          if not sem_m:
+              sys.exit(f"Invalid SemVer versionName: {ver}")
+          expected_code = int(sem_m.group(1)) * 10000 + int(sem_m.group(2)) * 100 + int(sem_m.group(3))
+          if code != expected_code:
+              sys.exit(f"versionCode {code} != expected {expected_code} for {ver}")
+
+          ref = os.environ.get("GITHUB_REF", "")
+          ref_name = os.environ.get("GITHUB_REF_NAME", "")
+          if ref.startswith("refs/tags/") and ref_name != f"v{ver}":
+              sys.exit(f"Tag {ref_name} does not match v{ver}")
+
+          changelog = open("CHANGELOG.md", encoding="utf-8").read()
+          lines = changelog.splitlines()
+          header_prefix = f"## [{ver}]"
+          section = []
+          in_section = False
+          for line in lines:
+              if line.startswith("## ["):
+                  if in_section:
+                      break
+                  if line.startswith(header_prefix):
+                      in_section = True
+                      continue
+              elif line.startswith("## ") and in_section:
+                  break
+              elif in_section:
+                  section.append(line)
+          notes = "\n".join(section).strip()
+          if ref.startswith("refs/tags/") and not notes:
+              sys.exit(f"Missing or empty CHANGELOG.md section for {header_prefix}")
+
+          notes_path = os.path.join(os.environ["RUNNER_TEMP"], "notes.md")
+          with open(notes_path, "w", encoding="utf-8") as f:
+              f.write(notes + "\n")
+          with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as f:
+              f.write(f"VER={ver}\n")
+          print(f"Verified version {ver} (versionCode {code})")
+          PY
+
+      - name: Configure release signing key
+        env:
+          RELEASE_KEYSTORE_B64: ${{ secrets.RELEASE_KEYSTORE_B64 }}
+          RELEASE_KEYSTORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+        run: |
+          if [ -z "$RELEASE_KEYSTORE_B64" ] || [ -z "$RELEASE_KEYSTORE_PASSWORD" ] || [ -z "$RELEASE_KEY_ALIAS" ] || [ -z "$RELEASE_KEY_PASSWORD" ]; then
+            echo "Missing release signing secrets." >&2
+            exit 1
+          fi
+          KEYSTORE_PATH="$RUNNER_TEMP/release.jks"
+          echo "$RELEASE_KEYSTORE_B64" | base64 -d > "$KEYSTORE_PATH"
+          {
+            echo "SEIRI_KEYSTORE_FILE=$KEYSTORE_PATH"
+            echo "SEIRI_KEYSTORE_PASSWORD=$RELEASE_KEYSTORE_PASSWORD"
+            echo "SEIRI_KEY_ALIAS=$RELEASE_KEY_ALIAS"
+            echo "SEIRI_KEY_PASSWORD=$RELEASE_KEY_PASSWORD"
+          } >> "$GITHUB_ENV"
+
+      - name: Build release APK, run unit tests and lint
+        run: ./gradlew assembleRelease testDebugUnitTest lint
+
+      - name: Verify APK signature and prepare release assets
+        run: |
+          APK_IN="app/build/outputs/apk/release/app-release.apk"
+          APKSIGNER="$(ls -1d "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -n 1)"
+          CERT_OUT="$("$APKSIGNER" verify --print-certs "$APK_IN")"
+          echo "$CERT_OUT"
+          EXPECTED_SHA256="93da8ca97c2c60750ed65c9dcde5f720628296fed587549c93abfd06c9c310be"
+          ACTUAL_SHA256="$(printf '%s\n' "$CERT_OUT" | sed -n 's/.*SHA-256 digest:[[:space:]]*//p' | tr -d ':' | tr '[:upper:]' '[:lower:]' | head -n 1)"
+          if [ "$ACTUAL_SHA256" != "$EXPECTED_SHA256" ]; then
+            echo "Unexpected release signing certificate SHA-256: $ACTUAL_SHA256" >&2
+            exit 1
+          fi
+          OUT_DIR="$RUNNER_TEMP/release-assets"
+          mkdir -p "$OUT_DIR"
+          cp "$APK_IN" "$OUT_DIR/Seiri-${VER}.apk"
+          (cd "$OUT_DIR" && sha256sum "Seiri-${VER}.apk" > "Seiri-${VER}.apk.sha256")
+
+      - name: Upload release APK artifact (dry run & verification)
+        uses: actions/upload-artifact@v7
+        with:
+          name: seiri-release-${{ env.VER }}
+          path: |
+            ${{ runner.temp }}/release-assets/Seiri-${{ env.VER }}.apk
+            ${{ runner.temp }}/release-assets/Seiri-${{ env.VER }}.apk.sha256
+
+      - name: Upload R8 mapping artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: seiri-mapping-${{ env.VER }}
+          path: app/build/outputs/mapping/release/mapping.txt
+
+      - name: Create GitHub Release
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          FLAGS=()
+          if [[ "$VER" == *-* ]]; then
+            FLAGS+=(--prerelease)
+          fi
+          gh release create "$GITHUB_REF_NAME" \
+            "$RUNNER_TEMP/release-assets/Seiri-${VER}.apk" \
+            "$RUNNER_TEMP/release-assets/Seiri-${VER}.apk.sha256" \
+            --title "Seiri Gallery ${VER}" \
+            --notes-file "$RUNNER_TEMP/notes.md" \
+            "${FLAGS[@]}"
+
+      - if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: reports
+          path: "**/build/reports/**"

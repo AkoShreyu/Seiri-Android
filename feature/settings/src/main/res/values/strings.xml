@@ -88,11 +88,11 @@
     <string name="settings_section_about">About</string>
     <string name="about_app_name">Seiri Gallery</string>
     <string name="about_subtitle">Local Danbooru-style tag gallery for Android</string>
-    <string name="about_version">v0.1.0-alpha (pending)</string>
+    <string name="about_version">v%1$s</string>
     <string name="about_author_prefix">Crafted by</string>
     <string name="about_author_name">AkoShreyu</string>
     <string name="about_github">GitHub Repository</string>
-    <string name="about_github_url">https://github.com/dragonianshrey/seiri-gallery</string>
+    <string name="about_github_url">https://github.com/AkoShreyu/Seiri-Android</string>
     <string name="about_license">GNU General Public License v3.0 (GPLv3)</string>
     <string name="about_architecture">Jetpack Compose + Material 3 Expressive + Paging 3</string>
     <string name="settings_viewer_hide_title">Hide title in viewer</string>

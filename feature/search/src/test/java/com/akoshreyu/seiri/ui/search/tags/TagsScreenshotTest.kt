@@ -11,7 +11,9 @@ package com.akoshreyu.seiri.ui.search.tags
 
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import com.akoshreyu.seiri.ui.SeiriTheme
 import com.github.takahirom.roborazzi.captureRoboImage
@@ -54,6 +56,7 @@ class TagsScreenshotTest {
             }
         }
         rule.waitForIdle()
+        rule.onNodeWithText("Seiri").assertIsDisplayed()
         rule.onRoot().captureRoboImage()
     }
 

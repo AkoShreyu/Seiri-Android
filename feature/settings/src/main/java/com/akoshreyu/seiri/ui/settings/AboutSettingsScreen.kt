@@ -11,11 +11,17 @@
 
 package com.akoshreyu.seiri.ui.settings
 
+import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.text.format.Formatter
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.Animatable
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -28,47 +34,145 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.outlined.Code
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.PhoneAndroid
-import androidx.compose.material.icons.outlined.PhotoLibrary
+import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.akoshreyu.seiri.data.update.AvailableUpdate
+import com.akoshreyu.seiri.data.update.UpdateUiState
 import com.akoshreyu.seiri.settings.R
+import com.akoshreyu.seiri.ui.LocalSeiriGraph
 import com.akoshreyu.seiri.ui.Lora
 import com.akoshreyu.seiri.ui.R as UiR
+import com.akoshreyu.seiri.ui.SeiriLinearProgressIndicator
+import com.akoshreyu.seiri.ui.SeiriLoadingIndicator
+import com.akoshreyu.seiri.ui.rememberSeiriAnimationsEnabled
+import kotlinx.coroutines.delay
+
+internal const val DEFAULT_APP_VERSION = "0.6.0"
+
+internal fun resolveAppVersionName(context: Context): String =
+    runCatching {
+        context.packageManager.getPackageInfo(
+            context.packageName,
+            PackageManager.PackageInfoFlags.of(0),
+        ).versionName
+    }.getOrNull()?.takeIf { it.isNotBlank() } ?: DEFAULT_APP_VERSION
 
 @Composable
 fun AboutSettingsScreen(
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val updater = LocalSeiriGraph.current.updater
+    val updateState by updater.state.collectAsStateWithLifecycle()
+    val autoCheck by updater.autoCheckEnabled.collectAsStateWithLifecycle(true)
+    val includePrereleases by updater.includePrereleases.collectAsStateWithLifecycle(false)
+    val justUpdatedTo by updater.justUpdatedTo.collectAsStateWithLifecycle()
+
+    val unknownSourcesLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult(),
+    ) {
+        updater.onResumeFromUnknownSourcesSettings()
+    }
+
+    LifecycleResumeEffect(updater) {
+        updater.onResumeFromUnknownSourcesSettings()
+        onPauseOrDispose { }
+    }
+
+    AboutSettingsContent(
+        onBack = onBack,
+        updateState = updateState,
+        autoCheckEnabled = autoCheck,
+        includePrereleases = includePrereleases,
+        justUpdatedTo = justUpdatedTo,
+        onCheckNow = updater::checkNow,
+        onDownload = updater::startDownload,
+        onCancelDownload = updater::cancelDownload,
+        onInstall = {
+            if (!updater.canRequestPackageInstalls()) {
+                unknownSourcesLauncher.launch(updater.buildUnknownSourcesIntent())
+            } else {
+                updater.installReadyUpdate()
+            }
+        },
+        onAllowUnknownSources = {
+            unknownSourcesLauncher.launch(updater.buildUnknownSourcesIntent())
+        },
+        onAutoCheckChange = updater::setAutoCheckEnabled,
+        onIncludePrereleasesChange = updater::setIncludePrereleases,
+        onDismissJustUpdated = updater::dismissJustUpdatedNotice,
+        modifier = modifier,
+    )
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+fun AboutSettingsContent(
+    onBack: () -> Unit,
+    updateState: UpdateUiState = UpdateUiState.Idle,
+    autoCheckEnabled: Boolean = true,
+    includePrereleases: Boolean = false,
+    justUpdatedTo: String? = null,
+    onCheckNow: () -> Unit = {},
+    onDownload: (AvailableUpdate) -> Unit = {},
+    onCancelDownload: () -> Unit = {},
+    onInstall: () -> Unit = {},
+    onAllowUnknownSources: () -> Unit = {},
+    onAutoCheckChange: (Boolean) -> Unit = {},
+    onIncludePrereleasesChange: (Boolean) -> Unit = {},
+    onDismissJustUpdated: () -> Unit = {},
+    modifier: Modifier = Modifier,
+) {
     val context = LocalContext.current
     val githubUrl = stringResource(R.string.about_github_url)
+    val versionName = remember(context) { resolveAppVersionName(context) }
+    val animationsEnabled = rememberSeiriAnimationsEnabled()
+    val versionAlpha = remember(animationsEnabled) { Animatable(if (animationsEnabled) 0f else 1f) }
+    if (animationsEnabled) {
+        val effectsSpec = MaterialTheme.motionScheme.defaultEffectsSpec<Float>()
+        LaunchedEffect(Unit) {
+            delay(140L)
+            versionAlpha.animateTo(1f, effectsSpec)
+        }
+    }
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
@@ -96,14 +200,13 @@ fun AboutSettingsScreen(
                     modifier = Modifier
                         .size(80.dp)
                         .clip(RoundedCornerShape(24.dp))
-                        .background(MaterialTheme.colorScheme.primaryContainer),
+                        .background(Color(0xFFFFE6E6)),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Icon(
-                        imageVector = Icons.Outlined.PhotoLibrary,
+                    Image(
+                        painter = painterResource(UiR.drawable.ic_seiri_hearts),
                         contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                        modifier = Modifier.size(44.dp),
+                        modifier = Modifier.size(54.dp),
                     )
                 }
                 Spacer(Modifier.height(14.dp))
@@ -124,11 +227,12 @@ fun AboutSettingsScreen(
                 )
                 Spacer(Modifier.height(10.dp))
                 Surface(
+                    modifier = Modifier.graphicsLayer { alpha = versionAlpha.value },
                     shape = RoundedCornerShape(percent = 50),
                     color = MaterialTheme.colorScheme.surfaceContainerHigh,
                 ) {
                     Text(
-                        text = stringResource(R.string.about_version),
+                        text = stringResource(R.string.about_version, versionName),
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.Medium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -175,6 +279,24 @@ fun AboutSettingsScreen(
                 }
             }
 
+            // App updates
+            item {
+                UpdatesCardGroup(
+                    updateState = updateState,
+                    autoCheckEnabled = autoCheckEnabled,
+                    includePrereleases = includePrereleases,
+                    justUpdatedTo = justUpdatedTo,
+                    onCheckNow = onCheckNow,
+                    onDownload = onDownload,
+                    onCancelDownload = onCancelDownload,
+                    onInstall = onInstall,
+                    onAllowUnknownSources = onAllowUnknownSources,
+                    onAutoCheckChange = onAutoCheckChange,
+                    onIncludePrereleasesChange = onIncludePrereleasesChange,
+                    onDismissJustUpdated = onDismissJustUpdated,
+                )
+            }
+
             // Project details & links
             item {
                 SettingsCardGroup(title = "DETAILS & REPOSITORY") {
@@ -216,5 +338,250 @@ fun AboutSettingsScreen(
                 Spacer(Modifier.height(32.dp))
             }
         }
+    }
+}
+
+@Composable
+private fun UpdatesCardGroup(
+    updateState: UpdateUiState,
+    autoCheckEnabled: Boolean,
+    includePrereleases: Boolean,
+    justUpdatedTo: String?,
+    onCheckNow: () -> Unit,
+    onDownload: (AvailableUpdate) -> Unit,
+    onCancelDownload: () -> Unit,
+    onInstall: () -> Unit,
+    onAllowUnknownSources: () -> Unit,
+    onAutoCheckChange: (Boolean) -> Unit,
+    onIncludePrereleasesChange: (Boolean) -> Unit,
+    onDismissJustUpdated: () -> Unit,
+) {
+    val context = LocalContext.current
+    SettingsCardGroup(title = "UPDATES") {
+        if (!justUpdatedTo.isNullOrBlank()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "Updated to $justUpdatedTo",
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.weight(1f),
+                )
+                TextButton(onClick = onDismissJustUpdated) {
+                    Text("Dismiss")
+                }
+            }
+            SettingsDivider()
+        }
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            when (updateState) {
+                UpdateUiState.Idle, UpdateUiState.UpToDate -> {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Check for updates",
+                                style = MaterialTheme.typography.bodyLarge,
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            Text(
+                                text = if (updateState == UpdateUiState.UpToDate) {
+                                    "You're up to date"
+                                } else {
+                                    "From GitHub Releases"
+                                },
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        FilledTonalButton(onClick = onCheckNow) {
+                            Text("Check now")
+                        }
+                    }
+                }
+                UpdateUiState.Checking -> {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        SeiriLoadingIndicator(modifier = Modifier.size(28.dp))
+                        Text(
+                            text = "Checking for updates…",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                is UpdateUiState.Available -> {
+                    val update = updateState.update
+                    val sizeText = Formatter.formatShortFileSize(context, update.apkSizeBytes)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "v${update.versionName} available" + if (update.isPrerelease) " (pre-release)" else "",
+                                style = MaterialTheme.typography.bodyLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                            Text(
+                                text = sizeText,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        Button(onClick = { onDownload(update) }) {
+                            Text("Download")
+                        }
+                    }
+                    if (update.releaseNotes.isNotBlank()) {
+                        Text(
+                            text = update.releaseNotes,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 6,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+                is UpdateUiState.Downloading -> {
+                    val total = updateState.totalBytes.coerceAtLeast(1L)
+                    val fraction = (updateState.downloadedBytes.toFloat() / total.toFloat()).coerceIn(0f, 1f)
+                    val progressLabel = "${Formatter.formatShortFileSize(context, updateState.downloadedBytes)} / ${Formatter.formatShortFileSize(context, total)}"
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Downloading v${updateState.update.versionName}",
+                                style = MaterialTheme.typography.bodyLarge,
+                                fontWeight = FontWeight.Medium,
+                            )
+                            Text(
+                                text = progressLabel,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        OutlinedButton(onClick = onCancelDownload) {
+                            Text("Cancel")
+                        }
+                    }
+                    SeiriLinearProgressIndicator(progress = { fraction })
+                }
+                is UpdateUiState.ReadyToInstall -> {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "v${updateState.update.versionName} ready",
+                                style = MaterialTheme.typography.bodyLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                            Text(
+                                text = if (updateState.needsUnknownSourcesPermission) {
+                                    "Allow installing unknown apps for Seiri to continue."
+                                } else {
+                                    "Verified SHA-256 and signing key."
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        if (updateState.needsUnknownSourcesPermission) {
+                            Button(onClick = onAllowUnknownSources) {
+                                Text("Allow")
+                            }
+                        } else {
+                            Button(onClick = onInstall) {
+                                Text("Install")
+                            }
+                        }
+                    }
+                }
+                is UpdateUiState.Installing, is UpdateUiState.PendingUserAction -> {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        SeiriLoadingIndicator(modifier = Modifier.size(28.dp))
+                        Text(
+                            text = "Installing update…",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                is UpdateUiState.Error -> {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Update check",
+                                style = MaterialTheme.typography.bodyLarge,
+                                fontWeight = FontWeight.Medium,
+                            )
+                            Text(
+                                text = updateState.message,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error,
+                            )
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        FilledTonalButton(onClick = onCheckNow) {
+                            Text("Check now")
+                        }
+                    }
+                }
+            }
+        }
+
+        SettingsDivider()
+        SettingsSwitchItem(
+            title = "Check for updates automatically",
+            summary = "Checks GitHub Releases at most once every 24 hours",
+            checked = autoCheckEnabled,
+            onCheckedChange = onAutoCheckChange,
+        )
+        SettingsDivider()
+        SettingsSwitchItem(
+            title = "Include pre-releases",
+            summary = "Show beta and release candidate builds",
+            checked = includePrereleases,
+            onCheckedChange = onIncludePrereleasesChange,
+        )
     }
 }

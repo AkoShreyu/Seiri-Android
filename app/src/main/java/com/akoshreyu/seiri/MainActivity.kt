@@ -63,6 +63,8 @@ class MainActivity : ComponentActivity() {
         super.onStart()
         container.repository.onAppVisible()
         container.bridge.reconcileOnVisible()
+        container.updater.checkOnStartIfDue()
+        container.updater.onResumeFromUnknownSourcesSettings()
     }
 
     private fun consumeTagOnPcExtra(intent: Intent?) {
