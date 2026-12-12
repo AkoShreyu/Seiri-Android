@@ -346,4 +346,27 @@ class GridSectionsTest {
         assertEquals(zoomedIn, geoms.geometryFor(GalleryLayoutMode.RIVER_GRID))
         assertEquals(SectionGeometry.Empty, AlbumGridGeometries.Empty.geometryFor(GalleryLayoutMode.COMFORTABLE_GRID))
     }
+
+    @Test
+    fun sectionSpansPreserveOwnGrainSoMonthBucketsNeverFormatAsFutureEpochDays() {
+        val dec11 = LocalDate.of(2026, 12, 11)
+        val decMillis = dec11.atStartOfDay(utc).toInstant().toEpochMilli()
+        val times = longArrayOf(decMillis)
+
+        val monthSpans = sectionSpansFromTimes(times, SectionGrain.Month, utc)
+        val daySpans = sectionSpansFromTimes(times, SectionGrain.Day, utc)
+
+        assertEquals(SectionGrain.Month, monthSpans.single().grain)
+        assertEquals(SectionGrain.Day, daySpans.single().grain)
+        assertEquals(
+            SectionTitle.Month(2026, 12),
+            sectionTitle(monthSpans.single().bucket!!, monthSpans.single().grain, dec11),
+        )
+        assertEquals(
+            SectionTitle.Today,
+            sectionTitle(daySpans.single().bucket!!, daySpans.single().grain, dec11),
+        )
+        val bucketedMonth = sectionSpans(listOf(timeBucket(decMillis, SectionGrain.Month, utc)), SectionGrain.Month)
+        assertEquals(SectionGrain.Month, bucketedMonth.single().grain)
+    }
 }

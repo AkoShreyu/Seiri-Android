@@ -107,10 +107,14 @@ data class SectionSpan(
     val bucket: Long?,
     val start: Int,
     val endExclusive: Int,
+    val grain: SectionGrain = SectionGrain.Day,
 )
 
 /** Consecutive equal buckets, including a single null span when nothing is known. */
-fun sectionSpans(buckets: List<Long?>): List<SectionSpan> {
+fun sectionSpans(
+    buckets: List<Long?>,
+    grain: SectionGrain = SectionGrain.Day,
+): List<SectionSpan> {
     if (buckets.isEmpty()) return emptyList()
     val out = ArrayList<SectionSpan>()
     var start = 0
@@ -118,12 +122,12 @@ fun sectionSpans(buckets: List<Long?>): List<SectionSpan> {
     for (index in 1 until buckets.size) {
         val bucket = buckets[index]
         if (bucket != current) {
-            out.add(SectionSpan(current, start, index))
+            out.add(SectionSpan(current, start, index, grain))
             start = index
             current = bucket
         }
     }
-    out.add(SectionSpan(current, start, buckets.size))
+    out.add(SectionSpan(current, start, buckets.size, grain))
     return out
 }
 
@@ -230,12 +234,12 @@ fun sectionSpansFromTimes(scrubTimes: LongArray, grain: SectionGrain, zone: Zone
     for (index in 1 until scrubTimes.size) {
         val bucket = timeBucket(scrubTimes[index], grain, zone)
         if (bucket != current) {
-            out.add(SectionSpan(current, start, index))
+            out.add(SectionSpan(current, start, index, grain))
             start = index
             current = bucket
         }
     }
-    out.add(SectionSpan(current, start, scrubTimes.size))
+    out.add(SectionSpan(current, start, scrubTimes.size, grain))
     return out
 }
 

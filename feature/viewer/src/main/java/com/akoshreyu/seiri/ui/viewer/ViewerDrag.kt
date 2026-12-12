@@ -78,6 +78,7 @@ internal fun Modifier.filmstripGesture(
     onClose: (DismissPose) -> Unit,
 ): Modifier {
     val enabledSink = rememberUpdatedState(enabled)
+    val heightSink = rememberUpdatedState(screenHeightPx)
     val view = LocalView.current
     val density = LocalDensity.current
     val distancePx = with(density) { ViewerMotion.DISMISS_DISTANCE_DP.dp.toPx() }
@@ -85,7 +86,7 @@ internal fun Modifier.filmstripGesture(
     val activeSink = rememberUpdatedState(onDragActive)
     val closeSink = rememberUpdatedState(onClose)
     val infoSink = rememberUpdatedState(openInfo)
-    return pointerInput(distancePx, screenHeightPx) {
+    return pointerInput(distancePx) {
         val slop = viewConfiguration.touchSlop
         val input = this
         coroutineScope {
@@ -104,6 +105,7 @@ internal fun Modifier.filmstripGesture(
             val tracker = VelocityTracker()
             tracker.addPointerInputChange(down)
             var mode = MODE_NONE
+            var singleFingerBlocked = false
             var dx = 0f
             var dy = 0f
             var initialPinchDistance = 0f
@@ -119,12 +121,22 @@ internal fun Modifier.filmstripGesture(
                     val pressedList = event.changes.filter { it.pressed }
                     if (pressedList.size >= 2) {
                         if (mode == MODE_DISMISS) {
-                            val start = pose
-                            scope.launch {
-                                settleDismiss(start, dismissSettle(0f, 0f, screenHeightPx), poseSink.value)
+                            if (hypot(dx, dy) < slop * 3f) {
+                                mode = MODE_NONE
+                                pose = DismissPoseRest
+                                poseSink.value(DismissPoseRest)
                                 activeSink.value(false)
+                            } else {
+                                val start = pose
+                                val h = heightSink.value
+                                scope.launch {
+                                    settleDismiss(start, dismissSettle(0f, 0f, h), poseSink.value)
+                                    activeSink.value(false)
+                                }
+                                return@awaitEachGesture
                             }
-                            return@awaitEachGesture
+                        } else if (mode == MODE_INFO && hypot(dx, dy) < slop * 3f) {
+                            mode = MODE_NONE
                         }
                         if (mode == MODE_NONE || mode == MODE_PINCH) {
                             val p1 = pressedList[0].position
@@ -143,7 +155,7 @@ internal fun Modifier.filmstripGesture(
                                         mode = MODE_PINCH
                                         activeSink.value(true)
                                         view.performHapticFeedback(HapticFeedbackConstants.TOGGLE_ON)
-                                    } else if (ratio > 1.02f) {
+                                    } else if (ratio > 1.06f && (dist - initialPinchDistance) > slop) {
                                         while (true) {
                                             val nextEvent = awaitPointerEvent(PointerEventPass.Initial)
                                             if (nextEvent.changes.none { it.pressed }) break
@@ -161,7 +173,7 @@ internal fun Modifier.filmstripGesture(
                                 currentPinchRotation = deltaAngle
 
                                 val screenW = view.width.toFloat().coerceAtLeast(1f)
-                                val screenH = screenHeightPx.coerceAtLeast(1f)
+                                val screenH = heightSink.value.coerceAtLeast(1f)
                                 val pinchDx = (center.x - initialPinchCenter.x) + (1f - currentPinchScale) * (initialPinchCenter.x - screenW / 2f)
                                 val pinchDy = (center.y - initialPinchCenter.y) + (1f - currentPinchScale) * (initialPinchCenter.y - screenH / 2f)
                                 val chromeAlpha = ((currentPinchScale - 0.7f) / 0.3f).coerceIn(0f, 1f)
@@ -179,27 +191,34 @@ internal fun Modifier.filmstripGesture(
                                 poseSink.value(pose)
                             }
                         }
+                        continue
                     } else if (mode == MODE_PINCH) {
                         break
+                    }
+                    if (mode == MODE_NONE && initialPinchDistance > 0f) {
+                        initialPinchDistance = 0f
                     }
                     val change = event.changes.fastFirstOrNull { it.id == down.id } ?: break
                     tracker.addPointerInputChange(change)
                     dx = change.position.x - origin.x
                     dy = change.position.y - origin.y
                     if (!change.pressed) break
-                    if (mode == MODE_NONE && hypot(dx, dy) >= slop) {
-                        mode = when {
+                    if (mode == MODE_NONE && !singleFingerBlocked && hypot(dx, dy) >= slop) {
+                        when {
                             dy > 0f && abs(dy) > abs(dx) -> {
                                 view.performHapticFeedback(HapticFeedbackConstants.TOGGLE_ON)
                                 activeSink.value(true)
-                                MODE_DISMISS
+                                mode = MODE_DISMISS
                             }
                             infoSink.value != null &&
                                 openingDragAccepted(
                                     dx, dy, pastSlop = true, atFit = true, pointerCount = 1,
-                                ) -> MODE_INFO
-                            else -> return@awaitEachGesture
+                                ) -> mode = MODE_INFO
+                            else -> singleFingerBlocked = true
                         }
+                    }
+                    if (mode == MODE_NONE && singleFingerBlocked && hypot(dx, dy) >= slop * 3f) {
+                        return@awaitEachGesture
                     }
                     if (mode == MODE_DISMISS || mode == MODE_INFO) change.consume()
                     if (mode == MODE_DISMISS) {
@@ -223,7 +242,7 @@ internal fun Modifier.filmstripGesture(
                         val settle = dismissSettle(
                             t = dismissTravel(hypot(dx, dy), distancePx),
                             velocityYPxPerSec = tracker.calculateVelocity().y,
-                            screenHeightPx = screenHeightPx,
+                            screenHeightPx = heightSink.value,
                         )
                         if (dismissKeepsDraggedPose(settle)) {
                             // Shared shrink starts here. Restoring fit first flashes the full photo,

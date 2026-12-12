@@ -206,18 +206,18 @@ fun MediaPagesGrid(
         if (hasScrubTimes) {
             sectionSpansFromTimes(scrubTimes, SectionGrain.Day, zone)
         } else {
-            sectionSpans(buckets(SectionGrain.Day))
+            sectionSpans(buckets(SectionGrain.Day), SectionGrain.Day)
         }
     }
     val monthSpans = remember(if (hasScrubTimes) Unit else snapshot, scrubTimes, zone, pageCount) {
         if (hasScrubTimes) {
             sectionSpansFromTimes(scrubTimes, SectionGrain.Month, zone)
         } else {
-            sectionSpans(buckets(SectionGrain.Month))
+            sectionSpans(buckets(SectionGrain.Month), SectionGrain.Month)
         }
     }
     fun spansFor(mode: GalleryLayoutMode): List<SectionSpan> = when (grouping) {
-        AlbumGrouping.None -> if (pageCount > 0) listOf(SectionSpan(bucket = null, start = 0, endExclusive = pageCount)) else emptyList()
+        AlbumGrouping.None -> if (pageCount > 0) listOf(SectionSpan(bucket = null, start = 0, endExclusive = pageCount, grain = SectionGrain.Day)) else emptyList()
         AlbumGrouping.Month -> monthSpans
         AlbumGrouping.Day -> if (mode == GalleryLayoutMode.COMPACT_GRID) monthSpans else daySpans
     }
@@ -227,7 +227,7 @@ fun MediaPagesGrid(
         AlbumGrouping.Day -> if (mode == GalleryLayoutMode.COMPACT_GRID) SectionGrain.Month else SectionGrain.Day
     }
     val spans = spansFor(activeGridMode)
-    val headerGrain = if (grouping == AlbumGrouping.Month || shown == GridZoomLevel.Month) SectionGrain.Month else SectionGrain.Day
+    val headerGrain = spanGrain(activeGridMode)
     val currentMode = activeGridMode
     val isRiver = currentMode == GalleryLayoutMode.RIVER_GRID
     val aspects = remember(snapshot, pageCount) {
@@ -357,6 +357,7 @@ fun MediaPagesGrid(
     val currentShown by rememberUpdatedState(shown)
     val currentOnLevel by rememberUpdatedState(onLevel)
     val currentOnGrouping by rememberUpdatedState(onGrouping)
+    val currentGrouping by rememberUpdatedState(grouping)
     val currentOnOpenItem by rememberUpdatedState(onOpenItem)
     val currentGeometry by rememberUpdatedState(geometry)
     val currentActiveGridMode by rememberUpdatedState(activeGridMode)
@@ -1165,7 +1166,7 @@ fun MediaPagesGrid(
                                     currentOnLevel(targetMode.toZoomLevel())
                                     if (targetMode == GalleryLayoutMode.COMPACT_GRID) {
                                         currentOnGrouping(AlbumGrouping.Month)
-                                    } else if (grouping == AlbumGrouping.Month && (targetMode == GalleryLayoutMode.COMFORTABLE_GRID || targetMode == GalleryLayoutMode.RIVER_GRID || targetMode == GalleryLayoutMode.MASONRY_GRID)) {
+                                    } else if (currentGrouping == AlbumGrouping.Month && (targetMode == GalleryLayoutMode.COMFORTABLE_GRID || targetMode == GalleryLayoutMode.RIVER_GRID || targetMode == GalleryLayoutMode.MASONRY_GRID)) {
                                         currentOnGrouping(AlbumGrouping.Day)
                                     }
 
@@ -1280,9 +1281,7 @@ fun MediaPagesGrid(
                                             snapshot = snapshot,
                                             pageCount = pageCount,
                                             listComplete = listComplete,
-                                            spanGrain = spanGrain(activeGridMode),
                                             today = today,
-                                            grain = headerGrain,
                                             selection = selection,
                                             onSelectSection = onSelectSection,
                                             onSelectSpan = onSelectSpan,
@@ -1337,9 +1336,7 @@ fun MediaPagesGrid(
                                             snapshot = snapshot,
                                             pageCount = pageCount,
                                             listComplete = listComplete,
-                                            spanGrain = spanGrain(activeGridMode),
                                             today = today,
-                                            grain = headerGrain,
                                             selection = selection,
                                             onSelectSection = onSelectSection,
                                             onSelectSpan = onSelectSpan,
@@ -1394,9 +1391,7 @@ fun MediaPagesGrid(
                                             snapshot = snapshot,
                                             pageCount = pageCount,
                                             listComplete = listComplete,
-                                            spanGrain = spanGrain(activeGridMode),
                                             today = today,
-                                            grain = headerGrain,
                                             selection = selection,
                                             onSelectSection = onSelectSection,
                                             onSelectSpan = onSelectSpan,
@@ -1458,9 +1453,7 @@ fun MediaPagesGrid(
                                             snapshot = snapshot,
                                             pageCount = pageCount,
                                             listComplete = listComplete,
-                                            spanGrain = spanGrain(activeGridMode),
                                             today = today,
-                                            grain = headerGrain,
                                             selection = selection,
                                             onSelectSection = onSelectSection,
                                             onSelectSpan = onSelectSpan,
@@ -1534,9 +1527,7 @@ fun MediaPagesGrid(
                             snapshot = currentItemSnapshot,
                             pageCount = pageCount,
                             listComplete = listComplete,
-                            spanGrain = spanGrain(morphSourceMode),
                             today = today,
-                            grain = headerGrain,
                             selection = selection,
                             onSelectSection = onSelectSection,
                             onSelectSpan = onSelectSpan,
@@ -1617,7 +1608,7 @@ fun MediaPagesGrid(
             }
         }
         AlbumDateChrome(
-            geometry = geometryFor(activeGridMode),
+            geometry = geometry,
             scrollY = { contentScrollY() },
             selectionActive = selection.active,
             scrolling = when (activeGridMode) {
@@ -1661,9 +1652,7 @@ private fun SectionHeaderSlot(
     snapshot: List<MediaItem?>,
     pageCount: Int,
     listComplete: Boolean,
-    spanGrain: SectionGrain,
     today: java.time.LocalDate,
-    grain: SectionGrain,
     selection: ItemSelection,
     onSelectSection: (List<Long>) -> Unit,
     onSelectSpan: ((Int, Int, SectionGrain) -> Unit)?,
@@ -1678,14 +1667,14 @@ private fun SectionHeaderSlot(
     )
     val proven = ids.isNotEmpty()
     DateSectionHeader(
-        title = sectionTitleText(sectionTitle(bucket, grain, today)),
+        title = sectionTitleText(sectionTitle(bucket, span.grain, today)),
         selectionActive = selection.active,
         checked = proven && ids.all { it in selection.ids },
         onClick = {
             if (proven) {
                 onSelectSection(ids)
             } else {
-                onSelectSpan?.invoke(span.start, span.endExclusive, spanGrain)
+                onSelectSpan?.invoke(span.start, span.endExclusive, span.grain)
             }
         },
     )
@@ -1708,10 +1697,10 @@ private fun AlbumDateChrome(
     val threshold = with(density) { GridHeaderMotion.PILL_HIDE_DP.dp.toPx() }
     val todayText = stringResource(R.string.date_today)
     val yesterdayText = stringResource(R.string.date_yesterday)
-    val labels = remember(geometry.spans, grain, today, todayText, yesterdayText) {
+    val labels = remember(geometry.spans, today, todayText, yesterdayText) {
         geometry.spans.map { span ->
             val bucket = span.bucket ?: return@map null
-            sectionTitleLabel(sectionTitle(bucket, grain, today), todayText, yesterdayText)
+            sectionTitleLabel(sectionTitle(bucket, span.grain, today), todayText, yesterdayText)
         }
     }
     val pill by remember(geometry.headerTops, scrollY, selectionActive, threshold, labels) {
@@ -1743,8 +1732,9 @@ private fun AlbumDateChrome(
         val media = scrubMediaIndex(fraction, geometry.cellRects.size, scrubTimes.size)
         val time = scrubTimes.getOrNull(media)
         if (time != null) {
+            val activeGrain = geometry.spans.firstOrNull()?.grain ?: grain
             return sectionTitleLabel(
-                sectionTitle(timeBucket(time, grain, zone), grain, today),
+                sectionTitle(timeBucket(time, activeGrain, zone), activeGrain, today),
                 todayText,
                 yesterdayText,
             )

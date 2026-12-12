@@ -902,7 +902,7 @@ fun ViewerContent(
         activeClipFraction = p
         activeTargetCropW = if (exitTargetPose!!.cropWidth > 0f) exitTargetPose!!.cropWidth else screenWidthPx
         activeTargetCropH = if (exitTargetPose!!.cropHeight > 0f) exitTargetPose!!.cropHeight else screenHeightPx
-    } else if (enterProgress.value < 1f && enterRect != null && screenWidthPx > 0f && screenHeightPx > 0f) {
+    } else if (!dismissing && enterProgress.value < 1f && enterRect != null && screenWidthPx > 0f && screenHeightPx > 0f) {
         val p = enterProgress.value
         val startPose = thumbnailDismissPose(
             thumb = enterRect,
@@ -946,11 +946,16 @@ fun ViewerContent(
                 }
                 .trackPointerCount { pointerCount = it }
                 .filmstripGesture(
-                    enabled = atFit && !inPip && !isExiting && !isPredictiveActive && enterProgress.value == 1f,
+                    enabled = atFit && !inPip && !isExiting && !isPredictiveActive && enterProgress.value >= 0.85f,
                     screenHeightPx = screenHeightPx,
                     openInfo = onOpenInfo,
                     onPose = { dismissPose = it },
-                    onDragActive = { dismissing = it },
+                    onDragActive = { active ->
+                        dismissing = active
+                        if (active && enterProgress.value < 1f) {
+                            scope.launch { enterProgress.snapTo(1f) }
+                        }
+                    },
                     onClose = { finalPose -> performDismiss(finalPose) },
                 ),
         ) {
@@ -970,7 +975,7 @@ fun ViewerContent(
                 HorizontalPager(
                     state = pagerState,
                     pageSpacing = ViewerMotion.PAGE_GAP_DP.dp,
-                    userScrollEnabled = atFit && pointerCount < 2 && !dismissing && !isExiting && !isPredictiveActive && enterProgress.value == 1f,
+                    userScrollEnabled = atFit && pointerCount < 2 && !dismissing && !isExiting && !isPredictiveActive && enterProgress.value >= 0.85f,
                     flingBehavior = viewerPagerFlingBehavior(pagerState),
                     modifier = Modifier
                         .fillMaxSize()
