@@ -137,6 +137,21 @@ class BridgeController(
     private val _pcStatuses = MutableStateFlow<Map<String, PcLiveStatus>>(emptyMap())
     val pcStatuses: StateFlow<Map<String, PcLiveStatus>> = _pcStatuses.asStateFlow()
 
+    @Volatile
+    private var lastStatusRefreshMs: Long = 0L
+
+    /** True when bridge is enabled and at least one paired, non-revoked PC was seen online. */
+    val hasOnlinePc: StateFlow<Boolean> = combine(
+        bridgeEnabled,
+        pairedPcs,
+        pcStatuses,
+    ) { enabled, pcs, statuses ->
+        enabled && pcs.any { pc ->
+            val st = statuses[pc.bridgeId]
+            st?.online == true && !st.revoked
+        }
+    }.stateIn(scope, SharingStarted.Eagerly, false)
+
     init {
         scope.launch {
             pcRepository.revertUnverifiedEndpoints()
@@ -277,9 +292,18 @@ class BridgeController(
     }
 
     suspend fun refreshAllPcStatuses() {
+        lastStatusRefreshMs = System.currentTimeMillis()
         for (pc in pcRepository.list()) {
             refreshPcStatus(pc.bridgeId)
         }
+    }
+
+    /** Refreshes paired PC online status at most once per [maxAgeMs] when bridge is enabled. */
+    suspend fun refreshAllPcStatusesIfStale(maxAgeMs: Long = 15_000L) {
+        if (!bridgeEnabled.value || pairedPcs.value.isEmpty()) return
+        val now = System.currentTimeMillis()
+        if (now - lastStatusRefreshMs < maxAgeMs) return
+        refreshAllPcStatuses()
     }
 
     suspend fun setDefaultPc(bridgeId: String) {

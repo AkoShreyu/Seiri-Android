@@ -29,7 +29,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.outlined.FolderSpecial
 import androidx.compose.material.icons.outlined.Numbers
-import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -54,11 +53,9 @@ import com.akoshreyu.seiri.ui.R as UiR
 fun TagsSettingsScreen(
     tagDefaultSort: String,
     tagShowCounts: Boolean,
-    tagAutoCollapseCharacters: Boolean,
     tagGroupByCategory: Boolean,
     onTagDefaultSort: (String) -> Unit,
     onTagShowCounts: (Boolean) -> Unit,
-    onTagAutoCollapseCharacters: (Boolean) -> Unit,
     onTagGroupByCategory: (Boolean) -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
@@ -155,14 +152,6 @@ fun TagsSettingsScreen(
                         checked = tagGroupByCategory,
                         onCheckedChange = onTagGroupByCategory,
                         icon = Icons.Outlined.FolderSpecial,
-                    )
-                    SettingsDivider()
-                    SettingsSwitchItem(
-                        title = stringResource(R.string.settings_tags_auto_collapse_characters),
-                        summary = stringResource(R.string.settings_tags_auto_collapse_characters_detail),
-                        checked = tagAutoCollapseCharacters,
-                        onCheckedChange = onTagAutoCollapseCharacters,
-                        icon = Icons.Outlined.Person,
                     )
                 }
             }

@@ -55,9 +55,10 @@ class TagsViewModelTest {
     }
 
     @Test(timeout = 20_000)
-    fun seedsSortAndCollapseWhenTheCatalogIsAlreadyCached() = runBlocking {
+    fun seedsSortAndPersistsCollapsedCategories() = runBlocking {
         preferences.setTagDefaultSort("name")
-        preferences.setTagAutoCollapseCharacters(true)
+        preferences.setTagCategoryCollapsed(com.akoshreyu.seiri.tags.TagCategory.CHARACTER, true)
+        preferences.setTagCategoryCollapsed(com.akoshreyu.seiri.tags.TagCategory.FRANCHISE, true)
         repository.tagCatalog()
         assertTrue(repository.tagCatalogFlow.value != null)
         val viewModel = TagsViewModel(repository, preferences)
@@ -65,22 +66,29 @@ class TagsViewModelTest {
         val main = shadowOf(Looper.getMainLooper())
         val end = System.currentTimeMillis() + 5_000
         while (System.currentTimeMillis() < end &&
-            (viewModel.ui.value.sort != TagSort.Name || !viewModel.ui.value.charactersCollapsed)
+            (viewModel.ui.value.sort != TagSort.Name ||
+                com.akoshreyu.seiri.tags.TagCategory.CHARACTER !in viewModel.ui.value.collapsedCategories)
         ) {
             main.idleFor(50, TimeUnit.MILLISECONDS)
         }
         assertEquals(TagSort.Name, viewModel.ui.value.sort)
-        assertTrue(viewModel.ui.value.charactersCollapsed)
+        assertTrue(com.akoshreyu.seiri.tags.TagCategory.CHARACTER in viewModel.ui.value.collapsedCategories)
+        assertTrue(com.akoshreyu.seiri.tags.TagCategory.FRANCHISE in viewModel.ui.value.collapsedCategories)
         viewModel.toggleSort()
-        viewModel.toggleCharactersCollapsed()
+        viewModel.toggleCategoryCollapsed(com.akoshreyu.seiri.tags.TagCategory.CHARACTER)
+        viewModel.toggleCategoryCollapsed(com.akoshreyu.seiri.tags.TagCategory.RATING)
         val toggled = System.currentTimeMillis() + 2_000
         while (System.currentTimeMillis() < toggled &&
-            (viewModel.ui.value.sort != TagSort.Count || viewModel.ui.value.charactersCollapsed)
+            (viewModel.ui.value.sort != TagSort.Count ||
+                com.akoshreyu.seiri.tags.TagCategory.CHARACTER in viewModel.ui.value.collapsedCategories ||
+                com.akoshreyu.seiri.tags.TagCategory.RATING !in viewModel.ui.value.collapsedCategories)
         ) {
             main.idleFor(50, TimeUnit.MILLISECONDS)
         }
         assertEquals(TagSort.Count, viewModel.ui.value.sort)
-        assertFalse(viewModel.ui.value.charactersCollapsed)
+        assertFalse(com.akoshreyu.seiri.tags.TagCategory.CHARACTER in viewModel.ui.value.collapsedCategories)
+        assertTrue(com.akoshreyu.seiri.tags.TagCategory.RATING in viewModel.ui.value.collapsedCategories)
+        assertTrue(com.akoshreyu.seiri.tags.TagCategory.FRANCHISE in viewModel.ui.value.collapsedCategories)
         job.cancel()
     }
 }

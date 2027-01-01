@@ -156,7 +156,6 @@ fun SeiriNavHost(
     val showTagBadges by settingsViewModel.showTagCountBadges.collectAsStateWithLifecycle()
     val tagDefaultSort by settingsViewModel.tagDefaultSort.collectAsStateWithLifecycle()
     val tagShowCounts by settingsViewModel.tagShowCounts.collectAsStateWithLifecycle()
-    val tagAutoCollapseCharacters by settingsViewModel.tagAutoCollapseCharacters.collectAsStateWithLifecycle()
     val tagGroupByCategory by settingsViewModel.tagGroupByCategory.collectAsStateWithLifecycle()
     val searchSaveHistory by settingsViewModel.searchSaveHistory.collectAsStateWithLifecycle()
     val videoMuted by settingsViewModel.videoMuted.collectAsStateWithLifecycle()
@@ -168,6 +167,7 @@ fun SeiriNavHost(
     val viewerHideInfoFilename by settingsViewModel.viewerHideInfoFilename.collectAsStateWithLifecycle()
     val viewerInfoOrder by settingsViewModel.viewerInfoOrder.collectAsStateWithLifecycle()
     val viewerConfidenceStyle by settingsViewModel.viewerConfidenceStyle.collectAsStateWithLifecycle()
+    val viewerInfoCardPosition by settingsViewModel.viewerInfoCardPosition.collectAsStateWithLifecycle()
     val startTabPref by settingsViewModel.startTab.collectAsStateWithLifecycle()
     val animatedImageControls by settingsViewModel.animatedImageControlsEnabled.collectAsStateWithLifecycle()
     val observedStartTab by graph.preferences.startTab.collectAsStateWithLifecycle(initialValue = null)
@@ -481,11 +481,9 @@ fun SeiriNavHost(
                             TagsSettingsScreen(
                                 tagDefaultSort = tagDefaultSort,
                                 tagShowCounts = tagShowCounts,
-                                tagAutoCollapseCharacters = tagAutoCollapseCharacters,
                                 tagGroupByCategory = tagGroupByCategory,
                                 onTagDefaultSort = { settingsViewModel.setTagDefaultSort(it) },
                                 onTagShowCounts = { settingsViewModel.setTagShowCounts(it) },
-                                onTagAutoCollapseCharacters = { settingsViewModel.setTagAutoCollapseCharacters(it) },
                                 onTagGroupByCategory = { settingsViewModel.setTagGroupByCategory(it) },
                                 onBack = { navController.popBackStack() },
                             )
@@ -510,6 +508,7 @@ fun SeiriNavHost(
                                 viewerHideTitle = viewerHideTitle,
                                 viewerHideInfoFilename = viewerHideInfoFilename,
                                 viewerConfidenceStyle = viewerConfidenceStyle,
+                                viewerInfoCardPosition = viewerInfoCardPosition,
                                 viewerQuickActions = viewerQuickActions,
                                 viewerOverflowActions = viewerOverflowActions,
                                 viewerInfoOrder = viewerInfoOrder,
@@ -519,6 +518,7 @@ fun SeiriNavHost(
                                 onViewerHideTitle = { settingsViewModel.setViewerHideTitle(it) },
                                 onViewerHideInfoFilename = { settingsViewModel.setViewerHideInfoFilename(it) },
                                 onViewerConfidenceStyle = { settingsViewModel.setViewerConfidenceStyle(it) },
+                                onViewerInfoCardPosition = { settingsViewModel.setViewerInfoCardPosition(it) },
                                 onUpdateViewerQuickActions = { settingsViewModel.setViewerQuickActions(it) },
                                 onUpdateViewerOverflowActions = { settingsViewModel.setViewerOverflowActions(it) },
                                 onResetViewerActions = { settingsViewModel.resetViewerActions() },

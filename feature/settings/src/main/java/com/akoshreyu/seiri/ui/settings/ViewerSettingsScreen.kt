@@ -11,6 +11,7 @@
 
 package com.akoshreyu.seiri.ui.settings
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -39,6 +40,7 @@ import androidx.compose.material.icons.automirrored.outlined.DriveFileMove
 import androidx.compose.material.icons.automirrored.outlined.VolumeMute
 import androidx.compose.material.icons.outlined.AutoStories
 import androidx.compose.material.icons.outlined.Brush
+import androidx.compose.material.icons.outlined.Computer
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.DataObject
 import androidx.compose.material.icons.outlined.Delete
@@ -58,7 +60,6 @@ import androidx.compose.material.icons.outlined.SmartDisplay
 import androidx.compose.material.icons.outlined.Tag
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material.icons.outlined.Wallpaper
-import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -108,6 +109,7 @@ private fun actionLabel(key: String): String = when (key) {
     "rename" -> "Rename"
     "copy_json" -> "Copy JSON"
     "clear_tags" -> "Clear tags"
+    "tag_on_pc" -> "Tag with PC"
     else -> key.replaceFirstChar { it.uppercase() }
 }
 
@@ -123,6 +125,7 @@ private fun actionIcon(key: String): ImageVector = when (key) {
     "rename" -> Icons.Outlined.DriveFileRenameOutline
     "copy_json" -> Icons.Outlined.DataObject
     "clear_tags" -> Icons.Outlined.DeleteSweep
+    "tag_on_pc" -> Icons.Outlined.Computer
     else -> Icons.Outlined.Info
 }
 
@@ -158,6 +161,7 @@ fun ViewerSettingsScreen(
     viewerHideTitle: Boolean,
     viewerHideInfoFilename: Boolean,
     viewerConfidenceStyle: String = UserPreferences.CONFIDENCE_PERCENT,
+    viewerInfoCardPosition: String = UserPreferences.INFO_CARD_BOTTOM,
     viewerQuickActions: List<String>,
     viewerOverflowActions: List<String>,
     viewerInfoOrder: List<String>,
@@ -167,6 +171,7 @@ fun ViewerSettingsScreen(
     onViewerHideTitle: (Boolean) -> Unit,
     onViewerHideInfoFilename: (Boolean) -> Unit,
     onViewerConfidenceStyle: (String) -> Unit = {},
+    onViewerInfoCardPosition: (String) -> Unit = {},
     onUpdateViewerQuickActions: (List<String>) -> Unit,
     onUpdateViewerOverflowActions: (List<String>) -> Unit,
     onResetViewerActions: () -> Unit,
@@ -287,6 +292,47 @@ fun ViewerSettingsScreen(
                             ConfidencePreviewChip(label = "2girls", score = 0.81, style = viewerConfidenceStyle)
                             ConfidencePreviewChip(label = "blush", score = 0.43, style = viewerConfidenceStyle)
                             ConfidencePreviewChip(label = "custom tag", score = null, style = viewerConfidenceStyle)
+                        }
+                    }
+                }
+            }
+
+            // File Details Card Position
+            item {
+                Text(
+                    text = "FILE DETAILS CARD POSITION",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.primary,
+                    letterSpacing = 0.5.sp,
+                    modifier = Modifier.padding(start = 24.dp, top = 20.dp, bottom = 6.dp),
+                )
+            }
+
+            item {
+                SettingsCardGroup {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.settings_viewer_details_position_desc),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            FilterChip(
+                                selected = viewerInfoCardPosition == UserPreferences.INFO_CARD_BOTTOM,
+                                onClick = { onViewerInfoCardPosition(UserPreferences.INFO_CARD_BOTTOM) },
+                                label = { Text(stringResource(R.string.settings_viewer_details_bottom)) },
+                            )
+                            FilterChip(
+                                selected = viewerInfoCardPosition == UserPreferences.INFO_CARD_TOP,
+                                onClick = { onViewerInfoCardPosition(UserPreferences.INFO_CARD_TOP) },
+                                label = { Text(stringResource(R.string.settings_viewer_details_top)) },
+                            )
                         }
                     }
                 }
@@ -664,9 +710,9 @@ private fun ConfidencePreviewChip(
     style: String,
 ) {
     Surface(
-        shape = AssistChipDefaults.shape,
-        color = MaterialTheme.colorScheme.surface,
-        border = AssistChipDefaults.assistChipBorder(enabled = true),
+        shape = CircleShape,
+        color = androidx.compose.ui.graphics.Color(0xFF15344B),
+        border = BorderStroke(1.dp, androidx.compose.ui.graphics.Color(0xFF3E89C2)),
         modifier = Modifier.defaultMinSize(minHeight = 32.dp),
     ) {
         Column(modifier = Modifier.width(IntrinsicSize.Max)) {
@@ -678,19 +724,19 @@ private fun ConfidencePreviewChip(
                 Text(
                     text = label,
                     style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onSurface,
+                    color = androidx.compose.ui.graphics.Color(0xFFD6EEFF),
                 )
                 if (score != null && style == UserPreferences.CONFIDENCE_PERCENT) {
                     Text(
                         text = "${(score * 100).toInt()}%",
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = androidx.compose.ui.graphics.Color(0xFFD6EEFF).copy(alpha = 0.78f),
                     )
                 } else if (score != null && style == UserPreferences.CONFIDENCE_DECIMAL) {
                     Text(
                         text = String.format(java.util.Locale.US, "%.2f", score),
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = androidx.compose.ui.graphics.Color(0xFFD6EEFF).copy(alpha = 0.78f),
                     )
                 }
             }
@@ -699,7 +745,7 @@ private fun ConfidencePreviewChip(
                     modifier = Modifier
                         .fillMaxWidth(score.toFloat().coerceIn(0f, 1f))
                         .height(2.5.dp)
-                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.7f)),
+                        .background(androidx.compose.ui.graphics.Color(0xFF3E89C2)),
                 )
             }
         }

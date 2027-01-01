@@ -91,4 +91,18 @@
     <string name="add_franchise_tags_title">Add franchises</string>
     <string name="add_character_tags_title">Add characters</string>
     <string name="add_meta_tags_title">Add meta tags</string>
+    <string name="tag_sheet_header">Tags (%1$d)</string>
+    <string name="tag_sort_alpha">Sort A–Z</string>
+    <string name="tag_sort_confidence">Sort by confidence</string>
+    <string name="tag_toggle_confidence">Toggle confidence scores</string>
+    <string name="tag_reset">Reset</string>
+    <string name="tag_edit_mode">Edit tags</string>
+    <string name="tag_discard_title">Discard unsaved changes?</string>
+    <string name="tag_discard_body">You have unsaved tag or caption edits. Discard them?</string>
+    <string name="tag_discard">Discard</string>
+    <string name="tag_keep_editing">Keep editing</string>
+    <string name="tag_expand_details">Expand file details</string>
+    <string name="tag_collapse_details">Collapse file details</string>
+    <string name="tag_with_pc">Tag with PC</string>
+    <string name="tag_last_tagged_inline">last tagged: %1$s</string>
 </resources>

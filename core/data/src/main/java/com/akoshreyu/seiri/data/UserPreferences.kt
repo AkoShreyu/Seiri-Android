@@ -90,8 +90,9 @@ class UserPreferences private constructor(
         dataStore.data.map { it[TAG_SHOW_COUNTS] ?: true }.distinctUntilChanged()
     }
 
-    val tagAutoCollapseCharacters: Flow<Boolean> by lazy {
-        dataStore.data.map { it[TAG_AUTO_COLLAPSE_CHARACTERS] ?: false }.distinctUntilChanged()
+    /** Persisted set of collapsed category keys in the Tags tab. */
+    val tagCollapsedCategories: Flow<Set<String>> by lazy {
+        dataStore.data.map { it[TAG_COLLAPSED_CATEGORIES].orEmpty() }.distinctUntilChanged()
     }
 
     val tagGroupByCategory: Flow<Boolean> by lazy {
@@ -159,7 +160,9 @@ class UserPreferences private constructor(
             } else {
                 runCatching { json.decodeFromString(listSerializer, raw) }.getOrDefault(DEFAULT_VIEWER_OVERFLOW_ACTIONS)
             }
-            if (prefs[VIEWER_JSON_ACTIONS_ADDED] == true) {
+            val jsonAdded = prefs[VIEWER_JSON_ACTIONS_ADDED] == true
+            val tagPcAdded = prefs[VIEWER_TAG_PC_ACTION_ADDED] == true
+            if (jsonAdded && tagPcAdded) {
                 base
             } else {
                 val quickRaw = prefs[VIEWER_ACTIONS]
@@ -168,7 +171,11 @@ class UserPreferences private constructor(
                 } else {
                     runCatching { json.decodeFromString(listSerializer, quickRaw) }.getOrDefault(DEFAULT_VIEWER_QUICK_ACTIONS)
                 }
-                val missing = NEW_VIEWER_JSON_ACTIONS.filter { it !in quick && it !in base }
+                val toAdd = buildList {
+                    if (!jsonAdded) addAll(NEW_VIEWER_JSON_ACTIONS)
+                    if (!tagPcAdded) add(ACTION_TAG_ON_PC)
+                }
+                val missing = toAdd.filter { it !in quick && it !in base }
                 if (missing.isEmpty()) base else base + missing
             }
         }.distinctUntilChanged()
@@ -192,6 +199,27 @@ class UserPreferences private constructor(
     val viewerConfidenceStyle: Flow<String> by lazy {
         dataStore.data.map { prefs ->
             normalizeConfidenceStyle(prefs[VIEWER_CONFIDENCE_STYLE])
+        }.distinctUntilChanged()
+    }
+
+    /** Whether confidence scores are shown in the viewer drawer (`true` by default). */
+    val viewerConfidenceVisible: Flow<Boolean> by lazy {
+        dataStore.data.map { prefs ->
+            prefs[VIEWER_CONFIDENCE_VISIBLE] ?: true
+        }.distinctUntilChanged()
+    }
+
+    /** Drawer tag sort mode: [TAG_SORT_ALPHA] (default) or [TAG_SORT_CONFIDENCE]. */
+    val viewerTagSort: Flow<String> by lazy {
+        dataStore.data.map { prefs ->
+            if (prefs[VIEWER_TAG_SORT] == TAG_SORT_CONFIDENCE) TAG_SORT_CONFIDENCE else TAG_SORT_ALPHA
+        }.distinctUntilChanged()
+    }
+
+    /** Collapsible details card position in the viewer drawer: [INFO_CARD_BOTTOM] (default) or [INFO_CARD_TOP]. */
+    val viewerInfoCardPosition: Flow<String> by lazy {
+        dataStore.data.map { prefs ->
+            if (prefs[VIEWER_INFO_CARD_POSITION] == INFO_CARD_TOP) INFO_CARD_TOP else INFO_CARD_BOTTOM
         }.distinctUntilChanged()
     }
 
@@ -395,9 +423,11 @@ class UserPreferences private constructor(
         }
     }
 
-    suspend fun setTagAutoCollapseCharacters(collapse: Boolean) {
+    suspend fun setTagCategoryCollapsed(category: String, collapsed: Boolean) {
         dataStore.edit { prefs ->
-            if (!collapse) prefs.remove(TAG_AUTO_COLLAPSE_CHARACTERS) else prefs[TAG_AUTO_COLLAPSE_CHARACTERS] = true
+            val current = prefs[TAG_COLLAPSED_CATEGORIES].orEmpty().toMutableSet()
+            if (collapsed) current += category else current -= category
+            if (current.isEmpty()) prefs.remove(TAG_COLLAPSED_CATEGORIES) else prefs[TAG_COLLAPSED_CATEGORIES] = current
         }
     }
 
@@ -501,6 +531,7 @@ class UserPreferences private constructor(
         dataStore.edit { prefs ->
             prefs[VIEWER_ACTIONS] = json.encodeToString(listSerializer, actions)
             prefs[VIEWER_JSON_ACTIONS_ADDED] = true
+            prefs[VIEWER_TAG_PC_ACTION_ADDED] = true
         }
     }
 
@@ -508,6 +539,7 @@ class UserPreferences private constructor(
         dataStore.edit { prefs ->
             prefs[VIEWER_OVERFLOW_ACTIONS] = json.encodeToString(listSerializer, actions)
             prefs[VIEWER_JSON_ACTIONS_ADDED] = true
+            prefs[VIEWER_TAG_PC_ACTION_ADDED] = true
         }
     }
 
@@ -528,6 +560,7 @@ class UserPreferences private constructor(
             prefs.remove(VIEWER_ACTIONS)
             prefs.remove(VIEWER_OVERFLOW_ACTIONS)
             prefs[VIEWER_JSON_ACTIONS_ADDED] = true
+            prefs[VIEWER_TAG_PC_ACTION_ADDED] = true
         }
     }
 
@@ -551,6 +584,24 @@ class UserPreferences private constructor(
             } else {
                 prefs[VIEWER_CONFIDENCE_STYLE] = normalized
             }
+        }
+    }
+
+    suspend fun setViewerConfidenceVisible(visible: Boolean) {
+        dataStore.edit { prefs ->
+            if (visible) prefs.remove(VIEWER_CONFIDENCE_VISIBLE) else prefs[VIEWER_CONFIDENCE_VISIBLE] = false
+        }
+    }
+
+    suspend fun setViewerTagSort(sort: String) {
+        dataStore.edit { prefs ->
+            if (sort == TAG_SORT_CONFIDENCE) prefs[VIEWER_TAG_SORT] = TAG_SORT_CONFIDENCE else prefs.remove(VIEWER_TAG_SORT)
+        }
+    }
+
+    suspend fun setViewerInfoCardPosition(position: String) {
+        dataStore.edit { prefs ->
+            if (position == INFO_CARD_TOP) prefs[VIEWER_INFO_CARD_POSITION] = INFO_CARD_TOP else prefs.remove(VIEWER_INFO_CARD_POSITION)
         }
     }
 
@@ -770,16 +821,23 @@ class UserPreferences private constructor(
         const val START_TAB_TAGS = "tags"
 
         const val MAX_VIEWER_QUICK_ACTIONS = 5
+        const val ACTION_TAG_ON_PC = "tag_on_pc"
         private val NEW_VIEWER_JSON_ACTIONS = listOf("copy_json", "clear_tags")
-        val ALL_VIEWER_ACTIONS = listOf("share", "favorite", "delete", "copy", "move", "edit", "set_as", "info", "rename", "copy_json", "clear_tags")
+        val ALL_VIEWER_ACTIONS = listOf("share", "favorite", "delete", "copy", "move", "edit", "set_as", "info", "rename", "copy_json", "clear_tags", ACTION_TAG_ON_PC)
         val DEFAULT_VIEWER_QUICK_ACTIONS = listOf("share", "favorite", "delete", "copy")
-        val DEFAULT_VIEWER_OVERFLOW_ACTIONS = listOf("move", "edit", "set_as", "info", "rename", "copy_json", "clear_tags")
+        val DEFAULT_VIEWER_OVERFLOW_ACTIONS = listOf("move", "edit", "set_as", "info", "rename", "copy_json", "clear_tags", ACTION_TAG_ON_PC)
         val DEFAULT_VIEWER_INFO_ORDER = listOf("info", "rating", "artist", "franchise", "characters", "meta", "general", "details")
 
         const val CONFIDENCE_PERCENT = "percent"
         const val CONFIDENCE_DECIMAL = "decimal"
         const val CONFIDENCE_BAR = "bar"
         const val CONFIDENCE_HIDDEN = "hidden"
+
+        const val TAG_SORT_ALPHA = "alpha"
+        const val TAG_SORT_CONFIDENCE = "confidence"
+
+        const val INFO_CARD_BOTTOM = "bottom"
+        const val INFO_CARD_TOP = "top"
 
         private fun normalizeConfidenceStyle(raw: String?): String = when (raw) {
             CONFIDENCE_DECIMAL, CONFIDENCE_BAR, CONFIDENCE_HIDDEN -> raw
@@ -798,7 +856,7 @@ class UserPreferences private constructor(
         private val ALBUM_GROUPING = stringPreferencesKey("album_grouping")
         private val TAG_DEFAULT_SORT = stringPreferencesKey("tag_default_sort")
         private val TAG_SHOW_COUNTS = booleanPreferencesKey("tag_show_counts")
-        private val TAG_AUTO_COLLAPSE_CHARACTERS = booleanPreferencesKey("tag_auto_collapse_characters")
+        private val TAG_COLLAPSED_CATEGORIES = stringSetPreferencesKey("tag_collapsed_categories")
         private val TAG_GROUP_BY_CATEGORY = booleanPreferencesKey("tag_group_by_category")
         private val SEARCH_SAVE_HISTORY = booleanPreferencesKey("search_save_history")
         private val SEARCH_HISTORY = stringPreferencesKey("search_history")
@@ -810,10 +868,14 @@ class UserPreferences private constructor(
         private val VIEWER_ACTIONS = stringPreferencesKey("viewer_quick_actions")
         private val VIEWER_OVERFLOW_ACTIONS = stringPreferencesKey("viewer_overflow_actions")
         private val VIEWER_JSON_ACTIONS_ADDED = booleanPreferencesKey("viewer_json_actions_added")
+        private val VIEWER_TAG_PC_ACTION_ADDED = booleanPreferencesKey("viewer_tag_pc_action_added")
         private val VIEWER_HIDE_TITLE = booleanPreferencesKey("viewer_hide_title")
         private val VIEWER_HIDE_INFO_FILENAME = booleanPreferencesKey("viewer_hide_info_filename")
         private val VIEWER_INFO_ORDER = stringPreferencesKey("viewer_info_order")
         private val VIEWER_CONFIDENCE_STYLE = stringPreferencesKey("viewer_confidence_style")
+        private val VIEWER_CONFIDENCE_VISIBLE = booleanPreferencesKey("viewer_confidence_visible")
+        private val VIEWER_TAG_SORT = stringPreferencesKey("viewer_tag_sort")
+        private val VIEWER_INFO_CARD_POSITION = stringPreferencesKey("viewer_info_card_position")
         private val VIEWER_ANIMATED_CONTROLS = booleanPreferencesKey("viewer_animated_controls")
         private val START_TAB = stringPreferencesKey("start_tab")
         private val HIDDEN_SHORTCUTS = stringSetPreferencesKey("hidden_shortcuts")

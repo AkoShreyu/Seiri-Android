@@ -137,7 +137,7 @@ fun TagsScreen(
         onSetPolarity = viewModel::setPolarity,
         onRemoveSelection = viewModel::removeSelection,
         onClear = viewModel::clearSelection,
-        onToggleCharactersCollapsed = viewModel::toggleCharactersCollapsed,
+        onToggleCategoryCollapsed = viewModel::toggleCategoryCollapsed,
         onOpen = { key ->
             val query = viewModel.queryFor(key)
             if (query.isNotEmpty()) onOpenSearch(query)
@@ -165,7 +165,7 @@ internal fun TagsContent(
     onSetPolarity: (TagKey, ChipPolarity) -> Unit,
     onRemoveSelection: (TagKey) -> Unit,
     onClear: () -> Unit,
-    onToggleCharactersCollapsed: () -> Unit,
+    onToggleCategoryCollapsed: (String) -> Unit,
     onOpen: (TagKey) -> Unit,
     onSearchSelection: () -> Unit,
     modifier: Modifier = Modifier,
@@ -234,10 +234,10 @@ internal fun TagsContent(
                     generalTiles = state.generalTiles,
                     selected = state.selected,
                     selecting = selecting,
-                    charactersCollapsed = state.charactersCollapsed,
+                    collapsedCategories = state.collapsedCategories,
                     showCounts = state.showCounts,
                     groupByCategory = state.groupByCategory,
-                    onToggleCharactersCollapsed = onToggleCharactersCollapsed,
+                    onToggleCategoryCollapsed = onToggleCategoryCollapsed,
                     onCycle = onCycle,
                     onOpen = onOpen,
                     bottomContentPadding = bottomContentPadding,
@@ -515,6 +515,13 @@ private fun CategoryHeader(
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .then(
+                if (collapsible) {
+                    Modifier.clickable(onClick = onToggleCollapse)
+                } else {
+                    Modifier
+                },
+            )
             .padding(top = 12.dp, bottom = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
@@ -553,10 +560,10 @@ private fun TagGrid(
     generalTiles: List<TagTile>,
     selected: Map<TagKey, ChipPolarity>,
     selecting: Boolean,
-    charactersCollapsed: Boolean,
+    collapsedCategories: Set<String>,
     showCounts: Boolean,
     groupByCategory: Boolean,
-    onToggleCharactersCollapsed: () -> Unit,
+    onToggleCategoryCollapsed: (String) -> Unit,
     onCycle: (TagKey) -> Unit,
     onOpen: (TagKey) -> Unit,
     bottomContentPadding: Dp,
@@ -616,85 +623,113 @@ private fun TagGrid(
         } else {
             // 1. Rating Category
             if (ratingTags.isNotEmpty()) {
+                val collapsed = TagCategory.RATING in collapsedCategories
                 item(span = { GridItemSpan(maxLineSpan) }, key = "header_rating") {
-                    CategoryHeader(title = "RATING", count = ratingTags.size)
-                }
-                items(
-                    count = ratingTags.size,
-                    key = { ratingTags[it].key.let { k -> "${k.category}:${k.name}" } },
-                    contentType = { "chip" },
-                ) { index ->
-                    val tag = ratingTags[index]
-                    TagChipItem(
-                        tag = tag,
-                        polarity = selected[tag.key],
-                        showCount = showCounts,
-                        onClick = {
-                            if (selecting) onCycle(tag.key) else onOpen(tag.key)
-                        },
-                        onLongClick = { onCycle(tag.key) },
+                    CategoryHeader(
+                        title = "RATING",
+                        count = ratingTags.size,
+                        collapsible = true,
+                        collapsed = collapsed,
+                        onToggleCollapse = { onToggleCategoryCollapsed(TagCategory.RATING) },
                     )
+                }
+                if (!collapsed) {
+                    items(
+                        count = ratingTags.size,
+                        key = { ratingTags[it].key.let { k -> "${k.category}:${k.name}" } },
+                        contentType = { "chip" },
+                    ) { index ->
+                        val tag = ratingTags[index]
+                        TagChipItem(
+                            tag = tag,
+                            polarity = selected[tag.key],
+                            showCount = showCounts,
+                            onClick = {
+                                if (selecting) onCycle(tag.key) else onOpen(tag.key)
+                            },
+                            onLongClick = { onCycle(tag.key) },
+                        )
+                    }
                 }
             }
 
             // 2. Artist Category
             if (artistTags.isNotEmpty()) {
+                val collapsed = TagCategory.ARTIST in collapsedCategories
                 item(span = { GridItemSpan(maxLineSpan) }, key = "header_artist") {
-                    CategoryHeader(title = "ARTISTS", count = artistTags.size)
-                }
-                items(
-                    count = artistTags.size,
-                    key = { artistTags[it].key.let { k -> "${k.category}:${k.name}" } },
-                    contentType = { "chip" },
-                ) { index ->
-                    val tag = artistTags[index]
-                    TagChipItem(
-                        tag = tag,
-                        polarity = selected[tag.key],
-                        showCount = showCounts,
-                        onClick = {
-                            if (selecting) onCycle(tag.key) else onOpen(tag.key)
-                        },
-                        onLongClick = { onCycle(tag.key) },
+                    CategoryHeader(
+                        title = "ARTISTS",
+                        count = artistTags.size,
+                        collapsible = true,
+                        collapsed = collapsed,
+                        onToggleCollapse = { onToggleCategoryCollapsed(TagCategory.ARTIST) },
                     )
+                }
+                if (!collapsed) {
+                    items(
+                        count = artistTags.size,
+                        key = { artistTags[it].key.let { k -> "${k.category}:${k.name}" } },
+                        contentType = { "chip" },
+                    ) { index ->
+                        val tag = artistTags[index]
+                        TagChipItem(
+                            tag = tag,
+                            polarity = selected[tag.key],
+                            showCount = showCounts,
+                            onClick = {
+                                if (selecting) onCycle(tag.key) else onOpen(tag.key)
+                            },
+                            onLongClick = { onCycle(tag.key) },
+                        )
+                    }
                 }
             }
 
             // 3. Franchise Category
             if (franchiseTags.isNotEmpty()) {
+                val collapsed = TagCategory.FRANCHISE in collapsedCategories
                 item(span = { GridItemSpan(maxLineSpan) }, key = "header_franchise") {
-                    CategoryHeader(title = "FRANCHISE", count = franchiseTags.size)
-                }
-                items(
-                    count = franchiseTags.size,
-                    key = { franchiseTags[it].key.let { k -> "${k.category}:${k.name}" } },
-                    contentType = { "chip" },
-                ) { index ->
-                    val tag = franchiseTags[index]
-                    TagChipItem(
-                        tag = tag,
-                        polarity = selected[tag.key],
-                        showCount = showCounts,
-                        onClick = {
-                            if (selecting) onCycle(tag.key) else onOpen(tag.key)
-                        },
-                        onLongClick = { onCycle(tag.key) },
+                    CategoryHeader(
+                        title = "FRANCHISE",
+                        count = franchiseTags.size,
+                        collapsible = true,
+                        collapsed = collapsed,
+                        onToggleCollapse = { onToggleCategoryCollapsed(TagCategory.FRANCHISE) },
                     )
+                }
+                if (!collapsed) {
+                    items(
+                        count = franchiseTags.size,
+                        key = { franchiseTags[it].key.let { k -> "${k.category}:${k.name}" } },
+                        contentType = { "chip" },
+                    ) { index ->
+                        val tag = franchiseTags[index]
+                        TagChipItem(
+                            tag = tag,
+                            polarity = selected[tag.key],
+                            showCount = showCounts,
+                            onClick = {
+                                if (selecting) onCycle(tag.key) else onOpen(tag.key)
+                            },
+                            onLongClick = { onCycle(tag.key) },
+                        )
+                    }
                 }
             }
 
-            // 4. Characters Category (Collapsible)
+            // 4. Characters Category
             if (characterTags.isNotEmpty()) {
+                val collapsed = TagCategory.CHARACTER in collapsedCategories
                 item(span = { GridItemSpan(maxLineSpan) }, key = "header_characters") {
                     CategoryHeader(
                         title = "CHARACTERS",
                         count = characterTags.size,
                         collapsible = true,
-                        collapsed = charactersCollapsed,
-                        onToggleCollapse = onToggleCharactersCollapsed,
+                        collapsed = collapsed,
+                        onToggleCollapse = { onToggleCategoryCollapsed(TagCategory.CHARACTER) },
                     )
                 }
-                if (!charactersCollapsed) {
+                if (!collapsed) {
                     items(
                         count = characterTags.size,
                         key = { characterTags[it].key.let { k -> "${k.category}:${k.name}" } },
@@ -716,47 +751,65 @@ private fun TagGrid(
 
             // 5. Meta Category
             if (metaTags.isNotEmpty()) {
+                val collapsed = TagCategory.META in collapsedCategories
                 item(span = { GridItemSpan(maxLineSpan) }, key = "header_meta") {
-                    CategoryHeader(title = "META", count = metaTags.size)
-                }
-                items(
-                    count = metaTags.size,
-                    key = { metaTags[it].key.let { k -> "${k.category}:${k.name}" } },
-                    contentType = { "chip" },
-                ) { index ->
-                    val tag = metaTags[index]
-                    TagChipItem(
-                        tag = tag,
-                        polarity = selected[tag.key],
-                        showCount = showCounts,
-                        onClick = {
-                            if (selecting) onCycle(tag.key) else onOpen(tag.key)
-                        },
-                        onLongClick = { onCycle(tag.key) },
+                    CategoryHeader(
+                        title = "META",
+                        count = metaTags.size,
+                        collapsible = true,
+                        collapsed = collapsed,
+                        onToggleCollapse = { onToggleCategoryCollapsed(TagCategory.META) },
                     )
+                }
+                if (!collapsed) {
+                    items(
+                        count = metaTags.size,
+                        key = { metaTags[it].key.let { k -> "${k.category}:${k.name}" } },
+                        contentType = { "chip" },
+                    ) { index ->
+                        val tag = metaTags[index]
+                        TagChipItem(
+                            tag = tag,
+                            polarity = selected[tag.key],
+                            showCount = showCounts,
+                            onClick = {
+                                if (selecting) onCycle(tag.key) else onOpen(tag.key)
+                            },
+                            onLongClick = { onCycle(tag.key) },
+                        )
+                    }
                 }
             }
 
             // 6. General Tags Category
             if (generalTags.isNotEmpty()) {
+                val collapsed = TagCategory.GENERAL in collapsedCategories
                 item(span = { GridItemSpan(maxLineSpan) }, key = "header_general") {
-                    CategoryHeader(title = "TAGS", count = generalTags.size)
-                }
-                items(
-                    count = generalTags.size,
-                    key = { generalTags[it].key.let { k -> "${k.category}:${k.name}" } },
-                    contentType = { "chip" },
-                ) { index ->
-                    val tag = generalTags[index]
-                    TagChipItem(
-                        tag = tag,
-                        polarity = selected[tag.key],
-                        showCount = showCounts,
-                        onClick = {
-                            if (selecting) onCycle(tag.key) else onOpen(tag.key)
-                        },
-                        onLongClick = { onCycle(tag.key) },
+                    CategoryHeader(
+                        title = "TAGS",
+                        count = generalTags.size,
+                        collapsible = true,
+                        collapsed = collapsed,
+                        onToggleCollapse = { onToggleCategoryCollapsed(TagCategory.GENERAL) },
                     )
+                }
+                if (!collapsed) {
+                    items(
+                        count = generalTags.size,
+                        key = { generalTags[it].key.let { k -> "${k.category}:${k.name}" } },
+                        contentType = { "chip" },
+                    ) { index ->
+                        val tag = generalTags[index]
+                        TagChipItem(
+                            tag = tag,
+                            polarity = selected[tag.key],
+                            showCount = showCounts,
+                            onClick = {
+                                if (selecting) onCycle(tag.key) else onOpen(tag.key)
+                            },
+                            onLongClick = { onCycle(tag.key) },
+                        )
+                    }
                 }
             }
         }

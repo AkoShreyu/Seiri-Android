@@ -58,14 +58,14 @@ data class TagsUiState(
     val generalTiles: List<TagTile> = emptyList(),
     val selected: Map<TagKey, ChipPolarity> = emptyMap(),
     val selectedLabels: Map<TagKey, String> = emptyMap(),
-    val charactersCollapsed: Boolean = false,
+    val collapsedCategories: Set<String> = emptySet(),
     val showCounts: Boolean = true,
     val groupByCategory: Boolean = true,
 )
 
 private data class TagDisplayConfig(
     val sort: TagSort,
-    val charactersCollapsed: Boolean,
+    val collapsedCategories: Set<String>,
     val showCounts: Boolean,
     val groupByCategory: Boolean,
 )
@@ -78,7 +78,7 @@ class TagsViewModel(
     private val query = MutableStateFlow("")
     private val sort = MutableStateFlow(TagSort.Count)
     private val selected = MutableStateFlow<Map<TagKey, ChipPolarity>>(emptyMap())
-    private val charactersCollapsed = MutableStateFlow(false)
+    private val collapsedCategories = MutableStateFlow<Set<String>>(emptySet())
     private val showCounts = MutableStateFlow(true)
     private val groupByCategory = MutableStateFlow(true)
     private val loading = MutableStateFlow(repository.tagCatalogFlow.value == null)
@@ -91,7 +91,7 @@ class TagsViewModel(
         }
     }
 
-    private val displayConfig = combine(sort, charactersCollapsed, showCounts, groupByCategory) { s, c, sc, g ->
+    private val displayConfig = combine(sort, collapsedCategories, showCounts, groupByCategory) { s, c, sc, g ->
         TagDisplayConfig(s, c, sc, g)
     }
 
@@ -141,7 +141,7 @@ class TagsViewModel(
             generalTiles = general,
             selected = chosen,
             selectedLabels = chosenLabels,
-            charactersCollapsed = config.charactersCollapsed,
+            collapsedCategories = config.collapsedCategories,
             showCounts = config.showCounts,
             groupByCategory = config.groupByCategory,
         )
@@ -167,7 +167,7 @@ class TagsViewModel(
                 preferences.tagShowCounts.collect { showCounts.value = it }
             }
             viewModelScope.launch {
-                charactersCollapsed.value = preferences.tagAutoCollapseCharacters.first()
+                preferences.tagCollapsedCategories.collect { collapsedCategories.value = it }
             }
             viewModelScope.launch {
                 preferences.tagGroupByCategory.collect { groupByCategory.value = it }
@@ -194,8 +194,15 @@ class TagsViewModel(
         sort.value = if (sort.value == TagSort.Count) TagSort.Name else TagSort.Count
     }
 
-    fun toggleCharactersCollapsed() {
-        charactersCollapsed.value = !charactersCollapsed.value
+    fun toggleCategoryCollapsed(category: String) {
+        val current = collapsedCategories.value
+        val nextCollapsed = category !in current
+        collapsedCategories.value = if (nextCollapsed) current + category else current - category
+        if (preferences != null) {
+            viewModelScope.launch {
+                preferences.setTagCategoryCollapsed(category, nextCollapsed)
+            }
+        }
     }
 
     /** Cycles polarity: Unselected -> Include (AND) -> Exclude (NOT) -> AnyOf (OR) -> Unselected. */

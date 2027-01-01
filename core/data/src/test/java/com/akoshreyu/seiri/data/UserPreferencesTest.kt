@@ -215,7 +215,7 @@ class UserPreferencesTest {
                     """["move","edit","set_as","info","rename"]"""
             }
             assertEquals(
-                listOf("move", "edit", "set_as", "info", "rename", "copy_json", "clear_tags"),
+                listOf("move", "edit", "set_as", "info", "rename", "copy_json", "clear_tags", "tag_on_pc"),
                 legacyPrefs.viewerOverflowActions.first(),
             )
             // Once user explicitly edits overflow actions, removed actions stay removed.
@@ -245,17 +245,36 @@ class UserPreferencesTest {
             preferences.setViewerConfidenceStyle("unknown")
             assertEquals(UserPreferences.CONFIDENCE_PERCENT, preferences.viewerConfidenceStyle.first())
 
+            assertEquals(true, preferences.viewerConfidenceVisible.first())
+            preferences.setViewerConfidenceVisible(false)
+            assertEquals(false, preferences.viewerConfidenceVisible.first())
+            preferences.setViewerConfidenceVisible(true)
+            assertEquals(true, preferences.viewerConfidenceVisible.first())
+
+            assertEquals(UserPreferences.TAG_SORT_ALPHA, preferences.viewerTagSort.first())
+            preferences.setViewerTagSort(UserPreferences.TAG_SORT_CONFIDENCE)
+            assertEquals(UserPreferences.TAG_SORT_CONFIDENCE, preferences.viewerTagSort.first())
+            preferences.setViewerTagSort(UserPreferences.TAG_SORT_ALPHA)
+            assertEquals(UserPreferences.TAG_SORT_ALPHA, preferences.viewerTagSort.first())
+
+            assertEquals(UserPreferences.INFO_CARD_BOTTOM, preferences.viewerInfoCardPosition.first())
+            preferences.setViewerInfoCardPosition(UserPreferences.INFO_CARD_TOP)
+            assertEquals(UserPreferences.INFO_CARD_TOP, preferences.viewerInfoCardPosition.first())
+            preferences.setViewerInfoCardPosition(UserPreferences.INFO_CARD_BOTTOM)
+            assertEquals(UserPreferences.INFO_CARD_BOTTOM, preferences.viewerInfoCardPosition.first())
+
             assertEquals(false, preferences.viewerHideInfoFilename.first())
             preferences.setViewerHideInfoFilename(true)
             assertEquals(true, preferences.viewerHideInfoFilename.first())
             preferences.setViewerHideInfoFilename(false)
             assertEquals(false, preferences.viewerHideInfoFilename.first())
 
-            assertEquals(false, preferences.tagAutoCollapseCharacters.first())
-            preferences.setTagAutoCollapseCharacters(true)
-            assertEquals(true, preferences.tagAutoCollapseCharacters.first())
-            preferences.setTagAutoCollapseCharacters(false)
-            assertEquals(false, preferences.tagAutoCollapseCharacters.first())
+            assertEquals(emptySet<String>(), preferences.tagCollapsedCategories.first())
+            preferences.setTagCategoryCollapsed("character", true)
+            preferences.setTagCategoryCollapsed("rating", true)
+            assertEquals(setOf("character", "rating"), preferences.tagCollapsedCategories.first())
+            preferences.setTagCategoryCollapsed("character", false)
+            assertEquals(setOf("rating"), preferences.tagCollapsedCategories.first())
 
             assertEquals(true, preferences.tagGroupByCategory.first())
             preferences.setTagGroupByCategory(false)

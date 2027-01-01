@@ -84,9 +84,6 @@ class SettingsViewModel(private val preferences: UserPreferences) : ViewModel() 
     val tagShowCounts: StateFlow<Boolean> = preferences.tagShowCounts
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), true)
 
-    val tagAutoCollapseCharacters: StateFlow<Boolean> = preferences.tagAutoCollapseCharacters
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
-
     val tagGroupByCategory: StateFlow<Boolean> = preferences.tagGroupByCategory
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), true)
 
@@ -119,6 +116,9 @@ class SettingsViewModel(private val preferences: UserPreferences) : ViewModel() 
 
     val viewerConfidenceStyle: StateFlow<String> = preferences.viewerConfidenceStyle
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), UserPreferences.CONFIDENCE_PERCENT)
+
+    val viewerInfoCardPosition: StateFlow<String> = preferences.viewerInfoCardPosition
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), UserPreferences.INFO_CARD_BOTTOM)
 
     val zoomedInLayout: StateFlow<String> = preferences.zoomedInLayout
         .stateIn(viewModelScope, SharingStarted.Eagerly, UserPreferences.ZOOMED_IN_RIVER)
@@ -181,10 +181,6 @@ class SettingsViewModel(private val preferences: UserPreferences) : ViewModel() 
         viewModelScope.launch { preferences.setTagShowCounts(show) }
     }
 
-    fun setTagAutoCollapseCharacters(collapse: Boolean) {
-        viewModelScope.launch { preferences.setTagAutoCollapseCharacters(collapse) }
-    }
-
     fun setTagGroupByCategory(group: Boolean) {
         viewModelScope.launch { preferences.setTagGroupByCategory(group) }
     }
@@ -223,6 +219,10 @@ class SettingsViewModel(private val preferences: UserPreferences) : ViewModel() 
 
     fun setViewerConfidenceStyle(style: String) {
         viewModelScope.launch { preferences.setViewerConfidenceStyle(style) }
+    }
+
+    fun setViewerInfoCardPosition(position: String) {
+        viewModelScope.launch { preferences.setViewerInfoCardPosition(position) }
     }
 
     fun setViewerQuickActions(actions: List<String>) {

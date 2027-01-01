@@ -48,7 +48,7 @@ class TagsScreenshotTest {
                     onSetPolarity = { _, _ -> },
                     onRemoveSelection = {},
                     onClear = {},
-                    onToggleCharactersCollapsed = {},
+                    onToggleCategoryCollapsed = {},
                     onOpen = {},
                     onSearchSelection = {},
                     modifier = Modifier.fillMaxSize(),

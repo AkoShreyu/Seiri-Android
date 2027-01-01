@@ -62,6 +62,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.outlined.Computer
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.DataObject
 import androidx.compose.material.icons.outlined.Delete
@@ -77,6 +78,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.TextButton
+import com.akoshreyu.seiri.data.AlbumGrouping
 import com.akoshreyu.seiri.data.SidecarSaveResult
 import com.akoshreyu.seiri.data.UserPreferences
 import com.akoshreyu.seiri.tags.SidecarFiles
@@ -229,6 +231,12 @@ class ViewerViewModel(
 
     fun requestRename(id: Long) = actions.requestRename(id)
 
+    fun requestTagOnPc(item: MediaItem) {
+        val parent = AlbumGrouping.parentFolderPath(item.path) ?: return
+        val albumName = parent.substringAfterLast('/').ifBlank { parent }
+        actions.requestTagOnPc(listOf(item.id), parent, albumName)
+    }
+
     fun rename(id: Long, baseName: String) = actions.rename(id, baseName)
 
     fun requestMove(id: Long) = actions.requestMove(listOf(id))
@@ -343,9 +351,15 @@ fun ViewerScreen(
     val overflowActions by graph.preferences.viewerOverflowActions.collectAsStateWithLifecycle(UserPreferences.DEFAULT_VIEWER_OVERFLOW_ACTIONS)
     val viewerHideTitle by graph.preferences.viewerHideTitle.collectAsStateWithLifecycle(true)
     val viewerHideInfoFilename by graph.preferences.viewerHideInfoFilename.collectAsStateWithLifecycle(false)
-    val viewerInfoOrder by graph.preferences.viewerInfoOrder.collectAsStateWithLifecycle(UserPreferences.DEFAULT_VIEWER_INFO_ORDER)
     val viewerConfidenceStyle by graph.preferences.viewerConfidenceStyle.collectAsStateWithLifecycle(UserPreferences.CONFIDENCE_PERCENT)
+    val viewerConfidenceVisible by graph.preferences.viewerConfidenceVisible.collectAsStateWithLifecycle(true)
+    val viewerTagSort by graph.preferences.viewerTagSort.collectAsStateWithLifecycle(UserPreferences.TAG_SORT_ALPHA)
+    val viewerInfoCardPosition by graph.preferences.viewerInfoCardPosition.collectAsStateWithLifecycle(UserPreferences.INFO_CARD_BOTTOM)
+    val hasOnlinePc by graph.bridge.hasOnlinePc.collectAsStateWithLifecycle()
     val animatedImageControlsEnabled by graph.preferences.animatedImageControlsEnabled.collectAsStateWithLifecycle(false)
+    LaunchedEffect(Unit) {
+        graph.bridge.refreshAllPcStatusesIfStale()
+    }
     var restoreGeneration by remember { mutableIntStateOf(0) }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -469,6 +483,7 @@ fun ViewerScreen(
         onPlaybackEnded = { chromeVisible = true },
         onBack = onBack,
         isInfoOpen = infoItem != null,
+        hasOnlinePc = hasOnlinePc,
         quickActions = quickActions,
         overflowActions = overflowActions,
         hideTitle = viewerHideTitle,
@@ -507,6 +522,7 @@ fun ViewerScreen(
         onRename = { id -> viewModel.requestRename(id) },
         onCopyJson = { target -> performCopyJson(target) },
         onClearTags = { confirmClearTagsOpen = true },
+        onTagOnPc = { target -> viewModel.requestTagOnPc(target) },
         onOpenInfo = { infoItem = current },
         onMore = { menuOpen = true },
         moreMenu = {
@@ -650,6 +666,18 @@ fun ViewerScreen(
                                 if (item != null) confirmClearTagsOpen = true
                             },
                         )
+                        UserPreferences.ACTION_TAG_ON_PC -> if (hasOnlinePc && item != null && !item.isVideo && !item.isTrashed) {
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.tag_with_pc)) },
+                                leadingIcon = {
+                                    Icon(Icons.Outlined.Computer, contentDescription = null)
+                                },
+                                onClick = {
+                                    menuOpen = false
+                                    viewModel.requestTagOnPc(item)
+                                },
+                            )
+                        }
                     }
                 }
             }
@@ -660,9 +688,22 @@ fun ViewerScreen(
             item = item,
             onDismiss = { infoItem = null },
             restoreGeneration = restoreGeneration,
-            viewerInfoOrder = viewerInfoOrder,
             hideFilename = viewerHideInfoFilename,
             confidenceStyle = viewerConfidenceStyle,
+            confidenceVisible = viewerConfidenceVisible,
+            tagSort = viewerTagSort,
+            infoCardPosition = viewerInfoCardPosition,
+            onToggleConfidenceVisible = {
+                scope.launch { graph.preferences.setViewerConfidenceVisible(!viewerConfidenceVisible) }
+            },
+            onToggleTagSort = {
+                val next = if (viewerTagSort == UserPreferences.TAG_SORT_CONFIDENCE) {
+                    UserPreferences.TAG_SORT_ALPHA
+                } else {
+                    UserPreferences.TAG_SORT_CONFIDENCE
+                }
+                scope.launch { graph.preferences.setViewerTagSort(next) }
+            },
             onRename = { viewModel.requestRename(item.id) },
             onDeleted = { message, actionLabel, previousText ->
                 viewModel.requestTagUndo(message, actionLabel, item.id, item.path, previousText)
@@ -791,6 +832,7 @@ fun ViewerContent(
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
     isInfoOpen: Boolean = false,
+    hasOnlinePc: Boolean = false,
     quickActions: List<String> = listOf("share", "favorite", "delete", "copy"),
     overflowActions: List<String> = UserPreferences.DEFAULT_VIEWER_OVERFLOW_ACTIONS,
     hideTitle: Boolean = false,
@@ -808,6 +850,7 @@ fun ViewerContent(
     onRename: (Long) -> Unit = {},
     onCopyJson: (MediaItem) -> Unit = {},
     onClearTags: (MediaItem) -> Unit = {},
+    onTagOnPc: (MediaItem) -> Unit = {},
     onOpenInfo: (() -> Unit)? = null,
     onMore: (() -> Unit)? = null,
     moreMenu: @Composable () -> Unit = {},
@@ -1183,6 +1226,7 @@ fun ViewerContent(
                     }
                     ViewerBottomBar(
                         item = pageItem,
+                        hasOnlinePc = hasOnlinePc,
                         quickActions = quickActions,
                         hasOverflow = overflowActions.isNotEmpty(),
                         onShare = { onShare(pageItem.id) },
@@ -1196,6 +1240,7 @@ fun ViewerContent(
                         onRename = { onRename(pageItem.id) },
                         onCopyJson = { onCopyJson(pageItem) },
                         onClearTags = { onClearTags(pageItem) },
+                        onTagOnPc = { onTagOnPc(pageItem) },
                         onMore = { onMore?.invoke() },
                         moreMenu = moreMenu,
                     )
@@ -1208,6 +1253,7 @@ fun ViewerContent(
 @Composable
 private fun ViewerBottomBar(
     item: MediaItem,
+    hasOnlinePc: Boolean,
     quickActions: List<String>,
     hasOverflow: Boolean,
     onShare: () -> Unit,
@@ -1221,6 +1267,7 @@ private fun ViewerBottomBar(
     onRename: () -> Unit,
     onCopyJson: () -> Unit,
     onClearTags: () -> Unit,
+    onTagOnPc: () -> Unit,
     onMore: () -> Unit,
     moreMenu: @Composable () -> Unit,
     modifier: Modifier = Modifier,
@@ -1334,6 +1381,17 @@ private fun ViewerBottomBar(
                                 contentDescription = stringResource(R.string.tag_clear_tags),
                                 tint = Color.White,
                             )
+                        }
+                    }
+                    UserPreferences.ACTION_TAG_ON_PC -> {
+                        if (hasOnlinePc && !item.isVideo && !item.isTrashed) {
+                            IconButton(onClick = onTagOnPc) {
+                                Icon(
+                                    Icons.Outlined.Computer,
+                                    contentDescription = stringResource(R.string.tag_with_pc),
+                                    tint = Color.White,
+                                )
+                            }
                         }
                     }
                 }
