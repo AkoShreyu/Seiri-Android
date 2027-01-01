@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -39,8 +40,10 @@ import androidx.compose.material.icons.automirrored.outlined.VolumeMute
 import androidx.compose.material.icons.outlined.AutoStories
 import androidx.compose.material.icons.outlined.Brush
 import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.DataObject
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.DeleteSweep
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.DriveFileRenameOutline
 import androidx.compose.material.icons.outlined.Edit
@@ -55,6 +58,7 @@ import androidx.compose.material.icons.outlined.SmartDisplay
 import androidx.compose.material.icons.outlined.Tag
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material.icons.outlined.Wallpaper
+import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -102,6 +106,8 @@ private fun actionLabel(key: String): String = when (key) {
     "set_as" -> "Set as"
     "info" -> "Info & Tags"
     "rename" -> "Rename"
+    "copy_json" -> "Copy JSON"
+    "clear_tags" -> "Clear tags"
     else -> key.replaceFirstChar { it.uppercase() }
 }
 
@@ -115,6 +121,8 @@ private fun actionIcon(key: String): ImageVector = when (key) {
     "set_as" -> Icons.Outlined.Wallpaper
     "info" -> Icons.Outlined.Info
     "rename" -> Icons.Outlined.DriveFileRenameOutline
+    "copy_json" -> Icons.Outlined.DataObject
+    "clear_tags" -> Icons.Outlined.DeleteSweep
     else -> Icons.Outlined.Info
 }
 
@@ -656,18 +664,20 @@ private fun ConfidencePreviewChip(
     style: String,
 ) {
     Surface(
-        shape = RoundedCornerShape(8.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        shape = AssistChipDefaults.shape,
+        color = MaterialTheme.colorScheme.surface,
+        border = AssistChipDefaults.assistChipBorder(enabled = true),
+        modifier = Modifier.defaultMinSize(minHeight = 32.dp),
     ) {
         Column(modifier = Modifier.width(IntrinsicSize.Max)) {
             Row(
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 Text(
                     text = label,
-                    style = MaterialTheme.typography.labelMedium,
+                    style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.onSurface,
                 )
                 if (score != null && style == UserPreferences.CONFIDENCE_PERCENT) {

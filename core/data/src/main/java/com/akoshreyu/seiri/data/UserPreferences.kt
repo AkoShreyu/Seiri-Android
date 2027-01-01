@@ -154,10 +154,22 @@ class UserPreferences private constructor(
     val viewerOverflowActions: Flow<List<String>> by lazy {
         dataStore.data.map { prefs ->
             val raw = prefs[VIEWER_OVERFLOW_ACTIONS]
-            if (raw.isNullOrBlank()) {
+            val base = if (raw.isNullOrBlank()) {
                 DEFAULT_VIEWER_OVERFLOW_ACTIONS
             } else {
                 runCatching { json.decodeFromString(listSerializer, raw) }.getOrDefault(DEFAULT_VIEWER_OVERFLOW_ACTIONS)
+            }
+            if (prefs[VIEWER_JSON_ACTIONS_ADDED] == true) {
+                base
+            } else {
+                val quickRaw = prefs[VIEWER_ACTIONS]
+                val quick = if (quickRaw.isNullOrBlank()) {
+                    DEFAULT_VIEWER_QUICK_ACTIONS
+                } else {
+                    runCatching { json.decodeFromString(listSerializer, quickRaw) }.getOrDefault(DEFAULT_VIEWER_QUICK_ACTIONS)
+                }
+                val missing = NEW_VIEWER_JSON_ACTIONS.filter { it !in quick && it !in base }
+                if (missing.isEmpty()) base else base + missing
             }
         }.distinctUntilChanged()
     }
@@ -488,12 +500,14 @@ class UserPreferences private constructor(
     suspend fun setViewerQuickActions(actions: List<String>) {
         dataStore.edit { prefs ->
             prefs[VIEWER_ACTIONS] = json.encodeToString(listSerializer, actions)
+            prefs[VIEWER_JSON_ACTIONS_ADDED] = true
         }
     }
 
     suspend fun setViewerOverflowActions(actions: List<String>) {
         dataStore.edit { prefs ->
             prefs[VIEWER_OVERFLOW_ACTIONS] = json.encodeToString(listSerializer, actions)
+            prefs[VIEWER_JSON_ACTIONS_ADDED] = true
         }
     }
 
@@ -513,6 +527,7 @@ class UserPreferences private constructor(
         dataStore.edit { prefs ->
             prefs.remove(VIEWER_ACTIONS)
             prefs.remove(VIEWER_OVERFLOW_ACTIONS)
+            prefs[VIEWER_JSON_ACTIONS_ADDED] = true
         }
     }
 
@@ -755,9 +770,10 @@ class UserPreferences private constructor(
         const val START_TAB_TAGS = "tags"
 
         const val MAX_VIEWER_QUICK_ACTIONS = 5
-        val ALL_VIEWER_ACTIONS = listOf("share", "favorite", "delete", "copy", "move", "edit", "set_as", "info", "rename")
+        private val NEW_VIEWER_JSON_ACTIONS = listOf("copy_json", "clear_tags")
+        val ALL_VIEWER_ACTIONS = listOf("share", "favorite", "delete", "copy", "move", "edit", "set_as", "info", "rename", "copy_json", "clear_tags")
         val DEFAULT_VIEWER_QUICK_ACTIONS = listOf("share", "favorite", "delete", "copy")
-        val DEFAULT_VIEWER_OVERFLOW_ACTIONS = listOf("move", "edit", "set_as", "info", "rename")
+        val DEFAULT_VIEWER_OVERFLOW_ACTIONS = listOf("move", "edit", "set_as", "info", "rename", "copy_json", "clear_tags")
         val DEFAULT_VIEWER_INFO_ORDER = listOf("info", "rating", "artist", "franchise", "characters", "meta", "general", "details")
 
         const val CONFIDENCE_PERCENT = "percent"
@@ -793,6 +809,7 @@ class UserPreferences private constructor(
         private val DYNAMIC_COLOR = booleanPreferencesKey("dynamic_color")
         private val VIEWER_ACTIONS = stringPreferencesKey("viewer_quick_actions")
         private val VIEWER_OVERFLOW_ACTIONS = stringPreferencesKey("viewer_overflow_actions")
+        private val VIEWER_JSON_ACTIONS_ADDED = booleanPreferencesKey("viewer_json_actions_added")
         private val VIEWER_HIDE_TITLE = booleanPreferencesKey("viewer_hide_title")
         private val VIEWER_HIDE_INFO_FILENAME = booleanPreferencesKey("viewer_hide_info_filename")
         private val VIEWER_INFO_ORDER = stringPreferencesKey("viewer_info_order")

@@ -241,6 +241,23 @@ data class SidecarDocument(
         }
     }
 
+    /** Adds or updates a caption under [modelId]. Removes it if [text] is blank. */
+    fun upsertCaption(modelId: String, text: String, updatedAt: String): SidecarDocument {
+        val key = modelId.trim()
+        if (key.isEmpty()) return this
+        val body = text.trim()
+        if (body.isEmpty()) return removeCaption(key)
+        val next = captions.toMutableMap()
+        next[key] = SeiriCaptionEntry(text = body, updatedAt = updatedAt)
+        return copy(captions = next)
+    }
+
+    /** Removes only the caption entry for [modelId]; other sections remain untouched. */
+    fun removeCaption(modelId: String): SidecarDocument {
+        if (modelId !in captions) return this
+        return copy(captions = captions.filterKeys { it != modelId })
+    }
+
     /** Clears all model tags, `last_tagged_at`, `models_used`, and `manual_tags`. Preserves captions & transcripts. */
     fun clearTags(): SidecarDocument = copy(
         rating = emptyMap(),
@@ -311,6 +328,7 @@ data class SidecarDocument(
     }
 
     companion object {
+        const val MANUAL_CAPTION_KEY = "manual"
         val EMPTY = SidecarDocument()
 
         fun create(rating: String): SidecarDocument? {

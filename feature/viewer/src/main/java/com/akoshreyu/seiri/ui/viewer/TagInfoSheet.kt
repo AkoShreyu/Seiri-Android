@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -44,11 +45,10 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.outlined.AspectRatio
 import androidx.compose.material.icons.outlined.CalendarToday
 import androidx.compose.material.icons.outlined.ContentCopy
-import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Storage
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.AssistChip
+import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.Button
 import com.akoshreyu.seiri.ui.SeiriLoadingIndicator
 import androidx.compose.material3.ButtonDefaults
@@ -61,7 +61,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.foundation.ScrollState
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -144,7 +143,6 @@ data class TagSheetUiState(
     val saving: Boolean = false,
     val hasSidecar: Boolean = false,
     val document: SidecarDocument = SidecarDocument.EMPTY,
-    val rawJson: String? = null,
     val query: String = "",
     val existingSuggestions: List<TagSuggestion> = emptyList(),
     val referenceSuggestions: List<TagSuggestion> = emptyList(),
@@ -163,7 +161,8 @@ data class TagSheetUiState(
 
 sealed interface TagSheetEvent {
     data class Deleted(val name: String, val previousText: String) : TagSheetEvent
-    data object Cleared : TagSheetEvent
+    data object CaptionSaved : TagSheetEvent
+    data object CaptionDeleted : TagSheetEvent
     data object Conflict : TagSheetEvent
     data object WriteFailed : TagSheetEvent
     data object UnknownRating : TagSheetEvent
@@ -174,7 +173,7 @@ internal enum class TagUndoHost { Viewer, Sheet }
 
 internal fun tagUndoHost(event: TagSheetEvent): TagUndoHost = when (event) {
     is TagSheetEvent.Deleted -> TagUndoHost.Viewer
-    TagSheetEvent.Cleared, TagSheetEvent.Conflict, TagSheetEvent.WriteFailed, TagSheetEvent.UnknownRating -> TagUndoHost.Sheet
+    TagSheetEvent.CaptionSaved, TagSheetEvent.CaptionDeleted, TagSheetEvent.Conflict, TagSheetEvent.WriteFailed, TagSheetEvent.UnknownRating -> TagUndoHost.Sheet
 }
 
 @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class, kotlinx.coroutines.FlowPreview::class)
@@ -222,7 +221,7 @@ class TagInfoViewModel(
         viewModelScope.launch {
             writes.withLock {
                 val loaded = repository.loadSidecar(sidecarMediaPath())
-                apply(loaded.parsed, loaded.hasFile, loaded.text)
+                apply(loaded.parsed, loaded.hasFile)
             }
         }
     }
@@ -257,12 +256,12 @@ class TagInfoViewModel(
                 val serialized = SidecarSerializer.serialize(updated)
                 when (val result = repository.saveSidecar(item.id, sidecarMediaPath(), serialized)) {
                     is SidecarSaveResult.Saved -> {
-                        apply(result.parsed, result.stat.exists, result.text.ifBlank { null })
+                        apply(result.parsed, result.stat.exists)
                         _state.update { it.copy(saving = false) }
                         eventsChannel.trySend(TagSheetEvent.Deleted(name, previous))
                     }
                     is SidecarSaveResult.Conflict -> {
-                        apply(result.parsed, result.stat.exists, result.text.ifBlank { null })
+                        apply(result.parsed, result.stat.exists)
                         _state.update { it.copy(saving = false) }
                         eventsChannel.trySend(TagSheetEvent.Conflict)
                     }
@@ -275,22 +274,57 @@ class TagInfoViewModel(
         }
     }
 
-    fun clearAllTags() {
+    /** Creates or updates `captions["manual"]`, keeping any existing AI caption entries untouched. */
+    fun saveCaption(text: String) {
         viewModelScope.launch {
             writes.withLock {
                 val current = document()
-                val updated = current.clearTags()
+                val updated = current.upsertCaption(
+                    modelId = SidecarDocument.MANUAL_CAPTION_KEY,
+                    text = text,
+                    updatedAt = Instant.now().toString(),
+                )
                 if (updated == current) return@withLock
                 _state.update { it.copy(saving = true) }
                 val serialized = SidecarSerializer.serialize(updated)
                 when (val result = repository.saveSidecar(item.id, sidecarMediaPath(), serialized)) {
                     is SidecarSaveResult.Saved -> {
-                        apply(result.parsed, result.stat.exists, result.text.ifBlank { null })
+                        apply(result.parsed, result.stat.exists)
                         _state.update { it.copy(saving = false) }
-                        eventsChannel.trySend(TagSheetEvent.Cleared)
+                        val event = if (text.isBlank()) TagSheetEvent.CaptionDeleted else TagSheetEvent.CaptionSaved
+                        eventsChannel.trySend(event)
                     }
                     is SidecarSaveResult.Conflict -> {
-                        apply(result.parsed, result.stat.exists, result.text.ifBlank { null })
+                        apply(result.parsed, result.stat.exists)
+                        _state.update { it.copy(saving = false) }
+                        eventsChannel.trySend(TagSheetEvent.Conflict)
+                    }
+                    SidecarSaveResult.Failed -> {
+                        _state.update { it.copy(saving = false) }
+                        eventsChannel.trySend(TagSheetEvent.WriteFailed)
+                    }
+                }
+            }
+        }
+    }
+
+    /** Removes only the caption entry for [modelId]; deletes `.seiri.json` only if nothing else remains. */
+    fun deleteCaption(modelId: String) {
+        viewModelScope.launch {
+            writes.withLock {
+                val current = document()
+                val updated = current.removeCaption(modelId)
+                if (updated == current) return@withLock
+                _state.update { it.copy(saving = true) }
+                val serialized = SidecarSerializer.serialize(updated)
+                when (val result = repository.saveSidecar(item.id, sidecarMediaPath(), serialized)) {
+                    is SidecarSaveResult.Saved -> {
+                        apply(result.parsed, result.stat.exists)
+                        _state.update { it.copy(saving = false) }
+                        eventsChannel.trySend(TagSheetEvent.CaptionDeleted)
+                    }
+                    is SidecarSaveResult.Conflict -> {
+                        apply(result.parsed, result.stat.exists)
                         _state.update { it.copy(saving = false) }
                         eventsChannel.trySend(TagSheetEvent.Conflict)
                     }
@@ -341,12 +375,12 @@ class TagInfoViewModel(
                 _state.update { it.copy(saving = true) }
                 when (val result = repository.saveSidecar(item.id, sidecarMediaPath(), text)) {
                     is SidecarSaveResult.Saved -> {
-                        apply(result.parsed, result.stat.exists, result.text.ifBlank { null })
+                        apply(result.parsed, result.stat.exists)
                         clearSubmittedQuery(submittedQuery)
                         _state.update { it.copy(saving = false) }
                     }
                     is SidecarSaveResult.Conflict -> {
-                        apply(result.parsed, result.stat.exists, result.text.ifBlank { null })
+                        apply(result.parsed, result.stat.exists)
                         _state.update { it.copy(saving = false) }
                         eventsChannel.trySend(TagSheetEvent.Conflict)
                     }
@@ -384,14 +418,13 @@ class TagInfoViewModel(
 
     private fun document(): SidecarDocument = _state.value.document
 
-    private fun apply(parsed: ParsedSidecar, hasFile: Boolean, rawText: String?) {
+    private fun apply(parsed: ParsedSidecar, hasFile: Boolean) {
         val doc = SidecarDocument.fromParsed(parsed)
         _state.update {
             it.copy(
                 loading = false,
                 hasSidecar = hasFile,
                 document = doc,
-                rawJson = rawText ?: SidecarSerializer.serializeOrNull(doc),
             )
         }
     }
@@ -465,7 +498,8 @@ fun TagInfoSheet(
             }
             TagUndoHost.Sheet -> {
                 val message = when (event) {
-                    TagSheetEvent.Cleared -> stringResource(R.string.tag_cleared)
+                    TagSheetEvent.CaptionSaved -> stringResource(R.string.caption_saved)
+                    TagSheetEvent.CaptionDeleted -> stringResource(R.string.caption_deleted)
                     TagSheetEvent.Conflict -> stringResource(R.string.tag_conflict)
                     TagSheetEvent.WriteFailed -> stringResource(R.string.tag_write_failed)
                     TagSheetEvent.UnknownRating -> stringResource(R.string.tag_bad_rating)
@@ -491,7 +525,8 @@ fun TagInfoSheet(
                 onAddBatch = viewModel::addBatch,
                 onUpdateRating = viewModel::updateRating,
                 onDelete = viewModel::delete,
-                onClearAllTags = viewModel::clearAllTags,
+                onSaveCaption = viewModel::saveCaption,
+                onDeleteCaption = viewModel::deleteCaption,
                 onCreate = viewModel::create,
                 onCopy = { copyTag(context, it) },
                 onSearchTag = onSearchTag,
@@ -525,7 +560,8 @@ private fun TagInfoContent(
     onAddBatch: (List<TagEntry>) -> Unit,
     onUpdateRating: (String?) -> Unit,
     onDelete: (String, String) -> Unit,
-    onClearAllTags: () -> Unit,
+    onSaveCaption: (String) -> Unit,
+    onDeleteCaption: (String) -> Unit,
     onCreate: (String) -> Unit,
     onCopy: (String) -> Unit,
     onSearchTag: (category: String, name: String, everywhere: Boolean) -> Unit,
@@ -538,7 +574,7 @@ private fun TagInfoContent(
 ) {
     val context = LocalContext.current
     var pendingDelete by remember { mutableStateOf<Pair<String, String>?>(null) }
-    var pendingClearAll by remember { mutableStateOf(false) }
+    var editingCaption by remember { mutableStateOf<CaptionEditTarget?>(null) }
     var pickingRating by remember { mutableStateOf(false) }
     var addingCategory by remember { mutableStateOf<String?>(null) }
     var showRelativeTime by remember { mutableStateOf(false) }
@@ -546,7 +582,6 @@ private fun TagInfoContent(
 
     val nameCopiedMsg = stringResource(R.string.name_copied)
     val pathCopiedMsg = stringResource(R.string.path_copied)
-    val jsonCopiedMsg = stringResource(R.string.tag_json_copied)
 
     Column(
         modifier = modifier
@@ -778,39 +813,6 @@ private fun TagInfoContent(
                                         )
                                     }
                                 }
-                                // Quick actions for unified .seiri.json
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                ) {
-                                    OutlinedButton(
-                                        onClick = {
-                                            val jsonText = state.rawJson ?: SidecarSerializer.serialize(state.document)
-                                            if (jsonText.isNotEmpty()) {
-                                                copyToClipboard(context, jsonText)
-                                                onNotify(jsonCopiedMsg)
-                                            }
-                                        },
-                                        enabled = !state.saving && !state.rawJson.isNullOrEmpty(),
-                                    ) {
-                                        Icon(Icons.Outlined.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
-                                        Spacer(Modifier.width(6.dp))
-                                        Text(stringResource(R.string.tag_copy_json))
-                                    }
-                                    if (state.document.hasAnyTags) {
-                                        OutlinedButton(
-                                            onClick = { pendingClearAll = true },
-                                            enabled = !state.saving,
-                                            colors = ButtonDefaults.outlinedButtonColors(
-                                                contentColor = MaterialTheme.colorScheme.error,
-                                            ),
-                                        ) {
-                                            Icon(Icons.Outlined.DeleteOutline, contentDescription = null, modifier = Modifier.size(16.dp))
-                                            Spacer(Modifier.width(6.dp))
-                                            Text(stringResource(R.string.tag_clear_tags))
-                                        }
-                                    }
-                                }
                             }
                         }
                     }
@@ -890,15 +892,26 @@ private fun TagInfoContent(
                         )
                     }
 
-                    "details" -> if (state.hasSidecar && state.document.hasDetails) {
-                        SidecarDetailsSection(
-                            document = state.document,
-                            showRelative = showLastTaggedRelative,
-                            onToggleRelative = { showLastTaggedRelative = !showLastTaggedRelative },
-                            onCopy = onCopy,
-                            onNotify = onNotify,
-                        )
-                    }
+                    "details" -> SidecarDetailsSection(
+                        document = state.document,
+                        enabled = !state.saving,
+                        showRelative = showLastTaggedRelative,
+                        onToggleRelative = { showLastTaggedRelative = !showLastTaggedRelative },
+                        onAddCaption = {
+                            editingCaption = CaptionEditTarget(
+                                sourceModelId = null,
+                                initialText = "",
+                            )
+                        },
+                        onEditCaption = { modelId, text ->
+                            editingCaption = CaptionEditTarget(
+                                sourceModelId = modelId,
+                                initialText = text,
+                            )
+                        },
+                        onCopy = onCopy,
+                        onNotify = onNotify,
+                    )
                 }
             }
         }
@@ -936,26 +949,20 @@ private fun TagInfoContent(
         )
     }
 
-    // Dialog: Clear all tags confirmation
-    if (pendingClearAll) {
-        AlertDialog(
-            onDismissRequest = { pendingClearAll = false },
-            title = { Text(stringResource(R.string.tag_clear_tags_title)) },
-            text = { Text(stringResource(R.string.tag_clear_tags_body)) },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        pendingClearAll = false
-                        onClearAllTags()
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
-                ) {
-                    Text(stringResource(R.string.tag_clear_tags))
-                }
+    // Dialog: Add or Edit Caption (always saves under "manual", keeping AI captions untouched)
+    val captionTarget = editingCaption
+    if (captionTarget != null) {
+        CaptionEditorDialog(
+            target = captionTarget,
+            onDismiss = { editingCaption = null },
+            onSave = { newText ->
+                editingCaption = null
+                onSaveCaption(newText)
             },
-            dismissButton = {
-                TextButton(onClick = { pendingClearAll = false }) {
-                    Text(stringResource(R.string.tag_cancel))
+            onDelete = captionTarget.sourceModelId?.let { modelId ->
+                {
+                    editingCaption = null
+                    onDeleteCaption(modelId)
                 }
             },
         )
@@ -1373,15 +1380,16 @@ private fun TagChip(
     val barColor = categoryColor(category).copy(alpha = 0.7f)
     Box {
         Surface(
-            shape = RoundedCornerShape(8.dp),
-            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-            modifier = Modifier
-                .clip(RoundedCornerShape(8.dp))
-                .clickable(enabled = enabled) { open = true },
+            onClick = { open = true },
+            enabled = enabled,
+            shape = AssistChipDefaults.shape,
+            color = MaterialTheme.colorScheme.surface,
+            border = AssistChipDefaults.assistChipBorder(enabled = enabled),
+            modifier = Modifier.defaultMinSize(minHeight = 32.dp),
         ) {
             Column(modifier = Modifier.width(IntrinsicSize.Max)) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
@@ -1451,11 +1459,88 @@ private fun TagChip(
     }
 }
 
+private data class CaptionEditTarget(
+    val sourceModelId: String?,
+    val initialText: String,
+)
+
+@Composable
+private fun CaptionEditorDialog(
+    target: CaptionEditTarget,
+    onDismiss: () -> Unit,
+    onSave: (String) -> Unit,
+    onDelete: (() -> Unit)?,
+) {
+    var text by remember(target) { mutableStateOf(target.initialText) }
+    val isNew = target.sourceModelId == null
+    val isEditingModelCaption = target.sourceModelId != null && target.sourceModelId != SidecarDocument.MANUAL_CAPTION_KEY
+    val trimmed = text.trim()
+    val canSave = trimmed.isNotEmpty() && (isEditingModelCaption || trimmed != target.initialText.trim())
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(
+                stringResource(if (isNew) R.string.add_caption_title else R.string.edit_caption_title),
+            )
+        },
+        text = {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                if (isEditingModelCaption) {
+                    Text(
+                        text = stringResource(R.string.caption_saved_as_manual_note),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                OutlinedTextField(
+                    value = text,
+                    onValueChange = { text = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    placeholder = { Text(stringResource(R.string.caption_text_hint)) },
+                    minLines = 3,
+                    maxLines = 8,
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onSave(trimmed) },
+                enabled = canSave,
+            ) {
+                Text(stringResource(R.string.save))
+            }
+        },
+        dismissButton = {
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                if (onDelete != null) {
+                    TextButton(
+                        onClick = onDelete,
+                        colors = ButtonDefaults.textButtonColors(
+                            contentColor = MaterialTheme.colorScheme.error,
+                        ),
+                    ) {
+                        Text(stringResource(R.string.caption_delete))
+                    }
+                }
+                TextButton(onClick = onDismiss) {
+                    Text(stringResource(R.string.tag_cancel))
+                }
+            }
+        },
+    )
+}
+
 @Composable
 private fun SidecarDetailsSection(
     document: SidecarDocument,
+    enabled: Boolean,
     showRelative: Boolean,
     onToggleRelative: () -> Unit,
+    onAddCaption: () -> Unit,
+    onEditCaption: (modelId: String, text: String) -> Unit,
     onCopy: (String) -> Unit,
     onNotify: (String) -> Unit,
 ) {
@@ -1527,41 +1612,87 @@ private fun SidecarDetailsSection(
                 }
             }
         }
-        if (document.captions.isNotEmpty()) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             Text(
-                text = stringResource(R.string.tag_captions),
+                text = if (document.captions.isEmpty()) {
+                    stringResource(R.string.tag_captions)
+                } else {
+                    "${stringResource(R.string.tag_captions)} (${document.captions.size})"
+                },
                 style = MaterialTheme.typography.labelLarge,
                 fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.onSurface,
             )
+            IconButton(
+                onClick = onAddCaption,
+                enabled = enabled,
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Add,
+                    contentDescription = stringResource(R.string.caption_add_cd),
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+        }
+        if (document.captions.isEmpty()) {
+            Text(
+                text = stringResource(R.string.caption_none),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        } else {
             for ((modelId, entry) in document.captions.toSortedMap()) {
                 val copiedLabel = stringResource(R.string.tag_captions)
                 Surface(
                     shape = RoundedCornerShape(12.dp),
                     color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .clickable {
-                            onCopy(entry.text)
-                            onNotify("$copiedLabel copied")
-                        },
+                    modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Column(
-                        modifier = Modifier.padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 12.dp, top = 8.dp, bottom = 8.dp, end = 4.dp),
+                        verticalAlignment = Alignment.Top,
                     ) {
-                        Text(
-                            text = modelId,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                        Text(
-                            text = entry.text,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurface,
-                        )
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable {
+                                    onCopy(entry.text)
+                                    onNotify("$copiedLabel copied")
+                                }
+                                .padding(vertical = 4.dp, horizontal = 2.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Text(
+                                text = modelId,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            Text(
+                                text = entry.text,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                        }
+                        IconButton(
+                            onClick = { onEditCaption(modelId, entry.text) },
+                            enabled = enabled,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Edit,
+                                contentDescription = stringResource(R.string.caption_edit_cd),
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
                     }
                 }
             }

@@ -122,6 +122,58 @@ class SidecarEditsTest {
         )
         assertEquals(ParsedTagInput.UnknownRating, TagInput.parse("rating:safe"))
     }
+
+    @Test
+    fun upsertAndRemoveManualCaptionPreserveOtherSectionsAndDeleteOnlyWhenEmpty() {
+        // Creating a caption on an empty document produces valid ADR-014 JSON with zero tags.
+        val created = SidecarDocument.EMPTY.upsertCaption(
+            modelId = SidecarDocument.MANUAL_CAPTION_KEY,
+            text = "  A cozy cafe  ",
+            updatedAt = "2027-01-01T10:00:00Z",
+        )
+        assertEquals(0, created.effectiveTagCount)
+        val createdJson = SidecarSerializer.serialize(created)
+        assertFalse(createdJson.contains("\"version\""))
+        assertTrue(createdJson.contains("\"captions\""))
+        assertTrue(createdJson.contains("\"manual\""))
+        assertTrue(createdJson.contains("\"updated_at\": \"2027-01-01T10:00:00Z\""))
+        assertTrue(createdJson.endsWith("\n"))
+
+        // Editing an AI caption by writing to "manual" keeps the original AI caption intact.
+        val withAi = created.copy(
+            rating = mapOf("general" to 0.9),
+            general = mapOf("cafe" to 0.8),
+            captions = mapOf(
+                "florence-2" to SeiriCaptionEntry("AI caption", "2026-12-31T00:00:00Z"),
+            ),
+            transcripts = mapOf(
+                "whisper" to SeiriTranscriptEntry("Hello", "en", "2026-12-31T00:00:00Z"),
+            ),
+        )
+        val edited = withAi.upsertCaption(
+            modelId = SidecarDocument.MANUAL_CAPTION_KEY,
+            text = "User refined caption",
+            updatedAt = "2027-01-01T11:00:00Z",
+        )
+        assertEquals("AI caption", edited.captions["florence-2"]?.text)
+        assertEquals("User refined caption", edited.captions["manual"]?.text)
+        assertEquals("2027-01-01T11:00:00Z", edited.captions["manual"]?.updatedAt)
+        assertEquals(mapOf("cafe" to 0.8), edited.general)
+        assertEquals("Hello", edited.transcripts["whisper"]?.text)
+
+        // Removing a caption keeps the document when other data remains.
+        val withoutManual = edited.removeCaption("manual")
+        assertFalse(withoutManual.isEmpty)
+        assertEquals("AI caption", withoutManual.captions["florence-2"]?.text)
+        assertTrue(SidecarSerializer.serialize(withoutManual).isNotEmpty())
+
+        // Removing the last caption on a caption-only document serializes to empty string (delete).
+        val empty = created.removeCaption("manual")
+        assertTrue(empty.isEmpty)
+        assertEquals("", SidecarSerializer.serialize(empty))
+        // Blank upsert also removes the entry.
+        assertTrue(created.upsertCaption("manual", "   ", "2027-01-01T12:00:00Z").isEmpty)
+    }
 }
 
 private fun applied(vararg entries: TagEntry) = ParsedTagInput.Apply(entries.toList())

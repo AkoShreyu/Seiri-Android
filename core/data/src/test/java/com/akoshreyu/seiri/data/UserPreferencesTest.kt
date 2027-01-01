@@ -10,6 +10,8 @@
 package com.akoshreyu.seiri.data
 
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.stringPreferencesKey
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
@@ -202,6 +204,23 @@ class UserPreferencesTest {
             preferences.resetViewerActionsToDefault()
             assertEquals(UserPreferences.DEFAULT_VIEWER_QUICK_ACTIONS, preferences.viewerQuickActions.first())
             assertEquals(UserPreferences.DEFAULT_VIEWER_OVERFLOW_ACTIONS, preferences.viewerOverflowActions.first())
+
+            // Simulate an older install before copy_json / clear_tags existed.
+            val legacyStore = PreferenceDataStoreFactory.create(scope = CoroutineScope(Dispatchers.Unconfined)) {
+                directory.resolve("legacy-actions.preferences_pb").toFile()
+            }
+            val legacyPrefs = UserPreferences(legacyStore)
+            legacyStore.edit { p ->
+                p[androidx.datastore.preferences.core.stringPreferencesKey("viewer_overflow_actions")] =
+                    """["move","edit","set_as","info","rename"]"""
+            }
+            assertEquals(
+                listOf("move", "edit", "set_as", "info", "rename", "copy_json", "clear_tags"),
+                legacyPrefs.viewerOverflowActions.first(),
+            )
+            // Once user explicitly edits overflow actions, removed actions stay removed.
+            legacyPrefs.setViewerOverflowActions(listOf("move", "info"))
+            assertEquals(listOf("move", "info"), legacyPrefs.viewerOverflowActions.first())
 
             assertEquals(UserPreferences.DEFAULT_VIEWER_INFO_ORDER, preferences.viewerInfoOrder.first())
             val customOrder = listOf("characters", "general", "rating", "artist", "franchise", "meta", "details", "info")

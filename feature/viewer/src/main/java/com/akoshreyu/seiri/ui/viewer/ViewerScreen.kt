@@ -12,6 +12,8 @@
 package com.akoshreyu.seiri.ui.viewer
 
 import android.app.Activity
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Intent
 import android.view.Gravity
 import android.view.View
@@ -61,15 +63,24 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.DataObject
 import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.DeleteSweep
 import androidx.compose.material.icons.outlined.DriveFileRenameOutline
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.Wallpaper
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Surface
+import androidx.compose.material3.TextButton
+import com.akoshreyu.seiri.data.SidecarSaveResult
 import com.akoshreyu.seiri.data.UserPreferences
+import com.akoshreyu.seiri.tags.SidecarFiles
+import com.akoshreyu.seiri.tags.SidecarSerializer
 import com.akoshreyu.seiri.ui.ClipboardCopy
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -252,6 +263,39 @@ class ViewerViewModel(
         }
     }
 
+    fun copySidecarJson(item: MediaItem, onResult: (String?) -> Unit) {
+        viewModelScope.launch {
+            val sidecarPath = SidecarFiles.originalMediaPath(item.path, item.sidecarPath)
+            val loaded = repository.loadSidecar(sidecarPath)
+            val json = if (loaded.hasFile) {
+                loaded.text?.takeIf { it.isNotBlank() } ?: SidecarSerializer.serializeOrNull(loaded.parsed.document)
+            } else {
+                null
+            }
+            onResult(json)
+        }
+    }
+
+    enum class ClearTagsOutcome { Cleared, NothingToClear, Conflict, Failed }
+
+    fun clearTags(item: MediaItem, onResult: (ClearTagsOutcome) -> Unit) {
+        viewModelScope.launch {
+            val sidecarPath = SidecarFiles.originalMediaPath(item.path, item.sidecarPath)
+            val loaded = repository.loadSidecar(sidecarPath)
+            if (!loaded.hasFile || !loaded.parsed.document.hasAnyTags) {
+                onResult(ClearTagsOutcome.NothingToClear)
+                return@launch
+            }
+            val updated = loaded.parsed.document.clearTags()
+            val serialized = SidecarSerializer.serialize(updated)
+            when (repository.saveSidecar(item.id, sidecarPath, serialized)) {
+                is SidecarSaveResult.Saved -> onResult(ClearTagsOutcome.Cleared)
+                is SidecarSaveResult.Conflict -> onResult(ClearTagsOutcome.Conflict)
+                SidecarSaveResult.Failed -> onResult(ClearTagsOutcome.Failed)
+            }
+        }
+    }
+
     companion object {
         fun factory(
             repository: MediaRepository,
@@ -292,6 +336,7 @@ fun ViewerScreen(
     var menuOpen by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
     var confirmTrashOpen by remember { mutableStateOf(false) }
+    var confirmClearTagsOpen by remember { mutableStateOf(false) }
     val confirmTrash by graph.preferences.confirmTrash.collectAsStateWithLifecycle(false)
     val videoMuted by graph.preferences.videoMuted.collectAsStateWithLifecycle(false)
     val quickActions by graph.preferences.viewerQuickActions.collectAsStateWithLifecycle(UserPreferences.DEFAULT_VIEWER_QUICK_ACTIONS)
@@ -306,6 +351,23 @@ fun ViewerScreen(
     val scope = rememberCoroutineScope()
     val noHandler = stringResource(R.string.no_handler)
     val copiedMessage = stringResource(UiR.string.copied_to_clipboard)
+    val jsonCopiedMessage = stringResource(R.string.tag_json_copied)
+    val noSidecarMessage = stringResource(R.string.tag_no_sidecar)
+    val nothingToClearMessage = stringResource(R.string.tag_nothing_to_clear)
+    val tagsClearedMessage = stringResource(R.string.tag_cleared)
+    val tagsConflictMessage = stringResource(R.string.tag_conflict)
+    val tagsWriteFailedMessage = stringResource(R.string.tag_write_failed)
+    fun performCopyJson(target: MediaItem) {
+        viewModel.copySidecarJson(target) { jsonText ->
+            if (!jsonText.isNullOrEmpty()) {
+                val clipboard = context.getSystemService(ClipboardManager::class.java)
+                clipboard?.setPrimaryClip(ClipData.newPlainText("seiri.json", jsonText))
+                scope.launch { snackbarHostState.showSnackbar(jsonCopiedMessage) }
+            } else {
+                scope.launch { snackbarHostState.showSnackbar(noSidecarMessage) }
+            }
+        }
+    }
     val editLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         viewModel.refreshAfterEdit()
     }
@@ -343,6 +405,41 @@ fun ViewerScreen(
             onConfirm = {
                 confirmTrashOpen = false
                 trashing?.let { viewModel.trash(it.id, trashed = true) }
+            },
+        )
+    }
+    if (confirmClearTagsOpen) {
+        val target = current
+        AlertDialog(
+            onDismissRequest = { confirmClearTagsOpen = false },
+            title = { Text(stringResource(R.string.tag_clear_tags_title)) },
+            text = { Text(stringResource(R.string.tag_clear_tags_body)) },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        confirmClearTagsOpen = false
+                        target?.let { media ->
+                            viewModel.clearTags(media) { outcome ->
+                                restoreGeneration++
+                                val msg = when (outcome) {
+                                    ViewerViewModel.ClearTagsOutcome.Cleared -> tagsClearedMessage
+                                    ViewerViewModel.ClearTagsOutcome.NothingToClear -> nothingToClearMessage
+                                    ViewerViewModel.ClearTagsOutcome.Conflict -> tagsConflictMessage
+                                    ViewerViewModel.ClearTagsOutcome.Failed -> tagsWriteFailedMessage
+                                }
+                                scope.launch { snackbarHostState.showSnackbar(msg) }
+                            }
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                ) {
+                    Text(stringResource(R.string.tag_clear_tags))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmClearTagsOpen = false }) {
+                    Text(stringResource(R.string.tag_cancel))
+                }
             },
         )
     }
@@ -408,6 +505,8 @@ fun ViewerScreen(
             if (setAs != null) openExternal(setAs, refreshAfter = false)
         },
         onRename = { id -> viewModel.requestRename(id) },
+        onCopyJson = { target -> performCopyJson(target) },
+        onClearTags = { confirmClearTagsOpen = true },
         onOpenInfo = { infoItem = current },
         onMore = { menuOpen = true },
         moreMenu = {
@@ -529,6 +628,26 @@ fun ViewerScreen(
                             onClick = {
                                 menuOpen = false
                                 item?.let { viewModel.requestRename(it.id) }
+                            },
+                        )
+                        "copy_json" -> DropdownMenuItem(
+                            text = { Text(stringResource(R.string.tag_copy_json)) },
+                            leadingIcon = {
+                                Icon(Icons.Outlined.DataObject, contentDescription = null)
+                            },
+                            onClick = {
+                                menuOpen = false
+                                item?.let { performCopyJson(it) }
+                            },
+                        )
+                        "clear_tags" -> DropdownMenuItem(
+                            text = { Text(stringResource(R.string.tag_clear_tags)) },
+                            leadingIcon = {
+                                Icon(Icons.Outlined.DeleteSweep, contentDescription = null)
+                            },
+                            onClick = {
+                                menuOpen = false
+                                if (item != null) confirmClearTagsOpen = true
                             },
                         )
                     }
@@ -687,6 +806,8 @@ fun ViewerContent(
     onEdit: (MediaItem) -> Unit = {},
     onSetAs: (MediaItem) -> Unit = {},
     onRename: (Long) -> Unit = {},
+    onCopyJson: (MediaItem) -> Unit = {},
+    onClearTags: (MediaItem) -> Unit = {},
     onOpenInfo: (() -> Unit)? = null,
     onMore: (() -> Unit)? = null,
     moreMenu: @Composable () -> Unit = {},
@@ -1073,6 +1194,8 @@ fun ViewerContent(
                         onSetAs = { onSetAs(pageItem) },
                         onInfo = { onOpenInfo?.invoke() },
                         onRename = { onRename(pageItem.id) },
+                        onCopyJson = { onCopyJson(pageItem) },
+                        onClearTags = { onClearTags(pageItem) },
                         onMore = { onMore?.invoke() },
                         moreMenu = moreMenu,
                     )
@@ -1096,6 +1219,8 @@ private fun ViewerBottomBar(
     onSetAs: () -> Unit,
     onInfo: () -> Unit,
     onRename: () -> Unit,
+    onCopyJson: () -> Unit,
+    onClearTags: () -> Unit,
     onMore: () -> Unit,
     moreMenu: @Composable () -> Unit,
     modifier: Modifier = Modifier,
@@ -1189,6 +1314,24 @@ private fun ViewerBottomBar(
                             Icon(
                                 Icons.Outlined.DriveFileRenameOutline,
                                 contentDescription = stringResource(UiR.string.action_rename),
+                                tint = Color.White,
+                            )
+                        }
+                    }
+                    "copy_json" -> {
+                        IconButton(onClick = onCopyJson) {
+                            Icon(
+                                Icons.Outlined.DataObject,
+                                contentDescription = stringResource(R.string.tag_copy_json),
+                                tint = Color.White,
+                            )
+                        }
+                    }
+                    "clear_tags" -> {
+                        IconButton(onClick = onClearTags) {
+                            Icon(
+                                Icons.Outlined.DeleteSweep,
+                                contentDescription = stringResource(R.string.tag_clear_tags),
                                 tint = Color.White,
                             )
                         }
