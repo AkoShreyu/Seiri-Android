@@ -423,7 +423,7 @@ class BridgeJobEngine(
                     albumName = job.albumName.ifBlank { null },
                 ),
                 options = BridgeJobOptions(
-                    profile = "android",
+                    profile = "desktop",
                     backup = job.backupEnabled,
                     policy = job.policy,
                 ),

@@ -917,7 +917,7 @@ class BridgeJobEngineTest {
                     item.itemKey in rejectedKeys -> CreatedItemStatus(item.itemKey, "rejected", rejectedKeys[item.itemKey])
                     item.itemKey in cachedKeys -> {
                         seqCounter++
-                        jobResults += BridgeTagResult(seqCounter, item.itemKey, "tagged", "rating: general\ncached_tag\n", 2, "general", "m1")
+                        jobResults += BridgeTagResult(seqCounter, item.itemKey, "tagged", """{"rating":{"general":0.9},"general":{"cached_tag":0.8}}""", 1, "general", "m1")
                         CreatedItemStatus(item.itemKey, "haveResult")
                     }
                     else -> CreatedItemStatus(item.itemKey, "needUpload")
@@ -965,7 +965,7 @@ class BridgeJobEngineTest {
             uploadedKeys += itemKey
             if (recordTaggedResult) {
                 seqCounter++
-                jobResults += BridgeTagResult(seqCounter, itemKey, "tagged", "rating: general\n1girl, solo\n", 3, "general", "wd-eva02@1234")
+                jobResults += BridgeTagResult(seqCounter, itemKey, "tagged", """{"rating":{"general":0.9},"general":{"1girl":0.9,"solo":0.8}}""", 2, "general", "wd-eva02@1234")
             }
             return BridgeApiResult.Success(PutProxyResult.Ok(PutChunkResponse(proxyFile.length(), complete = true)))
         }

@@ -88,7 +88,7 @@ class MediaRepositoryCacheTest {
                 tagsKnown = false,
             ),
         )
-        val saved = repository.saveSidecar(8, photo.absolutePath, "solo\n")
+        val saved = repository.saveSidecar(8, photo.absolutePath, """{"general":{"solo":0.9}}""")
         assertTrue(saved is SidecarSaveResult.Saved)
         val cached = repository.cachedItem(8)
         assertEquals(photo.absolutePath, cached?.path)

@@ -42,6 +42,11 @@ interface SidecarStore {
      * file in place.
      */
     fun write(mediaPath: String, text: String): SidecarStat
+
+    /** Deletes the sidecar if present and returns an empty [SidecarStat]. */
+    fun delete(mediaPath: String): SidecarStat {
+        throw UnsupportedOperationException("delete not implemented")
+    }
 }
 
 data class FolderSync(

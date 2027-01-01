@@ -48,6 +48,14 @@ object FileSidecarStore : SidecarStore {
         return SidecarStat(target.absolutePath, target.lastModified(), target.length())
     }
 
+    override fun delete(mediaPath: String): SidecarStat {
+        val target = SidecarFiles.fileFor(mediaPath)
+        if (target.exists() && !target.delete()) {
+            throw IOException("Could not delete ${target.path}")
+        }
+        return SidecarStat(path = null, mtimeMillis = 0L, sizeBytes = 0L)
+    }
+
     private fun moveIntoPlace(tmp: File, target: File) {
         try {
             Files.move(

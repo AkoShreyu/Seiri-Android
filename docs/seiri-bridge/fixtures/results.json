@@ -6,7 +6,7 @@
       "seq": 413,
       "itemKey": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
       "status": "tagged",
-      "sidecar": "rating: general\ncharacter: hatsune miku\n1girl, solo, long hair, smile\n",
+      "sidecar": "{\n    \"rating\": {\n        \"general\": 0.9903\n    },\n    \"character\": {\n        \"hatsune miku\": 0.87\n    },\n    \"general\": {\n        \"1girl\": 0.96,\n        \"long hair\": 0.91,\n        \"smile\": 0.78,\n        \"solo\": 0.94\n    }\n}\n",
       "tagCount": 4,
       "rating": "general",
       "modelSig": "wd-eva02-large-tagger-v3@9e768793:g0.35:c0.85:max128"

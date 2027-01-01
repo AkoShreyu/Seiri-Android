@@ -62,8 +62,8 @@ class SearchViewModelTest {
         val camera = "/storage/emulated/0/Pictures/Camera"
         val twitter = "/storage/emulated/0/Pictures/Twitter"
         val store = MemorySidecars()
-        store.put("$camera/a.jpg", "1girl\n")
-        store.put("$twitter/b.jpg", "1girl\n")
+        store.put("$camera/a.jpg", """{"general":{"1girl":0.9}}""")
+        store.put("$twitter/b.jpg", """{"general":{"1girl":0.9}}""")
         LibraryIndexer(database, store).index(
             media = listOf(
                 photo(1, "$camera/a.jpg"),
@@ -125,7 +125,7 @@ class SearchViewModelTest {
         }
 
         override fun stat(mediaPath: String): SidecarStat =
-            if (mediaPath in files) SidecarStat("$mediaPath.txt", 1, files.getValue(mediaPath).length.toLong())
+            if (mediaPath in files) SidecarStat("${mediaPath.substringBeforeLast('.')}.seiri.json", 1, files.getValue(mediaPath).length.toLong())
             else SidecarStat(null, 0, 0)
 
         override fun read(mediaPath: String): String = files.getValue(mediaPath)

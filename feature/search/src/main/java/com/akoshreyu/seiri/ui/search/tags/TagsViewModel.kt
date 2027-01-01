@@ -51,7 +51,10 @@ data class TagsUiState(
     val sort: TagSort = TagSort.Count,
     val tiles: List<TagTile> = emptyList(),
     val ratingTiles: List<TagTile> = emptyList(),
+    val artistTiles: List<TagTile> = emptyList(),
+    val franchiseTiles: List<TagTile> = emptyList(),
     val characterTiles: List<TagTile> = emptyList(),
+    val metaTiles: List<TagTile> = emptyList(),
     val generalTiles: List<TagTile> = emptyList(),
     val selected: Map<TagKey, ChipPolarity> = emptyMap(),
     val selectedLabels: Map<TagKey, String> = emptyMap(),
@@ -106,7 +109,10 @@ class TagsViewModel(
             TagSort.Name -> filtered.sortedWith(tileByName)
         }
         val rating = ArrayList<TagTile>()
+        val artists = ArrayList<TagTile>()
+        val franchises = ArrayList<TagTile>()
         val characters = ArrayList<TagTile>()
+        val meta = ArrayList<TagTile>()
         val general = ArrayList<TagTile>()
         val chosenLabels = if (chosen.isEmpty()) emptyMap() else HashMap<TagKey, String>(chosen.size)
         for (tile in sortedTiles) {
@@ -115,7 +121,10 @@ class TagsViewModel(
             }
             when (tile.category) {
                 TagCategory.RATING -> rating.add(tile)
+                TagCategory.ARTIST -> artists.add(tile)
+                TagCategory.FRANCHISE -> franchises.add(tile)
                 TagCategory.CHARACTER -> characters.add(tile)
+                TagCategory.META -> meta.add(tile)
                 else -> general.add(tile)
             }
         }
@@ -125,7 +134,10 @@ class TagsViewModel(
             sort = config.sort,
             tiles = sortedTiles,
             ratingTiles = rating,
+            artistTiles = artists,
+            franchiseTiles = franchises,
             characterTiles = characters,
+            metaTiles = meta,
             generalTiles = general,
             selected = chosen,
             selectedLabels = chosenLabels,

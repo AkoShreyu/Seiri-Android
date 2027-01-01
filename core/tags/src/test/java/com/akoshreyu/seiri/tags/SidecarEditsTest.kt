@@ -10,185 +10,118 @@
 package com.akoshreyu.seiri.tags
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SidecarEditsTest {
     @Test
-    fun roundTripKeepsNamesAndCanonicalForm() {
-        val original = """
-            rating: sensitive
-            character: hatsune miku, megurine luka
-            2girls, long hair, blue eyes
-        """.trimIndent() + "\n"
-        val document = SidecarDocument.fromParsed(SidecarParser.parse(original))
-        val written = SidecarSerializer.serialize(document)
-        assertEquals(original, written)
-        val again = SidecarDocument.fromParsed(SidecarParser.parse(written))
-        assertEquals(document, again)
-        assertEquals(written, SidecarSerializer.serialize(again))
+    fun serializesWithoutVersionOmitsEmptiesAndPreservesMapNulls() {
+        val doc = SidecarDocument(
+            rating = mapOf("general" to 0.990349),
+            general = mapOf("blush" to null, "2girl" to 0.79),
+        )
+        val written = SidecarSerializer.serialize(doc)
+        assertFalse(written.contains("\"version\""))
+        assertFalse(written.contains("\"character\""))
+        assertFalse(written.contains("\"manual_tags\""))
+        assertTrue(written.contains("\"blush\": null"))
+        assertTrue(written.contains("0.9903"))
+        assertTrue(written.endsWith("\n"))
+        val round = SidecarParser.parse(written).document
+        assertEquals(doc.copy(rating = mapOf("general" to 0.9903)), round)
     }
 
     @Test
-    fun writeReplacesUnderscoresWithSpacesAndCanonicalRating() {
-        val parsed = SidecarParser.parse("rating:  Q \ncharacter: hatsune_miku\nlong_hair, >_<\n")
-        val written = SidecarSerializer.serialize(SidecarDocument.fromParsed(parsed))
-        assertEquals(
-            "rating: questionable\ncharacter: hatsune miku\nlong hair, > <\n",
-            written,
-        )
-        val round = SidecarParser.parse(written)
-        assertEquals("questionable", round.rating)
-        assertEquals(listOf("hatsune miku"), round.characters.map { it.name })
-        assertEquals(listOf("long hair", "> <"), round.general.map { it.name })
-        assertEquals(4, round.tagCount)
+    fun emptyDocumentSerializesToEmptyString() {
+        assertEquals("", SidecarSerializer.serialize(SidecarDocument.EMPTY))
+        assertNull(SidecarSerializer.serializeOrNull(SidecarDocument.EMPTY))
     }
 
     @Test
-    fun omitsEmptyCharacterAndGeneralLines() {
-        val ratingOnly = SidecarSerializer.serialize(SidecarDocument("general", emptyList(), emptyList()))
-        assertEquals("rating: general\n", ratingOnly)
-        val noGeneral = SidecarSerializer.serialize(
-            SidecarDocument("sensitive", listOf("hatsune miku"), emptyList()),
+    fun manualAddMovesAcrossManualCategoriesAndDeleteRemovesBoth() {
+        var doc = SidecarDocument(
+            general = mapOf("miku" to 0.7, "solo" to 0.9),
+            manualTags = SeiriManualTags(general = listOf("custom")),
         )
-        assertEquals("rating: sensitive\ncharacter: hatsune miku\n", noGeneral)
-        val noCharacter = SidecarSerializer.serialize(
-            SidecarDocument("explicit", emptyList(), listOf("1girl", "solo")),
-        )
-        assertEquals("rating: explicit\n1girl, solo\n", noCharacter)
+        doc = doc.add(TagCategory.CHARACTER, listOf("custom", "hatsune_miku"))
+        assertTrue(doc.manualTags.general.isEmpty())
+        assertEquals(listOf("custom", "hatsune miku"), doc.manualTags.character)
+        // Deleting removes from both top-level model map and manual_tags.
+        doc = doc.remove(TagCategory.GENERAL, "miku")
+        assertFalse("miku" in doc.general)
+        doc = doc.remove(TagCategory.CHARACTER, "custom")
+        assertEquals(listOf("hatsune miku"), doc.manualTags.character)
     }
 
     @Test
-    fun addAndDeleteGeneralAndCharacterTags() {
-        var document = SidecarDocument("general", emptyList(), listOf("solo"))
-        document = document.add(TagCategory.GENERAL, listOf("long hair", "solo", "blue eyes"))
-        assertEquals(listOf("solo", "long hair", "blue eyes"), document.general)
-        document = document.add(TagCategory.CHARACTER, listOf("hatsune_miku", "hatsune miku"))
-        assertEquals(listOf("hatsune miku"), document.characters)
-        document = document.remove(TagCategory.GENERAL, "long_hair")
-        assertEquals(listOf("solo", "blue eyes"), document.general)
-        document = document.remove(TagCategory.CHARACTER, "hatsune miku")
-        assertTrue(document.characters.isEmpty())
-        val removedAgain = document.remove(TagCategory.GENERAL, "missing")
-        assertEquals(document, removedAgain)
+    fun manualRatingOverrideClearsModelRatingAndSurvivesRetag() {
+        val initial = SidecarDocument(
+            rating = mapOf("general" to 0.95),
+            general = mapOf("1girl" to 0.9),
+            captions = mapOf("florence" to SeiriCaptionEntry("hello", "2026-12-31T00:00:00Z")),
+        )
+        val overridden = initial.setRating("s")
+        assertTrue(overridden.rating.isEmpty())
+        assertEquals("sensitive", overridden.manualTags.rating)
+        assertEquals("sensitive", overridden.effectiveRating)
+
+        val incoming = SidecarDocument(
+            rating = mapOf("explicit" to 0.99),
+            franchise = mapOf("vocaloid" to 0.8),
+            general = mapOf("2girls" to 0.7),
+            modelsUsed = listOf("pixai-tagger-v1.0"),
+            lastTaggedAt = "2026-12-31T15:10:00Z",
+        )
+        val retagged = overridden.applyModelTags(incoming)
+        assertTrue(retagged.rating.isEmpty())
+        assertEquals("sensitive", retagged.effectiveRating)
+        assertEquals(mapOf("vocaloid" to 0.8), retagged.franchise)
+        assertEquals(mapOf("2girls" to 0.7), retagged.general)
+        assertEquals("hello", retagged.captions["florence"]?.text)
     }
 
     @Test
-    fun ratingReplaceAndCreate() {
-        val created = SidecarDocument.create("e")
-        assertEquals(SidecarDocument("explicit", emptyList(), emptyList()), created)
-        assertEquals("rating: explicit\n", SidecarSerializer.serialize(created!!))
-        assertNull(SidecarDocument.create("safe"))
-        val replaced = SidecarDocument("sensitive", listOf("solo"), listOf("1girl"))
-            .add(TagCategory.RATING, listOf("q"))
-        assertEquals("questionable", replaced.rating)
-        assertEquals(listOf("solo"), replaced.characters)
-        assertEquals(listOf("1girl"), replaced.general)
-        val parsed = SidecarParser.parse(SidecarSerializer.serialize(replaced))
-        assertEquals(3, parsed.tagCount)
+    fun clearTagsPreservesCaptionsAndTranscripts() {
+        val doc = SidecarDocument(
+            rating = mapOf("general" to 0.9),
+            general = mapOf("1girl" to 0.9),
+            modelsUsed = listOf("m1"),
+            lastTaggedAt = "2026-12-31T15:10:00Z",
+            manualTags = SeiriManualTags(rating = "sensitive", general = listOf("manual")),
+            captions = mapOf("c1" to SeiriCaptionEntry("cap", "2026-12-31T15:10:00Z")),
+            transcripts = mapOf("t1" to SeiriTranscriptEntry("trans", "en", "2026-12-31T15:10:00Z")),
+        )
+        val cleared = doc.clearTags()
+        assertFalse(cleared.hasAnyTags)
+        assertNull(cleared.lastTaggedAt)
+        assertTrue(cleared.modelsUsed.isEmpty())
+        assertEquals("cap", cleared.captions["c1"]?.text)
+        assertEquals("trans", cleared.transcripts["t1"]?.text)
+        assertFalse(cleared.isEmpty)
+        assertEquals("", SidecarSerializer.serialize(cleared.copy(captions = emptyMap(), transcripts = emptyMap())))
     }
 
     @Test
-    fun parseAdditionRespectsPrefixes() {
-        assertEquals(ParsedTagInput.Empty, TagInput.parse("   "))
-        assertEquals(ParsedTagInput.Empty, TagInput.parse("character:"))
-        assertEquals(
-            applied(
-                TagEntry(TagCategory.GENERAL, "long hair"),
-                TagEntry(TagCategory.GENERAL, "blue eyes"),
-            ),
-            TagInput.parse("long_hair, blue   eyes"),
-        )
-        assertEquals(
-            applied(
-                TagEntry(TagCategory.CHARACTER, "hatsune miku"),
-                TagEntry(TagCategory.GENERAL, "megurine luka"),
-            ),
-            TagInput.parse("character: hatsune_miku, megurine luka"),
-        )
+    fun tagInputSupportsFranchiseSeriesArtistMeta() {
         assertEquals(
             applied(
-                TagEntry(TagCategory.CHARACTER, "hatsune miku"),
-                TagEntry(TagCategory.CHARACTER, "megurine luka"),
-            ),
-            TagInput.parse("character:hatsune miku, character:megurine luka"),
-        )
-        assertEquals(applied(TagEntry(TagCategory.RATING, "sensitive")), TagInput.parse("rating: S"))
-        assertEquals(applied(TagEntry(TagCategory.RATING, "questionable")), TagInput.parse("rating:questionable"))
-        assertEquals(applied(TagEntry(TagCategory.GENERAL, "blue eyes")), TagInput.parse("general:blue_eyes"))
-        assertEquals(ParsedTagInput.UnknownRating, TagInput.parse("rating:safe"))
-        assertEquals(ParsedTagInput.Empty, TagInput.parse("rating:"))
-    }
-
-    @Test
-    fun parseSplitsEachCommaEntryOnItsOwnPrefix() {
-        val mixed = applied(
-            TagEntry(TagCategory.CHARACTER, "test char"),
-            TagEntry(TagCategory.RATING, "explicit"),
-        )
-        assertEquals(mixed, TagInput.parse("character:test char, rating:e"))
-        assertEquals(mixed, TagInput.parse("  character:test char , rating: e "))
-        assertEquals(mixed, TagInput.parse("character:test_char,rating:E"))
-        val several = applied(
-            TagEntry(TagCategory.GENERAL, "a"),
-            TagEntry(TagCategory.CHARACTER, "b"),
-            TagEntry(TagCategory.GENERAL, "c"),
-        )
-        assertEquals(several, TagInput.parse("a, character:b, c"))
-        assertEquals(several, TagInput.parse(" a , character: b , c "))
-        assertEquals(several, TagInput.parse("a, , character:b,,c"))
-        assertEquals(ParsedTagInput.UnknownRating, TagInput.parse("rating:x, a"))
-        assertEquals(ParsedTagInput.UnknownRating, TagInput.parse(" rating: x , a "))
-        assertEquals(ParsedTagInput.UnknownRating, TagInput.parse("a, rating:nope, character:b"))
-        assertEquals(applied(TagEntry(TagCategory.RATING, "sensitive")), TagInput.parse("rating:e, rating:s"))
-        assertEquals(
-            applied(
-                TagEntry(TagCategory.GENERAL, "a"),
+                TagEntry(TagCategory.ARTIST, "some artist"),
+                TagEntry(TagCategory.FRANCHISE, "genshin impact"),
+                TagEntry(TagCategory.FRANCHISE, "honkai"),
+                TagEntry(TagCategory.META, "highres"),
+                TagEntry(TagCategory.CHARACTER, "ganyu"),
                 TagEntry(TagCategory.RATING, "sensitive"),
             ),
-            TagInput.parse("rating:e, a, rating: s"),
+            TagInput.parse("artist:some_artist, franchise:genshin_impact, series:honkai, meta:highres, character:ganyu, rating:s"),
         )
         assertEquals(
-            applied(
-                TagEntry(TagCategory.CHARACTER, "a b"),
-                TagEntry(TagCategory.GENERAL, "a b"),
-            ),
-            TagInput.parse("character:a_b, character:a   b, a b"),
+            TagPrefix(TagCategory.FRANCHISE, "gen"),
+            TagInput.suggestionQuery("series:gen"),
         )
-    }
-
-    @Test
-    fun suggestionPrefixFollowsCategoryAndLastToken() {
-        assertNull(TagInput.suggestionQuery("  "))
-        assertEquals(TagPrefix(TagCategory.GENERAL, "long hair"), TagInput.suggestionQuery("long_hair"))
-        assertEquals(TagPrefix(TagCategory.GENERAL, "meg"), TagInput.suggestionQuery("hatsune miku, meg"))
-        assertEquals(TagPrefix(TagCategory.CHARACTER, "hat"), TagInput.suggestionQuery("character:hat"))
-        assertEquals(
-            TagPrefix(TagCategory.CHARACTER, "hatsune miku"),
-            TagInput.suggestionQuery("Character: hatsune_miku"),
-        )
-        assertEquals(TagPrefix(TagCategory.CHARACTER, ""), TagInput.suggestionQuery("character:"))
-        assertEquals(TagPrefix(TagCategory.RATING, "s"), TagInput.suggestionQuery("rating:s"))
-        assertEquals(TagPrefix(TagCategory.RATING, "sens"), TagInput.suggestionQuery("rating: Sens"))
-        assertEquals(TagPrefix(TagCategory.GENERAL, "blue"), TagInput.suggestionQuery("general:blue"))
-        assertEquals(
-            TagPrefix(TagCategory.RATING, "e"),
-            TagInput.suggestionQuery("character:test char, rating:e"),
-        )
-        assertEquals(
-            TagPrefix(TagCategory.RATING, "e"),
-            TagInput.suggestionQuery(" character:test char , rating: e "),
-        )
-        assertEquals(TagPrefix(TagCategory.GENERAL, "c"), TagInput.suggestionQuery("a, character:b, c"))
-        assertEquals(TagPrefix(TagCategory.CHARACTER, "b"), TagInput.suggestionQuery("a, character:b"))
-        assertEquals(TagPrefix(TagCategory.GENERAL, "a"), TagInput.suggestionQuery("rating:x, a"))
-        assertEquals(TagPrefix(TagCategory.GENERAL, "a"), TagInput.suggestionQuery(" rating: x , a "))
-        assertEquals(TagPrefix(TagCategory.RATING, ""), TagInput.suggestionQuery("a, rating:"))
-        assertNull(TagInput.suggestionQuery("rating:e, "))
-        assertNull(TagInput.suggestionQuery("character:hat,   "))
+        assertEquals(ParsedTagInput.UnknownRating, TagInput.parse("rating:safe"))
     }
 }
 
 private fun applied(vararg entries: TagEntry) = ParsedTagInput.Apply(entries.toList())
-

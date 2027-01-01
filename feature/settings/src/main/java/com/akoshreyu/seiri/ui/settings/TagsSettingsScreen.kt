@@ -192,7 +192,7 @@ fun TagsSettingsScreen(
                         "General" to Color(0xFF0073FF),
                         "Artist" to Color(0xFFFF2A2A),
                         "Character" to Color(0xFF00AA00),
-                        "Copyright" to Color(0xFFAA00AA),
+                        "Franchise" to Color(0xFFAA00AA),
                         "Meta" to Color(0xFFFF8800),
                     )
                     categories.forEachIndexed { index, (catName, catColor) ->

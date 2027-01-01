@@ -15,6 +15,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -25,6 +27,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.material.icons.Icons
@@ -33,13 +36,17 @@ import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.ArrowForward
 import androidx.compose.material.icons.automirrored.outlined.DriveFileMove
 import androidx.compose.material.icons.automirrored.outlined.VolumeMute
+import androidx.compose.material.icons.outlined.AutoStories
+import androidx.compose.material.icons.outlined.Brush
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.DriveFileRenameOutline
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.Label
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.RestartAlt
 import androidx.compose.material.icons.outlined.Share
@@ -49,10 +56,12 @@ import androidx.compose.material.icons.outlined.Tag
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material.icons.outlined.Wallpaper
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -112,16 +121,24 @@ private fun actionIcon(key: String): ImageVector = when (key) {
 private fun infoSectionLabel(key: String): String = when (key) {
     "info" -> "File Info & Metadata"
     "rating" -> "Rating"
+    "artist" -> "Artist"
+    "franchise" -> "Franchise"
     "characters" -> "Characters"
+    "meta" -> "Meta"
     "general" -> "General Tags"
+    "details" -> "Details, Captions & Transcripts"
     else -> key.replaceFirstChar { it.uppercase() }
 }
 
 private fun infoSectionIcon(key: String): ImageVector = when (key) {
     "info" -> Icons.Outlined.Info
     "rating" -> Icons.Outlined.Shield
+    "artist" -> Icons.Outlined.Brush
+    "franchise" -> Icons.Outlined.AutoStories
     "characters" -> Icons.Outlined.Person
+    "meta" -> Icons.Outlined.Label
     "general" -> Icons.Outlined.Tag
+    "details" -> Icons.Outlined.Description
     else -> Icons.Outlined.Info
 }
 
@@ -132,6 +149,7 @@ fun ViewerSettingsScreen(
     animatedImageControlsEnabled: Boolean,
     viewerHideTitle: Boolean,
     viewerHideInfoFilename: Boolean,
+    viewerConfidenceStyle: String = UserPreferences.CONFIDENCE_PERCENT,
     viewerQuickActions: List<String>,
     viewerOverflowActions: List<String>,
     viewerInfoOrder: List<String>,
@@ -140,6 +158,7 @@ fun ViewerSettingsScreen(
     onAnimatedImageControlsEnabled: (Boolean) -> Unit,
     onViewerHideTitle: (Boolean) -> Unit,
     onViewerHideInfoFilename: (Boolean) -> Unit,
+    onViewerConfidenceStyle: (String) -> Unit = {},
     onUpdateViewerQuickActions: (List<String>) -> Unit,
     onUpdateViewerOverflowActions: (List<String>) -> Unit,
     onResetViewerActions: () -> Unit,
@@ -207,6 +226,61 @@ fun ViewerSettingsScreen(
                         onCheckedChange = onViewerHideInfoFilename,
                         icon = Icons.Outlined.VisibilityOff,
                     )
+                }
+            }
+
+            // Confidence Score Display Style
+            item {
+                Text(
+                    text = "TAG CONFIDENCE SCORES",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.primary,
+                    letterSpacing = 0.5.sp,
+                    modifier = Modifier.padding(start = 24.dp, top = 20.dp, bottom = 6.dp),
+                )
+            }
+
+            item {
+                SettingsCardGroup {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.settings_viewer_confidence_desc),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        val options = listOf(
+                            UserPreferences.CONFIDENCE_PERCENT to stringResource(R.string.settings_viewer_confidence_percent),
+                            UserPreferences.CONFIDENCE_DECIMAL to stringResource(R.string.settings_viewer_confidence_decimal),
+                            UserPreferences.CONFIDENCE_BAR to stringResource(R.string.settings_viewer_confidence_bar),
+                            UserPreferences.CONFIDENCE_HIDDEN to stringResource(R.string.settings_viewer_confidence_hidden),
+                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            for ((key, label) in options) {
+                                FilterChip(
+                                    selected = viewerConfidenceStyle == key,
+                                    onClick = { onViewerConfidenceStyle(key) },
+                                    label = { Text(label) },
+                                )
+                            }
+                        }
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            ConfidencePreviewChip(label = "2girls", score = 0.81, style = viewerConfidenceStyle)
+                            ConfidencePreviewChip(label = "blush", score = 0.43, style = viewerConfidenceStyle)
+                            ConfidencePreviewChip(label = "custom tag", score = null, style = viewerConfidenceStyle)
+                        }
+                    }
                 }
             }
 
@@ -570,6 +644,53 @@ fun ViewerSettingsScreen(
 
             item {
                 Spacer(Modifier.height(32.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun ConfidencePreviewChip(
+    label: String,
+    score: Double?,
+    style: String,
+) {
+    Surface(
+        shape = RoundedCornerShape(8.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+    ) {
+        Column(modifier = Modifier.width(IntrinsicSize.Max)) {
+            Row(
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                if (score != null && style == UserPreferences.CONFIDENCE_PERCENT) {
+                    Text(
+                        text = "${(score * 100).toInt()}%",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                } else if (score != null && style == UserPreferences.CONFIDENCE_DECIMAL) {
+                    Text(
+                        text = String.format(java.util.Locale.US, "%.2f", score),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            if (score != null && style == UserPreferences.CONFIDENCE_BAR) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(score.toFloat().coerceIn(0f, 1f))
+                        .height(2.5.dp)
+                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.7f)),
+                )
             }
         }
     }

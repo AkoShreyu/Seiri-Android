@@ -227,7 +227,10 @@ internal fun TagsContent(
                 else -> TagGrid(
                     tiles = state.tiles,
                     ratingTiles = state.ratingTiles,
+                    artistTiles = state.artistTiles,
+                    franchiseTiles = state.franchiseTiles,
                     characterTiles = state.characterTiles,
+                    metaTiles = state.metaTiles,
                     generalTiles = state.generalTiles,
                     selected = state.selected,
                     selecting = selecting,
@@ -543,7 +546,10 @@ private fun CategoryHeader(
 private fun TagGrid(
     tiles: List<TagTile>,
     ratingTiles: List<TagTile>,
+    artistTiles: List<TagTile>,
+    franchiseTiles: List<TagTile>,
     characterTiles: List<TagTile>,
+    metaTiles: List<TagTile>,
     generalTiles: List<TagTile>,
     selected: Map<TagKey, ChipPolarity>,
     selecting: Boolean,
@@ -555,15 +561,32 @@ private fun TagGrid(
     onOpen: (TagKey) -> Unit,
     bottomContentPadding: Dp,
 ) {
-    val hasPreSplit = ratingTiles.isNotEmpty() || characterTiles.isNotEmpty() || generalTiles.isNotEmpty()
+    val hasPreSplit = ratingTiles.isNotEmpty() || artistTiles.isNotEmpty() ||
+        franchiseTiles.isNotEmpty() || characterTiles.isNotEmpty() ||
+        metaTiles.isNotEmpty() || generalTiles.isNotEmpty()
     val ratingTags = remember(hasPreSplit, ratingTiles, tiles) {
         if (hasPreSplit) ratingTiles else tiles.filter { it.category == TagCategory.RATING }
+    }
+    val artistTags = remember(hasPreSplit, artistTiles, tiles) {
+        if (hasPreSplit) artistTiles else tiles.filter { it.category == TagCategory.ARTIST }
+    }
+    val franchiseTags = remember(hasPreSplit, franchiseTiles, tiles) {
+        if (hasPreSplit) franchiseTiles else tiles.filter { it.category == TagCategory.FRANCHISE }
     }
     val characterTags = remember(hasPreSplit, characterTiles, tiles) {
         if (hasPreSplit) characterTiles else tiles.filter { it.category == TagCategory.CHARACTER }
     }
+    val metaTags = remember(hasPreSplit, metaTiles, tiles) {
+        if (hasPreSplit) metaTiles else tiles.filter { it.category == TagCategory.META }
+    }
     val generalTags = remember(hasPreSplit, generalTiles, tiles) {
-        if (hasPreSplit) generalTiles else tiles.filter { it.category != TagCategory.RATING && it.category != TagCategory.CHARACTER }
+        if (hasPreSplit) generalTiles else tiles.filter {
+            it.category != TagCategory.RATING &&
+                it.category != TagCategory.ARTIST &&
+                it.category != TagCategory.FRANCHISE &&
+                it.category != TagCategory.CHARACTER &&
+                it.category != TagCategory.META
+        }
     }
 
     LazyVerticalGrid(
@@ -614,7 +637,53 @@ private fun TagGrid(
                 }
             }
 
-            // 2. Characters Category (Collapsible)
+            // 2. Artist Category
+            if (artistTags.isNotEmpty()) {
+                item(span = { GridItemSpan(maxLineSpan) }, key = "header_artist") {
+                    CategoryHeader(title = "ARTISTS", count = artistTags.size)
+                }
+                items(
+                    count = artistTags.size,
+                    key = { artistTags[it].key.let { k -> "${k.category}:${k.name}" } },
+                    contentType = { "chip" },
+                ) { index ->
+                    val tag = artistTags[index]
+                    TagChipItem(
+                        tag = tag,
+                        polarity = selected[tag.key],
+                        showCount = showCounts,
+                        onClick = {
+                            if (selecting) onCycle(tag.key) else onOpen(tag.key)
+                        },
+                        onLongClick = { onCycle(tag.key) },
+                    )
+                }
+            }
+
+            // 3. Franchise Category
+            if (franchiseTags.isNotEmpty()) {
+                item(span = { GridItemSpan(maxLineSpan) }, key = "header_franchise") {
+                    CategoryHeader(title = "FRANCHISE", count = franchiseTags.size)
+                }
+                items(
+                    count = franchiseTags.size,
+                    key = { franchiseTags[it].key.let { k -> "${k.category}:${k.name}" } },
+                    contentType = { "chip" },
+                ) { index ->
+                    val tag = franchiseTags[index]
+                    TagChipItem(
+                        tag = tag,
+                        polarity = selected[tag.key],
+                        showCount = showCounts,
+                        onClick = {
+                            if (selecting) onCycle(tag.key) else onOpen(tag.key)
+                        },
+                        onLongClick = { onCycle(tag.key) },
+                    )
+                }
+            }
+
+            // 4. Characters Category (Collapsible)
             if (characterTags.isNotEmpty()) {
                 item(span = { GridItemSpan(maxLineSpan) }, key = "header_characters") {
                     CategoryHeader(
@@ -645,7 +714,30 @@ private fun TagGrid(
                 }
             }
 
-            // 3. General Tags Category
+            // 5. Meta Category
+            if (metaTags.isNotEmpty()) {
+                item(span = { GridItemSpan(maxLineSpan) }, key = "header_meta") {
+                    CategoryHeader(title = "META", count = metaTags.size)
+                }
+                items(
+                    count = metaTags.size,
+                    key = { metaTags[it].key.let { k -> "${k.category}:${k.name}" } },
+                    contentType = { "chip" },
+                ) { index ->
+                    val tag = metaTags[index]
+                    TagChipItem(
+                        tag = tag,
+                        polarity = selected[tag.key],
+                        showCount = showCounts,
+                        onClick = {
+                            if (selecting) onCycle(tag.key) else onOpen(tag.key)
+                        },
+                        onLongClick = { onCycle(tag.key) },
+                    )
+                }
+            }
+
+            // 6. General Tags Category
             if (generalTags.isNotEmpty()) {
                 item(span = { GridItemSpan(maxLineSpan) }, key = "header_general") {
                     CategoryHeader(title = "TAGS", count = generalTags.size)

@@ -36,7 +36,7 @@
     <string name="settings_tags_show_counts">Show Tag Counts</string>
     <string name="settings_tags_show_counts_detail">Display usage count on tag chips.</string>
     <string name="settings_tags_group_by_category">Group tags by category</string>
-    <string name="settings_tags_group_by_category_detail">Display tags organized into Rating, Characters, and General sections.</string>
+    <string name="settings_tags_group_by_category_detail">Display tags organized by category (Rating, Artist, Franchise, Characters, Meta, and General).</string>
     <string name="settings_tags_auto_collapse_characters">Auto-collapse characters</string>
     <string name="settings_tags_auto_collapse_characters_detail">Keep the characters category collapsed by default when opening the Tags tab.</string>
     <string name="settings_tags_danbooru_legend_detail">Danbooru-standard tag classification system used for ordering and metadata.</string>
@@ -81,7 +81,7 @@
     <string name="settings_misc_rescan">Rescan media</string>
     <string name="settings_misc_rescan_detail">Scan device storage for new and modified media files.</string>
     <string name="settings_misc_reindex_tags">Rebuild tag index</string>
-    <string name="settings_misc_reindex_tags_detail">Re-read all sidecar .txt files and update tag catalog.</string>
+    <string name="settings_misc_reindex_tags_detail">Re-read all .seiri.json sidecar files and update tag catalog.</string>
     <string name="settings_misc_clear_cache">Clear thumbnail cache</string>
     <string name="settings_misc_clear_cache_detail">Free memory and disk space used by cached image thumbnails.</string>
     <string name="settings_misc_cache_cleared">Thumbnail cache cleared.</string>
@@ -116,8 +116,18 @@
     <string name="settings_action_to_toolbar">To Toolbar</string>
     <string name="info_section_info">File Info &amp; Metadata</string>
     <string name="info_section_rating">Rating</string>
+    <string name="info_section_artist">Artist</string>
+    <string name="info_section_franchise">Franchise</string>
     <string name="info_section_characters">Characters</string>
+    <string name="info_section_meta">Meta</string>
     <string name="info_section_general">General Tags</string>
+    <string name="info_section_details">Details, Captions &amp; Transcripts</string>
+    <string name="settings_viewer_confidence_title">Tag confidence scores</string>
+    <string name="settings_viewer_confidence_desc">Choose how model confidence scores are displayed on tags in the viewer info sheet.</string>
+    <string name="settings_viewer_confidence_percent">Percent (81%)</string>
+    <string name="settings_viewer_confidence_decimal">Decimal (0.81)</string>
+    <string name="settings_viewer_confidence_bar">Fill bar</string>
+    <string name="settings_viewer_confidence_hidden">Hidden</string>
     <string name="viewer_action_share">Share</string>
     <string name="viewer_action_favorite">Favorite</string>
     <string name="viewer_action_delete">Delete</string>
@@ -146,11 +156,11 @@
     <string name="bridge_policy_title">If photos already have tags</string>
     <string name="bridge_policy_merge">Merge (Default)</string>
     <string name="bridge_policy_replace">Replace</string>
-    <string name="bridge_policy_help">Merge keeps hand-edited tags and appends new ones at the end. Replace overwrites the .txt sidecar.</string>
+    <string name="bridge_policy_help">Refreshes model tags in .seiri.json while preserving manual tags, rating overrides, captions, and transcripts.</string>
     <string name="bridge_backup_default">Back up originals by default</string>
     <string name="bridge_backup_default_summary">Upload untouched originals after tagging when enabled on your PC</string>
     <string name="bridge_backup_albums_title">Albums backed up automatically</string>
     <string name="bridge_clear_finished">Clear finished jobs</string>
-    <string name="bridge_clear_finished_summary">Remove finished job history (never deletes .txt files)</string>
+    <string name="bridge_clear_finished_summary">Remove finished job history (never deletes .seiri.json files)</string>
     <string name="bridge_cleared_snackbar">Finished jobs cleared.</string>
 </resources>

@@ -266,7 +266,8 @@ class LibraryIndexer(
             val parent = AlbumGrouping.parentFolderPath(row.media.path) ?: continue
             val folderId = folderIds[parent] ?: continue
             val parsed = row.parsed
-            entities += row.media.toEntity(folderId, row.stat, parsed, tags.size)
+            val tagCount = parsed?.tagCount ?: 0
+            entities += row.media.toEntity(folderId, row.stat, parsed, tagCount)
             for (ref in tags) {
                 val tagId = tagCache[ref.name to ref.category]
                     ?: tagId(dao, tagCache, ref.name, ref.category)
@@ -279,11 +280,12 @@ class LibraryIndexer(
 
     private fun tagRefs(parsed: ParsedSidecar?): List<TagRef> {
         if (parsed == null) return emptyList()
-        val refs = ArrayList<TagRef>(parsed.tagCount)
+        val refs = ArrayList<TagRef>(parsed.tagCount + 1)
         val rating = parsed.rating
         if (rating != null) refs += TagRef(rating, TagCategory.RATING)
-        for (tag in parsed.characters) refs += TagRef(tag.name, TagCategory.CHARACTER)
-        for (tag in parsed.general) refs += TagRef(tag.name, TagCategory.GENERAL)
+        for (category in TagCategory.TAG_CATEGORIES) {
+            for (tag in parsed.tagsFor(category)) refs += TagRef(tag.name, category)
+        }
         return refs
     }
 

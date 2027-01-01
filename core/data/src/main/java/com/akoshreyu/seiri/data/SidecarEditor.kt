@@ -186,7 +186,7 @@ class SidecarEditor(
             gate {
                 val stamp = database.library().sidecarStamp(itemId)
                 // No row means the photo was deleted. That used to match a missing sidecar and
-                // write an orphan .txt beside the old path.
+                // write an orphan .seiri.json beside the old path.
                 if (stamp == null) {
                     result = SidecarSaveResult.Failed
                     return@gate
@@ -197,13 +197,38 @@ class SidecarEditor(
                     result = reload(itemId, path, stat)
                     return@gate
                 }
+                if (text.isBlank()) {
+                    val deleted = try {
+                        sidecars.delete(path)
+                    } catch (_: IOException) {
+                        result = SidecarSaveResult.Failed
+                        return@gate
+                    }
+                    updateIndex(itemId, EMPTY, deleted)
+                    result = SidecarSaveResult.Saved(EMPTY, deleted, "")
+                    return@gate
+                }
+                val parsed = SidecarParser.parseOrNull(text) ?: run {
+                    result = SidecarSaveResult.Failed
+                    return@gate
+                }
+                if (parsed.isEmpty) {
+                    val deleted = try {
+                        sidecars.delete(path)
+                    } catch (_: IOException) {
+                        result = SidecarSaveResult.Failed
+                        return@gate
+                    }
+                    updateIndex(itemId, EMPTY, deleted)
+                    result = SidecarSaveResult.Saved(EMPTY, deleted, "")
+                    return@gate
+                }
                 val written = try {
                     sidecars.write(path, text)
                 } catch (_: IOException) {
                     result = SidecarSaveResult.Failed
                     return@gate
                 }
-                val parsed = SidecarParser.parse(text)
                 updateIndex(itemId, parsed, written)
                 result = SidecarSaveResult.Saved(parsed, written, text)
             }
@@ -271,11 +296,12 @@ class SidecarEditor(
     }
 
     private fun tagRefs(parsed: ParsedSidecar): List<TagRef> {
-        val refs = ArrayList<TagRef>(parsed.tagCount)
+        val refs = ArrayList<TagRef>(parsed.tagCount + 1)
         val rating = parsed.rating
         if (rating != null) refs += TagRef(rating, TagCategory.RATING)
-        for (tag in parsed.characters) refs += TagRef(tag.name, TagCategory.CHARACTER)
-        for (tag in parsed.general) refs += TagRef(tag.name, TagCategory.GENERAL)
+        for (category in TagCategory.TAG_CATEGORIES) {
+            for (tag in parsed.tagsFor(category)) refs += TagRef(tag.name, category)
+        }
         return refs
     }
 
@@ -291,12 +317,6 @@ class SidecarEditor(
     private companion object {
         const val REFERENCE_BATCH_SIZE = 1000
         const val MAX_SUGGEST_QUERY = 48
-        val EMPTY = ParsedSidecar(
-            rating = null,
-            ratingLabel = null,
-            characters = emptyList(),
-            general = emptyList(),
-            hasCharacterLine = false,
-        )
+        val EMPTY = ParsedSidecar.EMPTY
     }
 }

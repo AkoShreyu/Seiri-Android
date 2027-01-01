@@ -23,6 +23,7 @@ import com.akoshreyu.seiri.data.MediaRepository
 import com.akoshreyu.seiri.data.ScannedMedia
 import com.akoshreyu.seiri.data.UserPreferences
 import com.akoshreyu.seiri.data.db.SeiriDatabase
+import com.akoshreyu.seiri.tags.SidecarParser
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -73,7 +74,7 @@ class SidecarWriteBackTest {
     }
 
     @Test
-    fun mergePreservesOrderAndExistingRatingWhileReplaceOverwritesAndConflictSkips() = runBlocking {
+    fun mergeAndReplacePreserveManualTagsCaptionsAndTranscriptsAndConflictSkips() = runBlocking {
         val folder = File(tempRoot, "Album").apply { mkdirs() }
         val fNew = File(folder, "new.jpg").apply { writeBytes(byteArrayOf(1)) }
         val fMerge = File(folder, "merge.jpg").apply { writeBytes(byteArrayOf(2)) }
@@ -81,8 +82,37 @@ class SidecarWriteBackTest {
         val fConflict = File(folder, "conflict.jpg").apply { writeBytes(byteArrayOf(4)) }
         val fEmpty = File(folder, "empty.jpg").apply { writeBytes(byteArrayOf(5)) }
 
-        FileSidecarStore.write(fMerge.absolutePath, "rating: sensitive\ncharacter: frieren\nblue eyes, staff\n")
-        FileSidecarStore.write(fReplace.absolutePath, "rating: explicit\nold tag\n")
+        FileSidecarStore.write(
+            fMerge.absolutePath,
+            """
+            {
+              "rating": { "general": 0.9 },
+              "general": { "old model": 0.5 },
+              "manual_tags": {
+                "rating": "sensitive",
+                "character": ["frieren"],
+                "general": ["custom note"]
+              },
+              "captions": {
+                "florence": { "text": "Keep me", "updated_at": "2026-12-31T00:00:00Z" }
+              },
+              "transcripts": {
+                "whisper": { "text": "Keep transcript", "lang": "en", "updated_at": "2026-12-31T00:00:00Z" }
+              }
+            }
+            """.trimIndent() + "\n",
+        )
+        FileSidecarStore.write(
+            fReplace.absolutePath,
+            """
+            {
+              "rating": { "explicit": 0.99 },
+              "general": { "old tag": 0.7 },
+              "manual_tags": { "general": ["hand kept"] },
+              "captions": { "c1": { "text": "Keep caption", "updated_at": "2026-12-31T00:00:00Z" } }
+            }
+            """.trimIndent() + "\n",
+        )
 
         val scanned = listOf(
             scanned(1, fNew),
@@ -114,52 +144,63 @@ class SidecarWriteBackTest {
         )
 
         // Simulate external tag edit on fConflict mid-job.
-        FileSidecarStore.write(fConflict.absolutePath, "rating: general\nhand_edited\n")
+        FileSidecarStore.write(fConflict.absolutePath, """{"rating":{"general":0.9},"general":{"hand_edited":1.0}}""")
 
-        // Apply merge batch for items 1, 2, 4, 5
         val outcomeMerge = writeBack.applyResults(
             localJobId = jobId,
             chunkIndex = 0,
             policy = BridgePolicy.MERGE,
             results = listOf(
-                BridgeTagResult(1, "key-new", "tagged", "rating: general\n1girl, solo\n", 3, "general", "m1"),
-                BridgeTagResult(2, "key-merge", "tagged", "rating: general\ncharacter: frieren, fern\n1girl, blue_eyes, smile\n", 6, "general", "m1"),
-                BridgeTagResult(3, "key-conflict", "tagged", "rating: general\n1girl\n", 2, "general", "m1"),
-                BridgeTagResult(4, "key-empty", "tagged", "", 0, null, "m1"),
+                BridgeTagResult(1, "key-new", "tagged", """{"rating":{"general":0.9},"general":{"1girl":0.95,"solo":0.8}}""", 2, "general", "pixai-v1@abc:g0.35"),
+                BridgeTagResult(2, "key-merge", "tagged", """{"rating":{"explicit":0.95},"franchise":{"sousou no frieren":0.8},"general":{"1girl":0.9}}""", 2, "explicit", "pixai-v1@abc"),
+                BridgeTagResult(3, "key-conflict", "tagged", """{"rating":{"general":0.9},"general":{"1girl":0.9}}""", 1, "general", "pixai-v1@abc"),
+                BridgeTagResult(4, "key-empty", "tagged", "", 0, null, "pixai-v1@abc"),
             ),
         )
         assertEquals(3, outcomeMerge.written)
         assertEquals(1, outcomeMerge.skippedConflicts)
         assertTrue(outcomeMerge.hadConflict)
 
-        // Check merge kept existing rating and appended unique tags at the end in order.
-        assertEquals(
-            "rating: sensitive\ncharacter: frieren, fern\nblue eyes, staff, 1girl, smile\n",
-            FileSidecarStore.read(fMerge.absolutePath),
-        )
-        // Check new file written and empty sidecar file created (not untagged anymore).
-        assertEquals("rating: general\n1girl, solo\n", FileSidecarStore.read(fNew.absolutePath))
-        assertTrue(FileSidecarStore.stat(fEmpty.absolutePath).exists)
-        assertEquals("", FileSidecarStore.read(fEmpty.absolutePath))
-        // Check conflict was NOT overwritten.
-        assertEquals("rating: general\nhand_edited\n", FileSidecarStore.read(fConflict.absolutePath))
+        val mergedDoc = SidecarParser.parse(FileSidecarStore.read(fMerge.absolutePath)).document
+        assertTrue(mergedDoc.rating.isEmpty())
+        assertEquals("sensitive", mergedDoc.effectiveRating)
+        assertEquals(mapOf("sousou no frieren" to 0.8), mergedDoc.franchise)
+        assertEquals(mapOf("1girl" to 0.9), mergedDoc.general)
+        assertEquals(listOf("frieren"), mergedDoc.manualTags.character)
+        assertEquals(listOf("custom note"), mergedDoc.manualTags.general)
+        assertEquals("Keep me", mergedDoc.captions["florence"]?.text)
+        assertEquals("Keep transcript", mergedDoc.transcripts["whisper"]?.text)
+        assertEquals(listOf("pixai-v1"), mergedDoc.modelsUsed)
+        assertTrue(!mergedDoc.lastTaggedAt.isNullOrBlank())
 
-        // Check replace policy overwrites.
+        val newDoc = SidecarParser.parse(FileSidecarStore.read(fNew.absolutePath)).document
+        assertEquals("general", newDoc.effectiveRating)
+        assertEquals(2, newDoc.effectiveTagCount)
+        assertEquals(listOf("pixai-v1"), newDoc.modelsUsed)
+
+        // Empty result deletes/leaves no file on disk instead of writing {}.
+        assertFalse(FileSidecarStore.stat(fEmpty.absolutePath).exists)
+        // Conflict was NOT overwritten.
+        assertTrue(FileSidecarStore.read(fConflict.absolutePath).contains("hand_edited"))
+
+        // Replace policy still preserves manual_tags and captions per user decision #2.
         val outcomeReplace = writeBack.applyResults(
             localJobId = jobId,
             chunkIndex = 0,
             policy = BridgePolicy.REPLACE,
             results = listOf(
-                BridgeTagResult(5, "key-replace", "tagged", "rating: general\nreplaced_tag\n", 2, "general", "m1"),
+                BridgeTagResult(5, "key-replace", "tagged", """{"rating":{"general":0.9},"general":{"replaced tag":0.85}}""", 1, "general", "m1"),
             ),
         )
         assertEquals(1, outcomeReplace.written)
-        assertEquals("rating: general\nreplaced_tag\n", FileSidecarStore.read(fReplace.absolutePath))
+        val replacedDoc = SidecarParser.parse(FileSidecarStore.read(fReplace.absolutePath)).document
+        assertEquals(mapOf("replaced tag" to 0.85), replacedDoc.general)
+        assertEquals(listOf("hand kept"), replacedDoc.manualTags.general)
+        assertEquals("Keep caption", replacedDoc.captions["c1"]?.text)
 
-        // Verify badges published to MediaRepository flows without extra refresh.
         val badges = repository.tagBadges.value
-        assertEquals(3, badges[1L]?.tagCount)
-        assertEquals(true, badges[5L]?.hasSidecar)
+        assertEquals(2, badges[1L]?.tagCount)
+        assertEquals(false, badges[5L]?.hasSidecar)
         assertEquals(0, badges[5L]?.tagCount)
     }
 
@@ -187,11 +228,11 @@ class SidecarWriteBackTest {
             localJobId = jobId,
             chunkIndex = 0,
             policy = BridgePolicy.REPLACE,
-            results = listOf(BridgeTagResult(1, "key-gone", "tagged", "rating: general\nsolo\n", 2, "general", "m1")),
+            results = listOf(BridgeTagResult(1, "key-gone", "tagged", """{"rating":{"general":0.9},"general":{"solo":0.8}}""", 1, "general", "m1")),
         )
         assertEquals(0, outcome.written)
         assertFalse(FileSidecarStore.stat(photo.absolutePath).exists)
-        assertFalse(File(folder, "gone.txt").exists())
+        assertFalse(File(folder, "gone.seiri.json").exists())
         val stored = bridgeDb.bridge().itemsByKey(jobId, 0, "key-gone").single()
         assertEquals(BridgeItemState.SKIPPED, stored.state)
         assertEquals("media_missing", stored.error)

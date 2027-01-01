@@ -117,6 +117,9 @@ class SettingsViewModel(private val preferences: UserPreferences) : ViewModel() 
     val viewerInfoOrder: StateFlow<List<String>> = preferences.viewerInfoOrder
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), UserPreferences.DEFAULT_VIEWER_INFO_ORDER)
 
+    val viewerConfidenceStyle: StateFlow<String> = preferences.viewerConfidenceStyle
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), UserPreferences.CONFIDENCE_PERCENT)
+
     val zoomedInLayout: StateFlow<String> = preferences.zoomedInLayout
         .stateIn(viewModelScope, SharingStarted.Eagerly, UserPreferences.ZOOMED_IN_RIVER)
 
@@ -216,6 +219,10 @@ class SettingsViewModel(private val preferences: UserPreferences) : ViewModel() 
 
     fun setViewerHideInfoFilename(hide: Boolean) {
         viewModelScope.launch { preferences.setViewerHideInfoFilename(hide) }
+    }
+
+    fun setViewerConfidenceStyle(style: String) {
+        viewModelScope.launch { preferences.setViewerConfidenceStyle(style) }
     }
 
     fun setViewerQuickActions(actions: List<String>) {

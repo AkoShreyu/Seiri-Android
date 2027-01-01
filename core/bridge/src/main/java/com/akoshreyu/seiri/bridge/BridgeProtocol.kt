@@ -120,7 +120,7 @@ data class BridgeJobSource(
 
 @Serializable
 data class BridgeJobOptions(
-    val profile: String = "android",
+    val profile: String = "desktop",
     val backup: Boolean = false,
     val policy: String = "merge",
 )

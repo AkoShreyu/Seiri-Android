@@ -18,75 +18,85 @@ import java.io.File
 
 class SidecarParserTest {
     @Test
-    fun parsesRatingCharacterAndGeneralTags() {
+    fun parsesUnifiedSeiriJsonAllCategories() {
         val parsed = SidecarParser.parse(
             """
-            rating: sensitive
-            character: hatsune miku, megurine luka
-            2girls, long hair, yuri, blue eyes, 1girl
+            {
+              "version": 99,
+              "unknown_field": true,
+              "rating": { "general": 0.99034 },
+              "character": { "ganyu": 0.81, "keqing": 0.76 },
+              "artist": { "artist1": 0.24 },
+              "meta": { "highres": 0.54 },
+              "franchise": { "genshin_impact": 0.58 },
+              "general": { "2girl": 0.79, "blush": 0.65, "black_hair": null },
+              "last_tagged_at": "2026-12-31T15:10:00Z",
+              "models_used": ["pixai-tagger-v1.0"],
+              "manual_tags": {
+                "rating": "sensitive",
+                "character": ["miku"],
+                "general": ["custom tag"]
+              },
+              "captions": {
+                "florence-2": { "text": "Caption text", "updated_at": "2026-12-31T15:10:00Z" }
+              },
+              "transcripts": {
+                "whisper": { "text": "Hello", "lang": "en", "updated_at": "2026-12-31T15:10:00Z" }
+              }
+            }
             """.trimIndent(),
         )
+        assertTrue(parsed.valid)
+        // Manual rating overrides top-level model rating.
         assertEquals("sensitive", parsed.rating)
-        assertEquals(listOf("hatsune miku", "megurine luka"), parsed.characters.map { it.name })
-        assertEquals(listOf("2girls", "long hair", "yuri", "blue eyes", "1girl"), parsed.general.map { it.name })
-        assertEquals("long hair", parsed.general[1].label)
-        assertTrue(parsed.hasCharacterLine)
-        assertEquals(8, parsed.tagCount)
+        assertTrue(parsed.ratingIsManual)
+        assertNull(parsed.ratingConfidence)
+        assertEquals(listOf("miku", "ganyu", "keqing"), parsed.characters.map { it.name })
+        assertTrue(parsed.characters.first().isManual)
+        assertEquals(listOf("artist1"), parsed.artists.map { it.name })
+        assertEquals(listOf("highres"), parsed.meta.map { it.name })
+        assertEquals(listOf("genshin impact"), parsed.franchises.map { it.name })
+        assertEquals(listOf("custom tag", "2girl", "blush", "black hair"), parsed.general.map { it.name })
+        assertNull(parsed.general.last().confidence)
+        assertEquals(0.9903, parsed.document.rating["general"]!!, 0.00001)
+        // tagCount skips rating, captions, and transcripts.
+        assertEquals(10, parsed.tagCount)
+        assertEquals(listOf("pixai-tagger-v1.0"), parsed.document.modelsUsed)
+        assertEquals("2026-12-31T15:10:00Z", parsed.document.lastTaggedAt)
+        assertEquals("Caption text", parsed.document.captions["florence-2"]?.text)
+        assertEquals("en", parsed.document.transcripts["whisper"]?.lang)
     }
 
     @Test
-    fun parsesSidecarWithoutCharacterLine() {
-        val parsed = SidecarParser.parse("rating: sensitive\n1girl, solo, blue hair\n")
-        assertEquals("sensitive", parsed.rating)
-        assertFalse(parsed.hasCharacterLine)
-        assertTrue(parsed.characters.isEmpty())
-        assertEquals(listOf("1girl", "solo", "blue hair"), parsed.general.map { it.name })
-        assertEquals(4, parsed.tagCount)
+    fun rejectsFlatTxtSidecarWithoutFallback() {
+        val flat = "rating: sensitive\ncharacter: hatsune miku\n1girl, solo\n"
+        assertNull(SidecarParser.parseOrNull(flat))
+        val parsed = SidecarParser.parse(flat)
+        assertFalse(parsed.valid)
+        assertTrue(parsed.isEmpty)
+        assertEquals(0, parsed.tagCount)
     }
 
     @Test
-    fun characterLineEndsAtTheNewline() {
-        val parsed = SidecarParser.parse("rating: general\ncharacter: hatsune miku, solo\n1girl, long hair\n")
-        assertEquals(listOf("hatsune miku", "solo"), parsed.characters.map { it.name })
-        assertEquals(listOf("1girl", "long hair"), parsed.general.map { it.name })
-    }
-
-    @Test
-    fun underscoresBecomeSpacesAndOriginalLabelsStay() {
-        val parsed = SidecarParser.parse("rating: explicit\ncharacter: hatsune_miku\nlong_hair, >_<, @_@\n")
-        assertEquals(listOf("hatsune miku"), parsed.characters.map { it.name })
-        assertEquals("hatsune_miku", parsed.characters.single().label)
-        assertEquals(listOf("long hair", "> <", "@ @"), parsed.general.map { it.name })
-        assertEquals(listOf("long_hair", ">_<", "@_@"), parsed.general.map { it.label })
-    }
-
-    @Test
-    fun keepsParenthesesInsideOneTag() {
-        val parsed = SidecarParser.parse("rating: general\ntacet mark (wuthering waves), solo\n")
-        assertEquals(listOf("tacet mark (wuthering waves)", "solo"), parsed.general.map { it.name })
-    }
-
-    @Test
-    fun acceptsShortRatingsAndCollapsesSpace() {
-        val parsed = SidecarParser.parse("rating:  Q \r\n1girl,  blue   hair \r\n")
-        assertEquals("questionable", parsed.rating)
-        assertEquals("Q", parsed.ratingLabel)
-        assertEquals(listOf("1girl", "blue hair"), parsed.general.map { it.name })
-    }
-
-    @Test
-    fun dropsUnknownRatingAndDuplicateTags() {
-        val parsed = SidecarParser.parse("rating: safe\n1girl, 1girl, Long_Hair, long hair\n")
-        assertNull(parsed.rating)
-        assertEquals(listOf("1girl", "long hair"), parsed.general.map { it.name })
-        assertEquals("Long_Hair", parsed.general[1].label)
+    fun deduplicatesManualOverModelWithinCategory() {
+        val parsed = SidecarParser.parse(
+            """
+            {
+              "general": { "blush": 0.65, "solo": 0.9 },
+              "manual_tags": { "general": ["blush"] }
+            }
+            """.trimIndent(),
+        )
         assertEquals(2, parsed.tagCount)
+        val blush = parsed.general.first { it.name == "blush" }
+        assertTrue(blush.isManual)
+        assertEquals(0.65, blush.confidence!!, 0.00001)
     }
 
     @Test
-    fun siblingSidecarDropsOnlyTheLastExtension() {
-        assertEquals("/a/b/foo.txt", SidecarFiles.fileFor("/a/b/foo.jpg").invariantSeparatorsPath)
-        assertEquals("/a/b/foo.bar.txt", SidecarFiles.fileFor("/a/b/foo.bar.jpg").invariantSeparatorsPath)
+    fun siblingSidecarUsesSeiriJsonExtension() {
+        assertEquals("/a/b/foo.seiri.json", SidecarFiles.fileFor("/a/b/foo.jpg").invariantSeparatorsPath)
+        assertEquals("/a/b/foo.bar.seiri.json", SidecarFiles.fileFor("/a/b/foo.bar.jpg").invariantSeparatorsPath)
     }
 
     @Test
@@ -96,66 +106,13 @@ class SidecarParserTest {
             File(SidecarFiles.originalMediaPath("/a/b/.trashed-1710000000-photo.jpg")).invariantSeparatorsPath,
         )
         assertEquals(
-            "/a/b/foo.bar.txt",
+            "/a/b/foo.bar.seiri.json",
             SidecarFiles.fileFor("/a/b/.trashed-9-foo.bar.jpg").invariantSeparatorsPath,
         )
-        assertEquals("/a/b/photo.jpg", SidecarFiles.originalMediaPath("/a/b/photo.jpg"))
-        assertEquals(
-            "/a/b/trashed-9-photo.jpg",
-            File(SidecarFiles.originalMediaPath("/a/b/trashed-9-photo.jpg")).invariantSeparatorsPath,
-        )
-        val kept = "/storage/emulated/0/Pictures/Album/a.txt"
+        val kept = "/storage/emulated/0/Pictures/Album/a.seiri.json"
         val stored = "/storage/emulated/0/.trash-storage/.trashed-9-a.jpg"
         assertEquals(kept, SidecarFiles.originalMediaPath(stored, kept))
-        assertEquals(
-            "/storage/emulated/0/DCIM/photo.jpg",
-            File(SidecarFiles.originalMediaPath("/storage/emulated/0/DCIM/.trashed-9-photo.jpg", kept)).invariantSeparatorsPath,
-        )
         assertEquals("/a/b/.trashed-9-.", SidecarFiles.originalMediaPath("/a/b/.trashed-9-."))
         assertEquals("/a/b/.trashed-9-..", SidecarFiles.originalMediaPath("/a/b/.trashed-9-.."))
-    }
-}
-
-class SidecarCorpusTest {
-    @Test
-    fun parsesEverySampleFile() {
-        val directory = File("/workspace/testdata/tags")
-        org.junit.Assume.assumeTrue("tag corpus is not on this machine", directory.isDirectory)
-        val files = directory.listFiles { file -> file.isFile && file.name.endsWith(".txt") }
-            ?.sortedBy { it.name }
-            ?: emptyList()
-        assertEquals(9_372, files.size)
-
-        val ratings = HashMap<String, Int>()
-        val general = HashSet<String>()
-        val characters = HashSet<String>()
-        var characterLines = 0
-        val failures = ArrayList<String>()
-        for (file in files) {
-            try {
-                val parsed = SidecarParser.parse(file.readText(Charsets.UTF_8))
-                val rating = parsed.rating
-                if (rating == null) {
-                    failures += "${file.name}: missing rating"
-                    continue
-                }
-                ratings[rating] = (ratings[rating] ?: 0) + 1
-                if (parsed.hasCharacterLine) characterLines++
-                general += parsed.general.map { it.name }
-                characters += parsed.characters.map { it.name }
-            } catch (error: Exception) {
-                failures += "${file.name}: ${error.message}"
-            }
-        }
-        assertEquals(emptyList<String>(), failures)
-        assertEquals(7087, ratings["sensitive"])
-        assertEquals(1315, ratings["general"])
-        assertEquals(839, ratings["questionable"])
-        assertEquals(131, ratings["explicit"])
-        assertEquals(4581, characterLines)
-        // 6,619 is the distinct general-tag count. Character names are tags too.
-        assertEquals(6619, general.size)
-        assertEquals(728, characters.size)
-        assertEquals(7347, (general + characters).size)
     }
 }

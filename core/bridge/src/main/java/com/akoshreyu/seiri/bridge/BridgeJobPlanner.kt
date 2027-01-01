@@ -100,7 +100,7 @@ class BridgeJobPlanner(
         val localJobId = UUID.randomUUID().toString()
         val now = clock()
 
-        // Group by target sidecar path (<parent>/<stem>.txt) to detect same-stem collisions (§8-12).
+        // Group by target sidecar path (<parent>/<stem>.seiri.json) to detect same-stem collisions (§8-12).
         val bySidecarPath = LinkedHashMap<String, MutableList<MediaItem>>()
         for (image in images) {
             val sidecarFile = SidecarFiles.fileFor(image.path)
@@ -134,7 +134,7 @@ class BridgeJobPlanner(
                         localJobId = localJobId,
                         item = loser,
                         error = "stem_collision",
-                        message = "Skipped because ${winner.displayName} shares the same .txt filename",
+                        message = "Skipped because ${winner.displayName} shares the same .seiri.json filename",
                     )
                 }
             }
@@ -236,7 +236,7 @@ class BridgeJobPlanner(
         }
         val parent = file.parentFile
         if (parent == null || !parent.canWrite()) {
-            return "unwritable" to "Cannot write .txt beside file in this folder"
+            return "unwritable" to "Cannot write .seiri.json beside file in this folder"
         }
         return null
     }

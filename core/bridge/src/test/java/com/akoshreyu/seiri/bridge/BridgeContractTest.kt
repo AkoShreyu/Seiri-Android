@@ -107,7 +107,7 @@ class BridgeContractTest {
         val parsed = SidecarParser.parse(tagged.sidecar!!)
         assertEquals("general", parsed.rating)
         assertEquals(listOf("hatsune miku"), parsed.characters.map { it.name })
-        assertEquals(listOf("1girl", "solo", "long hair", "smile"), parsed.general.map { it.name })
+        assertEquals(listOf("1girl", "long hair", "smile", "solo"), parsed.general.map { it.name })
         // Golden check: Android serializer reproduces the fixture sidecar text byte-for-byte.
         assertEquals(tagged.sidecar, SidecarSerializer.serialize(SidecarDocument.fromParsed(parsed)))
 

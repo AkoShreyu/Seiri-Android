@@ -14,21 +14,25 @@ package com.akoshreyu.seiri.ui.viewer
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -40,6 +44,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.outlined.AspectRatio
 import androidx.compose.material.icons.outlined.CalendarToday
 import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Storage
 import androidx.compose.material3.AlertDialog
@@ -56,6 +61,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.foundation.ScrollState
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -99,6 +105,7 @@ import com.akoshreyu.seiri.data.FileSize
 import com.akoshreyu.seiri.data.MediaItem
 import com.akoshreyu.seiri.data.MediaRepository
 import com.akoshreyu.seiri.data.SidecarSaveResult
+import com.akoshreyu.seiri.data.UserPreferences
 import com.akoshreyu.seiri.data.db.TagSuggestion
 import com.akoshreyu.seiri.tags.ParsedSidecar
 import com.akoshreyu.seiri.tags.ParsedTagInput
@@ -108,6 +115,7 @@ import com.akoshreyu.seiri.tags.SidecarSerializer
 import com.akoshreyu.seiri.tags.TagCategory
 import com.akoshreyu.seiri.tags.TagEntry
 import com.akoshreyu.seiri.tags.TagInput
+import com.akoshreyu.seiri.tags.TagLabel
 import com.akoshreyu.seiri.tags.TagPrefix
 import com.akoshreyu.seiri.ui.LocalSeiriGraph
 import com.akoshreyu.seiri.viewer.R
@@ -129,21 +137,33 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
+import java.util.Locale
 
 data class TagSheetUiState(
     val loading: Boolean = true,
     val saving: Boolean = false,
     val hasSidecar: Boolean = false,
-    val rating: String? = null,
-    val characters: List<String> = emptyList(),
-    val general: List<String> = emptyList(),
+    val document: SidecarDocument = SidecarDocument.EMPTY,
+    val rawJson: String? = null,
     val query: String = "",
     val existingSuggestions: List<TagSuggestion> = emptyList(),
     val referenceSuggestions: List<TagSuggestion> = emptyList(),
-)
+) {
+    val rating: String? get() = document.effectiveRating
+    val ratingConfidence: Double? get() = document.effectiveRatingConfidence
+    val ratingIsManual: Boolean get() = document.ratingIsManual
+    val artist: List<TagLabel> get() = document.effectiveTags(TagCategory.ARTIST)
+    val franchise: List<TagLabel> get() = document.effectiveTags(TagCategory.FRANCHISE)
+    val characters: List<TagLabel> get() = document.effectiveTags(TagCategory.CHARACTER)
+    val meta: List<TagLabel> get() = document.effectiveTags(TagCategory.META)
+    val general: List<TagLabel> get() = document.effectiveTags(TagCategory.GENERAL)
+
+    fun tagsFor(category: String): List<TagLabel> = document.effectiveTags(category)
+}
 
 sealed interface TagSheetEvent {
     data class Deleted(val name: String, val previousText: String) : TagSheetEvent
+    data object Cleared : TagSheetEvent
     data object Conflict : TagSheetEvent
     data object WriteFailed : TagSheetEvent
     data object UnknownRating : TagSheetEvent
@@ -154,7 +174,7 @@ internal enum class TagUndoHost { Viewer, Sheet }
 
 internal fun tagUndoHost(event: TagSheetEvent): TagUndoHost = when (event) {
     is TagSheetEvent.Deleted -> TagUndoHost.Viewer
-    TagSheetEvent.Conflict, TagSheetEvent.WriteFailed, TagSheetEvent.UnknownRating -> TagUndoHost.Sheet
+    TagSheetEvent.Cleared, TagSheetEvent.Conflict, TagSheetEvent.WriteFailed, TagSheetEvent.UnknownRating -> TagUndoHost.Sheet
 }
 
 @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class, kotlinx.coroutines.FlowPreview::class)
@@ -171,7 +191,7 @@ class TagInfoViewModel(
     private val _state = MutableStateFlow(TagSheetUiState())
     val state: StateFlow<TagSheetUiState> = _state.asStateFlow()
     private val documentKeys = _state
-        .map { Triple(it.rating, it.characters, it.general) }
+        .map { it.document }
         .distinctUntilChanged()
 
     init {
@@ -202,7 +222,7 @@ class TagInfoViewModel(
         viewModelScope.launch {
             writes.withLock {
                 val loaded = repository.loadSidecar(sidecarMediaPath())
-                apply(loaded.parsed, loaded.hasFile)
+                apply(loaded.parsed, loaded.hasFile, loaded.text)
             }
         }
     }
@@ -230,17 +250,19 @@ class TagInfoViewModel(
         viewModelScope.launch {
             writes.withLock {
                 val previous = repository.loadSidecar(sidecarMediaPath()).text ?: return@withLock
-                val updated = document().remove(category, name)
-                if (updated == document()) return@withLock
+                val current = document()
+                val updated = current.remove(category, name)
+                if (updated == current) return@withLock
                 _state.update { it.copy(saving = true) }
-                when (val result = repository.saveSidecar(item.id, sidecarMediaPath(), SidecarSerializer.serialize(updated))) {
+                val serialized = SidecarSerializer.serialize(updated)
+                when (val result = repository.saveSidecar(item.id, sidecarMediaPath(), serialized)) {
                     is SidecarSaveResult.Saved -> {
-                        apply(result.parsed, result.stat.exists)
+                        apply(result.parsed, result.stat.exists, result.text.ifBlank { null })
                         _state.update { it.copy(saving = false) }
                         eventsChannel.trySend(TagSheetEvent.Deleted(name, previous))
                     }
                     is SidecarSaveResult.Conflict -> {
-                        apply(result.parsed, result.stat.exists)
+                        apply(result.parsed, result.stat.exists, result.text.ifBlank { null })
                         _state.update { it.copy(saving = false) }
                         eventsChannel.trySend(TagSheetEvent.Conflict)
                     }
@@ -253,10 +275,37 @@ class TagInfoViewModel(
         }
     }
 
-    fun updateRating(newRating: String) {
-        val canonical = TagNormalizer.canonicalRating(newRating) ?: return
+    fun clearAllTags() {
+        viewModelScope.launch {
+            writes.withLock {
+                val current = document()
+                val updated = current.clearTags()
+                if (updated == current) return@withLock
+                _state.update { it.copy(saving = true) }
+                val serialized = SidecarSerializer.serialize(updated)
+                when (val result = repository.saveSidecar(item.id, sidecarMediaPath(), serialized)) {
+                    is SidecarSaveResult.Saved -> {
+                        apply(result.parsed, result.stat.exists, result.text.ifBlank { null })
+                        _state.update { it.copy(saving = false) }
+                        eventsChannel.trySend(TagSheetEvent.Cleared)
+                    }
+                    is SidecarSaveResult.Conflict -> {
+                        apply(result.parsed, result.stat.exists, result.text.ifBlank { null })
+                        _state.update { it.copy(saving = false) }
+                        eventsChannel.trySend(TagSheetEvent.Conflict)
+                    }
+                    SidecarSaveResult.Failed -> {
+                        _state.update { it.copy(saving = false) }
+                        eventsChannel.trySend(TagSheetEvent.WriteFailed)
+                    }
+                }
+            }
+        }
+    }
+
+    fun updateRating(newRating: String?) {
         val current = document()
-        val updated = current.copy(rating = canonical)
+        val updated = current.setRating(newRating)
         if (updated == current) return
         write(SidecarSerializer.serialize(updated), submittedQuery = "")
     }
@@ -273,11 +322,12 @@ class TagInfoViewModel(
     private fun add(entries: List<TagEntry>) {
         if (_state.value.saving) return
         val submitted = _state.value.query
-        var updated = document()
+        val current = document()
+        var updated = current
         for (entry in entries) {
             updated = updated.add(entry.category, listOf(entry.name))
         }
-        if (updated == document()) {
+        if (updated == current) {
             clearSubmittedQuery(submitted)
             return
         }
@@ -291,12 +341,12 @@ class TagInfoViewModel(
                 _state.update { it.copy(saving = true) }
                 when (val result = repository.saveSidecar(item.id, sidecarMediaPath(), text)) {
                     is SidecarSaveResult.Saved -> {
-                        apply(result.parsed, result.stat.exists)
+                        apply(result.parsed, result.stat.exists, result.text.ifBlank { null })
                         clearSubmittedQuery(submittedQuery)
                         _state.update { it.copy(saving = false) }
                     }
                     is SidecarSaveResult.Conflict -> {
-                        apply(result.parsed, result.stat.exists)
+                        apply(result.parsed, result.stat.exists, result.text.ifBlank { null })
                         _state.update { it.copy(saving = false) }
                         eventsChannel.trySend(TagSheetEvent.Conflict)
                     }
@@ -323,30 +373,25 @@ class TagInfoViewModel(
         )
     }
 
-    private fun ownedNames(category: String): Set<String> = when (category) {
-        TagCategory.CHARACTER -> _state.value.characters.toSet()
-        TagCategory.GENERAL -> _state.value.general.toSet()
-        TagCategory.RATING -> setOfNotNull(_state.value.rating)
+    private fun ownedNames(category: String): Set<String> = when {
+        category == TagCategory.RATING -> setOfNotNull(_state.value.rating)
+        TagCategory.isTagCategory(category) -> _state.value.tagsFor(category).mapTo(HashSet()) { it.name }
         else -> emptySet()
     }
 
     /** Trash renames the photo. The tag file stays under the original name. */
     private fun sidecarMediaPath(): String = SidecarFiles.originalMediaPath(item.path, item.sidecarPath)
 
-    private fun document(): SidecarDocument {
-        val current = _state.value
-        return SidecarDocument(current.rating, current.characters, current.general)
-    }
+    private fun document(): SidecarDocument = _state.value.document
 
-    private fun apply(parsed: ParsedSidecar, hasFile: Boolean) {
-        val document = SidecarDocument.fromParsed(parsed)
+    private fun apply(parsed: ParsedSidecar, hasFile: Boolean, rawText: String?) {
+        val doc = SidecarDocument.fromParsed(parsed)
         _state.update {
             it.copy(
                 loading = false,
                 hasSidecar = hasFile,
-                rating = document.rating,
-                characters = document.characters,
-                general = document.general,
+                document = doc,
+                rawJson = rawText ?: SidecarSerializer.serializeOrNull(doc),
             )
         }
     }
@@ -384,8 +429,9 @@ fun TagInfoSheet(
     onDeleted: (message: String, actionLabel: String, previousText: String) -> Unit,
     onSearchTag: (category: String, name: String, everywhere: Boolean) -> Unit,
     onRename: () -> Unit = {},
-    viewerInfoOrder: List<String> = listOf("info", "rating", "characters", "general"),
+    viewerInfoOrder: List<String> = UserPreferences.DEFAULT_VIEWER_INFO_ORDER,
     hideFilename: Boolean = false,
+    confidenceStyle: String = UserPreferences.CONFIDENCE_PERCENT,
 ) {
     val repository = LocalSeiriGraph.current.repository
     // One model per media id, so reopening info after a swipe cannot show the previous photo's tags.
@@ -419,6 +465,7 @@ fun TagInfoSheet(
             }
             TagUndoHost.Sheet -> {
                 val message = when (event) {
+                    TagSheetEvent.Cleared -> stringResource(R.string.tag_cleared)
                     TagSheetEvent.Conflict -> stringResource(R.string.tag_conflict)
                     TagSheetEvent.WriteFailed -> stringResource(R.string.tag_write_failed)
                     TagSheetEvent.UnknownRating -> stringResource(R.string.tag_bad_rating)
@@ -444,12 +491,14 @@ fun TagInfoSheet(
                 onAddBatch = viewModel::addBatch,
                 onUpdateRating = viewModel::updateRating,
                 onDelete = viewModel::delete,
+                onClearAllTags = viewModel::clearAllTags,
                 onCreate = viewModel::create,
                 onCopy = { copyTag(context, it) },
                 onSearchTag = onSearchTag,
                 onRename = onRename,
                 viewerInfoOrder = viewerInfoOrder,
                 hideFilename = hideFilename,
+                confidenceStyle = confidenceStyle,
                 onNotify = { msg ->
                     scope.launch { snackbarHostState.showSnackbar(msg) }
                 },
@@ -474,26 +523,30 @@ private fun TagInfoContent(
     onCommit: () -> Unit,
     onSuggestion: (String, String) -> Unit,
     onAddBatch: (List<TagEntry>) -> Unit,
-    onUpdateRating: (String) -> Unit,
+    onUpdateRating: (String?) -> Unit,
     onDelete: (String, String) -> Unit,
+    onClearAllTags: () -> Unit,
     onCreate: (String) -> Unit,
     onCopy: (String) -> Unit,
     onSearchTag: (category: String, name: String, everywhere: Boolean) -> Unit,
     onRename: () -> Unit,
     viewerInfoOrder: List<String>,
     hideFilename: Boolean,
+    confidenceStyle: String,
     onNotify: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
     var pendingDelete by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var pendingClearAll by remember { mutableStateOf(false) }
     var pickingRating by remember { mutableStateOf(false) }
-    var showAddTagModal by remember { mutableStateOf(false) }
-    var showAddCharacterModal by remember { mutableStateOf(false) }
+    var addingCategory by remember { mutableStateOf<String?>(null) }
     var showRelativeTime by remember { mutableStateOf(false) }
+    var showLastTaggedRelative by remember { mutableStateOf(false) }
 
     val nameCopiedMsg = stringResource(R.string.name_copied)
     val pathCopiedMsg = stringResource(R.string.path_copied)
+    val jsonCopiedMsg = stringResource(R.string.tag_json_copied)
 
     Column(
         modifier = modifier
@@ -511,7 +564,7 @@ private fun TagInfoContent(
         } else {
             // Render sections dynamically according to viewerInfoOrder
             val effectiveOrder = if (viewerInfoOrder.isEmpty()) {
-                listOf("info", "rating", "characters", "general")
+                UserPreferences.DEFAULT_VIEWER_INFO_ORDER
             } else {
                 viewerInfoOrder
             }
@@ -657,177 +710,253 @@ private fun TagInfoContent(
                                 )
                             }
                         } else {
-                            val rating = state.rating
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                val rating = state.rating
                                 Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 ) {
-                                    Text(
-                                        text = "${stringResource(R.string.tag_rating)}: ",
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                    )
-                                    if (rating != null) {
-                                        Surface(
-                                            color = ratingContainer(rating),
-                                            shape = RoundedCornerShape(8.dp),
-                                        ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        Text(
+                                            text = "${stringResource(R.string.tag_rating)}: ",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                        )
+                                        if (rating != null) {
+                                            Surface(
+                                                color = ratingContainer(rating),
+                                                shape = RoundedCornerShape(8.dp),
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                ) {
+                                                    Text(
+                                                        text = ratingLabel(rating),
+                                                        style = MaterialTheme.typography.labelLarge,
+                                                        fontWeight = FontWeight.Bold,
+                                                    )
+                                                    val scoreText = formatConfidenceText(state.ratingConfidence, confidenceStyle)
+                                                    if (scoreText != null) {
+                                                        Text(
+                                                            text = scoreText,
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        )
+                                                    } else if (state.ratingIsManual) {
+                                                        Text(
+                                                            text = stringResource(R.string.tag_manual),
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        } else {
                                             Text(
-                                                text = ratingLabel(rating),
-                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                                                style = MaterialTheme.typography.labelLarge,
-                                                fontWeight = FontWeight.Bold,
+                                                text = stringResource(R.string.tag_none),
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                                             )
                                         }
-                                    } else {
-                                        Text(
-                                            text = stringResource(R.string.tag_none),
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    }
+                                    IconButton(
+                                        onClick = { pickingRating = true },
+                                        enabled = !state.saving,
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Edit,
+                                            contentDescription = stringResource(R.string.edit_rating),
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(18.dp),
                                         )
                                     }
                                 }
-                                IconButton(
-                                    onClick = { pickingRating = true },
-                                    enabled = !state.saving,
+                                // Quick actions for unified .seiri.json
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.Outlined.Edit,
-                                        contentDescription = stringResource(R.string.edit_rating),
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(18.dp),
-                                    )
+                                    OutlinedButton(
+                                        onClick = {
+                                            val jsonText = state.rawJson ?: SidecarSerializer.serialize(state.document)
+                                            if (jsonText.isNotEmpty()) {
+                                                copyToClipboard(context, jsonText)
+                                                onNotify(jsonCopiedMsg)
+                                            }
+                                        },
+                                        enabled = !state.saving && !state.rawJson.isNullOrEmpty(),
+                                    ) {
+                                        Icon(Icons.Outlined.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        Text(stringResource(R.string.tag_copy_json))
+                                    }
+                                    if (state.document.hasAnyTags) {
+                                        OutlinedButton(
+                                            onClick = { pendingClearAll = true },
+                                            enabled = !state.saving,
+                                            colors = ButtonDefaults.outlinedButtonColors(
+                                                contentColor = MaterialTheme.colorScheme.error,
+                                            ),
+                                        ) {
+                                            Icon(Icons.Outlined.DeleteOutline, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Spacer(Modifier.width(6.dp))
+                                            Text(stringResource(R.string.tag_clear_tags))
+                                        }
+                                    }
                                 }
                             }
                         }
                     }
 
-                    "characters" -> {
-                        if (state.hasSidecar) {
-                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Text(
-                                        text = stringResource(R.string.tag_characters),
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                    )
-                                    IconButton(
-                                        onClick = { showAddCharacterModal = true },
-                                        enabled = !state.saving,
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Filled.Add,
-                                            contentDescription = stringResource(R.string.add_character_tags_title),
-                                            tint = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.size(20.dp),
-                                        )
-                                    }
-                                }
-                                TagChipsFlow(
-                                    category = TagCategory.CHARACTER,
-                                    names = state.characters,
-                                    enabled = !state.saving,
-                                    onCopy = onCopy,
-                                    onAskDelete = { pendingDelete = TagCategory.CHARACTER to it },
-                                    onSearchTag = onSearchTag,
-                                )
-                            }
-                        }
+                    "artist" -> if (state.hasSidecar) {
+                        CategorySectionBlock(
+                            title = stringResource(R.string.tag_artist),
+                            category = TagCategory.ARTIST,
+                            addDescription = stringResource(R.string.add_artist_tags_title),
+                            tags = state.artist,
+                            confidenceStyle = confidenceStyle,
+                            enabled = !state.saving,
+                            onAddClick = { addingCategory = TagCategory.ARTIST },
+                            onCopy = onCopy,
+                            onAskDelete = { pendingDelete = TagCategory.ARTIST to it },
+                            onSearchTag = onSearchTag,
+                        )
                     }
 
-                    "general" -> {
-                        if (state.hasSidecar) {
-                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Text(
-                                        text = stringResource(R.string.tag_general),
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                    )
-                                    IconButton(
-                                        onClick = { showAddTagModal = true },
-                                        enabled = !state.saving,
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Filled.Add,
-                                            contentDescription = stringResource(R.string.add_tags_title),
-                                            tint = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.size(20.dp),
-                                        )
-                                    }
-                                }
-                                TagChipsFlow(
-                                    category = TagCategory.GENERAL,
-                                    names = state.general,
-                                    enabled = !state.saving,
-                                    onCopy = onCopy,
-                                    onAskDelete = { pendingDelete = TagCategory.GENERAL to it },
-                                    onSearchTag = onSearchTag,
-                                )
-                            }
-                        }
+                    "franchise" -> if (state.hasSidecar) {
+                        CategorySectionBlock(
+                            title = stringResource(R.string.tag_franchise),
+                            category = TagCategory.FRANCHISE,
+                            addDescription = stringResource(R.string.add_franchise_tags_title),
+                            tags = state.franchise,
+                            confidenceStyle = confidenceStyle,
+                            enabled = !state.saving,
+                            onAddClick = { addingCategory = TagCategory.FRANCHISE },
+                            onCopy = onCopy,
+                            onAskDelete = { pendingDelete = TagCategory.FRANCHISE to it },
+                            onSearchTag = onSearchTag,
+                        )
+                    }
+
+                    "characters" -> if (state.hasSidecar) {
+                        CategorySectionBlock(
+                            title = stringResource(R.string.tag_characters),
+                            category = TagCategory.CHARACTER,
+                            addDescription = stringResource(R.string.add_character_tags_title),
+                            tags = state.characters,
+                            confidenceStyle = confidenceStyle,
+                            enabled = !state.saving,
+                            onAddClick = { addingCategory = TagCategory.CHARACTER },
+                            onCopy = onCopy,
+                            onAskDelete = { pendingDelete = TagCategory.CHARACTER to it },
+                            onSearchTag = onSearchTag,
+                        )
+                    }
+
+                    "meta" -> if (state.hasSidecar) {
+                        CategorySectionBlock(
+                            title = stringResource(R.string.tag_meta),
+                            category = TagCategory.META,
+                            addDescription = stringResource(R.string.add_meta_tags_title),
+                            tags = state.meta,
+                            confidenceStyle = confidenceStyle,
+                            enabled = !state.saving,
+                            onAddClick = { addingCategory = TagCategory.META },
+                            onCopy = onCopy,
+                            onAskDelete = { pendingDelete = TagCategory.META to it },
+                            onSearchTag = onSearchTag,
+                        )
+                    }
+
+                    "general" -> if (state.hasSidecar) {
+                        CategorySectionBlock(
+                            title = stringResource(R.string.tag_general),
+                            category = TagCategory.GENERAL,
+                            addDescription = stringResource(R.string.add_tags_title),
+                            tags = state.general,
+                            confidenceStyle = confidenceStyle,
+                            enabled = !state.saving,
+                            onAddClick = { addingCategory = TagCategory.GENERAL },
+                            onCopy = onCopy,
+                            onAskDelete = { pendingDelete = TagCategory.GENERAL to it },
+                            onSearchTag = onSearchTag,
+                        )
+                    }
+
+                    "details" -> if (state.hasSidecar && state.document.hasDetails) {
+                        SidecarDetailsSection(
+                            document = state.document,
+                            showRelative = showLastTaggedRelative,
+                            onToggleRelative = { showLastTaggedRelative = !showLastTaggedRelative },
+                            onCopy = onCopy,
+                            onNotify = onNotify,
+                        )
                     }
                 }
             }
         }
     }
 
-    // Modal: Add Characters
-    if (showAddCharacterModal) {
+    // Modal: Add tags for any non-rating category
+    val activeCategory = addingCategory
+    if (activeCategory != null) {
+        val modalTitle = when (activeCategory) {
+            TagCategory.ARTIST -> stringResource(R.string.add_artist_tags_title)
+            TagCategory.FRANCHISE -> stringResource(R.string.add_franchise_tags_title)
+            TagCategory.CHARACTER -> stringResource(R.string.add_character_tags_title)
+            TagCategory.META -> stringResource(R.string.add_meta_tags_title)
+            else -> stringResource(R.string.add_tags_title)
+        }
         AddTagModal(
-            title = stringResource(R.string.add_character_tags_title),
+            title = modalTitle,
             query = state.query,
-            ownedTags = remember(state.characters) { state.characters.toSet() },
-            onQueryChange = { q -> onQueryChange(q, TagCategory.CHARACTER) },
+            ownedTags = remember(state.document, activeCategory) {
+                state.tagsFor(activeCategory).mapTo(HashSet()) { it.name }
+            },
+            onQueryChange = { q -> onQueryChange(q, activeCategory) },
             existingSuggestions = state.existingSuggestions,
             referenceSuggestions = state.referenceSuggestions,
             onDismiss = {
-                showAddCharacterModal = false
+                addingCategory = null
                 onQueryChange("", null)
             },
             onSave = { selectedTagNames ->
-                showAddCharacterModal = false
+                addingCategory = null
                 onQueryChange("", null)
-                val entries = selectedTagNames.map { TagEntry(TagCategory.CHARACTER, it) }
+                val entries = selectedTagNames.map { TagEntry(activeCategory, it) }
                 onAddBatch(entries)
             },
         )
     }
 
-    // Modal: Add General Tags
-    if (showAddTagModal) {
-        AddTagModal(
-            title = stringResource(R.string.add_tags_title),
-            query = state.query,
-            ownedTags = remember(state.general) { state.general.toSet() },
-            onQueryChange = { q -> onQueryChange(q, TagCategory.GENERAL) },
-            existingSuggestions = state.existingSuggestions,
-            referenceSuggestions = state.referenceSuggestions,
-            onDismiss = {
-                showAddTagModal = false
-                onQueryChange("", null)
+    // Dialog: Clear all tags confirmation
+    if (pendingClearAll) {
+        AlertDialog(
+            onDismissRequest = { pendingClearAll = false },
+            title = { Text(stringResource(R.string.tag_clear_tags_title)) },
+            text = { Text(stringResource(R.string.tag_clear_tags_body)) },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        pendingClearAll = false
+                        onClearAllTags()
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                ) {
+                    Text(stringResource(R.string.tag_clear_tags))
+                }
             },
-            onSave = { selectedTagNames ->
-                showAddTagModal = false
-                onQueryChange("", null)
-                val entries = selectedTagNames.map { TagEntry(TagCategory.GENERAL, it) }
-                onAddBatch(entries)
+            dismissButton = {
+                TextButton(onClick = { pendingClearAll = false }) {
+                    Text(stringResource(R.string.tag_cancel))
+                }
             },
         )
     }
@@ -882,6 +1011,21 @@ private fun TagInfoContent(
                                 style = MaterialTheme.typography.bodyLarge,
                                 fontWeight = if (state.rating == rating) FontWeight.Bold else FontWeight.Normal,
                                 color = if (state.rating == rating) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                            )
+                        }
+                    }
+                    if (state.hasSidecar && state.rating != null) {
+                        TextButton(
+                            onClick = {
+                                pickingRating = false
+                                onUpdateRating(null)
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.tag_clear_rating),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.error,
                             )
                         }
                     }
@@ -1120,41 +1264,73 @@ internal fun resolveNewTagCandidate(
 }
 
 @Composable
-private fun TagGroup(
+private fun CategorySectionBlock(
     title: String,
     category: String,
-    names: List<String>,
+    addDescription: String,
+    tags: List<TagLabel>,
+    confidenceStyle: String,
     enabled: Boolean,
+    onAddClick: () -> Unit,
     onCopy: (String) -> Unit,
     onAskDelete: (String) -> Unit,
     onSearchTag: (category: String, name: String, everywhere: Boolean) -> Unit,
 ) {
-    Text(
-        text = title,
-        style = MaterialTheme.typography.titleSmall,
-        fontWeight = FontWeight.SemiBold,
-        color = MaterialTheme.colorScheme.onSurface,
-    )
-    TagChipsFlow(
-        category = category,
-        names = names,
-        enabled = enabled,
-        onCopy = onCopy,
-        onAskDelete = onAskDelete,
-        onSearchTag = onSearchTag,
-    )
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(9.dp)
+                        .clip(CircleShape)
+                        .background(categoryColor(category)),
+                )
+                Text(
+                    text = if (tags.isEmpty()) title else "$title (${tags.size})",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+            }
+            IconButton(onClick = onAddClick, enabled = enabled) {
+                Icon(
+                    imageVector = Icons.Filled.Add,
+                    contentDescription = addDescription,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+        }
+        TagChipsFlow(
+            category = category,
+            tags = tags,
+            confidenceStyle = confidenceStyle,
+            enabled = enabled,
+            onCopy = onCopy,
+            onAskDelete = onAskDelete,
+            onSearchTag = onSearchTag,
+        )
+    }
 }
 
 @Composable
 private fun TagChipsFlow(
     category: String,
-    names: List<String>,
+    tags: List<TagLabel>,
+    confidenceStyle: String,
     enabled: Boolean,
     onCopy: (String) -> Unit,
     onAskDelete: (String) -> Unit,
     onSearchTag: (category: String, name: String, everywhere: Boolean) -> Unit,
 ) {
-    if (names.isEmpty()) {
+    if (tags.isEmpty()) {
         Text(
             text = stringResource(R.string.tag_none),
             style = MaterialTheme.typography.bodyMedium,
@@ -1163,15 +1339,17 @@ private fun TagChipsFlow(
         return
     }
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        for (name in names.sortedWith(String.CASE_INSENSITIVE_ORDER)) {
-            key(name) {
+        for (tag in tags.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.name })) {
+            key(tag.name) {
                 TagChip(
-                    name = name,
+                    tag = tag,
+                    category = category,
+                    confidenceStyle = confidenceStyle,
                     enabled = enabled,
-                    onCopy = { onCopy(name) },
-                    onDelete = { onAskDelete(name) },
-                    onSearchAlbum = { onSearchTag(category, name, false) },
-                    onSearchEverywhere = { onSearchTag(category, name, true) },
+                    onCopy = { onCopy(tag.name) },
+                    onDelete = { onAskDelete(tag.name) },
+                    onSearchAlbum = { onSearchTag(category, tag.name, false) },
+                    onSearchEverywhere = { onSearchTag(category, tag.name, true) },
                 )
             }
         }
@@ -1180,7 +1358,9 @@ private fun TagChipsFlow(
 
 @Composable
 private fun TagChip(
-    name: String,
+    tag: TagLabel,
+    category: String,
+    confidenceStyle: String,
     enabled: Boolean,
     onCopy: () -> Unit,
     onDelete: () -> Unit,
@@ -1188,8 +1368,56 @@ private fun TagChip(
     onSearchEverywhere: () -> Unit,
 ) {
     var open by remember { mutableStateOf(false) }
+    val scoreText = formatConfidenceText(tag.confidence, confidenceStyle)
+    val showBar = tag.confidence != null && confidenceStyle == UserPreferences.CONFIDENCE_BAR
+    val barColor = categoryColor(category).copy(alpha = 0.7f)
     Box {
-        AssistChip(onClick = { open = true }, enabled = enabled, label = { Text(name) })
+        Surface(
+            shape = RoundedCornerShape(8.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            modifier = Modifier
+                .clip(RoundedCornerShape(8.dp))
+                .clickable(enabled = enabled) { open = true },
+        ) {
+            Column(modifier = Modifier.width(IntrinsicSize.Max)) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    if (tag.isManual) {
+                        Icon(
+                            imageVector = Icons.Outlined.Edit,
+                            contentDescription = stringResource(R.string.tag_manual),
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(12.dp),
+                        )
+                    }
+                    Text(
+                        text = tag.name,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (scoreText != null) {
+                        Text(
+                            text = scoreText,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                if (showBar) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(tag.confidence!!.toFloat().coerceIn(0f, 1f))
+                            .height(2.5.dp)
+                            .background(barColor),
+                    )
+                }
+            }
+        }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
             DropdownMenuItem(
                 text = { Text(stringResource(R.string.tag_copy)) },
@@ -1221,6 +1449,198 @@ private fun TagChip(
             )
         }
     }
+}
+
+@Composable
+private fun SidecarDetailsSection(
+    document: SidecarDocument,
+    showRelative: Boolean,
+    onToggleRelative: () -> Unit,
+    onCopy: (String) -> Unit,
+    onNotify: (String) -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text(
+            text = stringResource(R.string.tag_details),
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurface,
+        )
+        if (document.modelsUsed.isNotEmpty() || !document.lastTaggedAt.isNullOrBlank()) {
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(
+                    modifier = Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    if (document.modelsUsed.isNotEmpty()) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.Top,
+                        ) {
+                            Text(
+                                text = stringResource(R.string.tag_models_used),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Spacer(Modifier.width(12.dp))
+                            Text(
+                                text = document.modelsUsed.joinToString(", "),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                fontWeight = FontWeight.Medium,
+                            )
+                        }
+                    }
+                    document.lastTaggedAt?.takeIf { it.isNotBlank() }?.let { raw ->
+                        val epochMillis = remember(raw) { runCatching { Instant.parse(raw).toEpochMilli() }.getOrDefault(0L) }
+                        val shown = if (epochMillis > 0L) {
+                            if (showRelative) formatRelativeTime(epochMillis) else formatWhen(epochMillis)
+                        } else {
+                            raw
+                        }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(6.dp))
+                                .clickable(enabled = epochMillis > 0L) { onToggleRelative() },
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = stringResource(R.string.tag_last_tagged),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Text(
+                                text = shown,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.primary,
+                                fontWeight = FontWeight.Medium,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        if (document.captions.isNotEmpty()) {
+            Text(
+                text = stringResource(R.string.tag_captions),
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            for ((modelId, entry) in document.captions.toSortedMap()) {
+                val copiedLabel = stringResource(R.string.tag_captions)
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable {
+                            onCopy(entry.text)
+                            onNotify("$copiedLabel copied")
+                        },
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Text(
+                            text = modelId,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Text(
+                            text = entry.text,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
+                }
+            }
+        }
+        if (document.transcripts.isNotEmpty()) {
+            Text(
+                text = stringResource(R.string.tag_transcripts),
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            for ((modelId, entry) in document.transcripts.toSortedMap()) {
+                val copiedLabel = stringResource(R.string.tag_transcripts)
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable {
+                            onCopy(entry.text)
+                            onNotify("$copiedLabel copied")
+                        },
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Text(
+                                text = modelId,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            entry.lang?.takeIf { it.isNotBlank() }?.let { lang ->
+                                Surface(
+                                    shape = RoundedCornerShape(4.dp),
+                                    color = MaterialTheme.colorScheme.secondaryContainer,
+                                ) {
+                                    Text(
+                                        text = lang.uppercase(Locale.US),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
+                                    )
+                                }
+                            }
+                        }
+                        Text(
+                            text = entry.text,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun formatConfidenceText(confidence: Double?, style: String): String? {
+    if (confidence == null) return null
+    return when (style) {
+        UserPreferences.CONFIDENCE_PERCENT -> "${(confidence * 100).toInt()}%"
+        UserPreferences.CONFIDENCE_DECIMAL -> String.format(Locale.US, "%.2f", confidence)
+        else -> null
+    }
+}
+
+private fun categoryColor(category: String): Color = when (category) {
+    TagCategory.ARTIST -> Color(0xFFFF2A2A)
+    TagCategory.CHARACTER -> Color(0xFF00AA00)
+    TagCategory.FRANCHISE -> Color(0xFFAA00AA)
+    TagCategory.META -> Color(0xFFFF8800)
+    else -> Color(0xFF0073FF)
 }
 
 @Composable

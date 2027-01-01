@@ -75,7 +75,7 @@ class BridgeJobPlannerTest {
         val aJpg = File(albumDir, "same.jpg").apply { writeBytes(byteArrayOf(1, 2, 3)) }
         val aPng = File(albumDir, "same.png").apply { writeBytes(byteArrayOf(1, 2, 3)) }
         val bJpg = File(albumDir, "tagged.jpg").apply { writeBytes(byteArrayOf(4, 5, 6)) }
-        val bTxt = File(albumDir, "tagged.txt").apply { writeText("rating: general\nsolo\n") }
+        val bTxt = File(albumDir, "tagged.seiri.json").apply { writeText("""{"rating":{"general":0.9},"general":{"solo":0.8}}""") }
         val cJpg = File(albumDir, "c.jpg").apply { writeBytes(byteArrayOf(7, 8)) }
         val dJpg = File(albumDir, "d.jpg").apply { writeBytes(byteArrayOf(9, 10)) }
         val otherSame = File(otherDir, "same.jpg").apply { writeBytes(byteArrayOf(11, 12)) }
@@ -83,7 +83,7 @@ class BridgeJobPlannerTest {
 
         val items = listOf(
             media(1, aJpg, taken = 100L),
-            media(2, aPng, taken = 200L), // newer -> wins same.txt collision
+            media(2, aPng, taken = 200L), // newer -> wins same.seiri.json collision
             media(3, bJpg, taken = 300L),
             media(4, cJpg, taken = 400L),
             media(5, dJpg, taken = 500L),

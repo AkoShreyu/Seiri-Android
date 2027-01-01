@@ -47,7 +47,7 @@ class UntaggedSelectionTest {
         val camera = "/storage/emulated/0/Pictures/Camera"
         val twitter = "/storage/emulated/0/Pictures/Twitter"
         val store = MemoryFiles()
-        store.put("$camera/tagged.jpg", "rating: general\nsmile\n")
+        store.put("$camera/tagged.jpg", """{"rating":{"general":0.9},"general":{"smile":0.8}}""")
         val media = listOf(
             photo(1, "$camera/plain.jpg"),
             photo(2, "$camera/tagged.jpg"),
@@ -102,7 +102,7 @@ class UntaggedSelectionTest {
         }
 
         override fun stat(mediaPath: String): SidecarStat =
-            if (mediaPath in files) SidecarStat("$mediaPath.txt", 1, files.getValue(mediaPath).length.toLong())
+            if (mediaPath in files) SidecarStat("${mediaPath.substringBeforeLast('.')}.seiri.json", 1, files.getValue(mediaPath).length.toLong())
             else SidecarStat(null, 0, 0)
 
         override fun read(mediaPath: String): String = files.getValue(mediaPath)

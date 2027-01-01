@@ -23,8 +23,24 @@
     <string name="tag_unknown">Unknown</string>
     <string name="tag_none">None</string>
     <string name="tag_rating">Rating</string>
+    <string name="tag_artist">Artist</string>
+    <string name="tag_franchise">Franchise</string>
     <string name="tag_characters">Characters</string>
+    <string name="tag_meta">Meta</string>
     <string name="tag_general">General</string>
+    <string name="tag_details">Details</string>
+    <string name="tag_models_used">Models used</string>
+    <string name="tag_last_tagged">Last tagged</string>
+    <string name="tag_captions">Captions</string>
+    <string name="tag_transcripts">Transcripts</string>
+    <string name="tag_manual">Manual</string>
+    <string name="tag_copy_json">Copy JSON</string>
+    <string name="tag_json_copied">JSON copied to clipboard</string>
+    <string name="tag_clear_tags">Clear tags</string>
+    <string name="tag_clear_tags_title">Clear all tags?</string>
+    <string name="tag_clear_tags_body">Remove all model and manual tags from this file? Captions and transcripts will be kept.</string>
+    <string name="tag_cleared">Cleared tags</string>
+    <string name="tag_clear_rating">Clear rating</string>
     <string name="tag_copy">Copy</string>
     <string name="tag_search_album">Search in this album</string>
     <string name="tag_search_everywhere">Search everywhere</string>
@@ -34,7 +50,7 @@
     <string name="tag_deleted">Deleted %1$s</string>
     <string name="tag_undo">Undo</string>
     <string name="tag_add_label">Add tag</string>
-    <string name="tag_add_hint">tag, character:name, or rating:g</string>
+    <string name="tag_add_hint">tag, character:name, franchise:name, or rating:g</string>
     <string name="tag_create">Create tag file</string>
     <string name="tag_pick_rating">Choose a rating</string>
     <string name="rating_general">General</string>
@@ -59,5 +75,8 @@
     <string name="edit_rating">Edit rating</string>
     <string name="tags_to_add">Tags to add (%1$d):</string>
     <string name="add_tags_title">Add tags</string>
+    <string name="add_artist_tags_title">Add artists</string>
+    <string name="add_franchise_tags_title">Add franchises</string>
     <string name="add_character_tags_title">Add characters</string>
+    <string name="add_meta_tags_title">Add meta tags</string>
 </resources>

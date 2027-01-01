@@ -94,7 +94,7 @@ fun MiscSettingsScreen(
                 SettingsCardGroup(title = stringResource(R.string.settings_misc_permissions)) {
                     SettingsActionItem(
                         title = stringResource(R.string.settings_misc_all_files),
-                        summary = "Permission to index photos and write sidecar .txt tags",
+                        summary = "Permission to index photos and write .seiri.json sidecar files",
                         trailingText = if (allFilesGranted) stringResource(R.string.settings_misc_granted) else stringResource(R.string.settings_misc_not_granted),
                         icon = Icons.Outlined.Storage,
                         onClick = {

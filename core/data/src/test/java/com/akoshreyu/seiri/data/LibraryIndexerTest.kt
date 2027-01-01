@@ -51,8 +51,8 @@ class LibraryIndexerTest {
         val indexer = LibraryIndexer(database, store)
         val first = media(1, "/storage/emulated/0/Pictures/Album/a.jpg", modified = 10, size = 100)
         val second = media(2, "/storage/emulated/0/Pictures/Album/b.jpg", modified = 20, size = 200)
-        store.put(first.path, "rating: sensitive\ncharacter: hatsune_miku\n1girl, long_hair, blue_eyes\n", mtime = 5, size = 40)
-        store.put(second.path, "rating: general\nsolo\n", mtime = 6, size = 10)
+        store.put(first.path, """{"rating":{"sensitive":0.9},"character":{"hatsune_miku":0.8},"general":{"1girl":0.9,"long_hair":0.8,"blue_eyes":0.7}}""", mtime = 5, size = 40)
+        store.put(second.path, """{"rating":{"general":0.9},"general":{"solo":0.8}}""", mtime = 6, size = 10)
         indexer.index(listOf(first, second), FolderSync(emptySet(), listOf("/storage/emulated/0/Pictures/Album")))
         val dao = database.library()
         val folder = dao.allFolders().single { it.path == "/storage/emulated/0/Pictures/Album" }
@@ -70,12 +70,12 @@ class LibraryIndexerTest {
         assertEquals(300L, kept.totalSize)
 
         val changed = second.copy(dateModifiedMillis = 99)
-        store.put(second.path, "rating: explicit\n1girl\n", mtime = 7, size = 12)
+        store.put(second.path, """{"rating":{"explicit":0.99},"general":{"1girl":0.8}}""", mtime = 7, size = 12)
         indexer.index(listOf(first, changed), FolderSync(emptySet(), emptyList()))
         assertEquals(readsAfterFirst + 1, store.reads)
         val updated = itemRow(2L)
         assertEquals("explicit", updated.rating)
-        assertEquals(2, updated.tagCount)
+        assertEquals(1, updated.tagCount)
         assertEquals(setOf(1L, 2L), dao.itemIdsWithTag("1girl", TagCategory.GENERAL).toSet())
         assertTrue(dao.itemIdsWithTag("long hair", TagCategory.GENERAL).contains(1L))
 
@@ -90,7 +90,7 @@ class LibraryIndexerTest {
         val indexer = LibraryIndexer(database, store)
         val original = "/storage/emulated/0/Pictures/Album/a.jpg"
         val item = media(1, original, modified = 10, size = 100)
-        store.put(original, "rating: general\nstay\n", mtime = 5, size = 8)
+        store.put(original, """{"rating":{"general":0.9},"general":{"stay":0.8}}""", mtime = 5, size = 8)
         indexer.index(listOf(item), FolderSync(emptySet(), emptyList()))
         val before = database.library().item(1)!!
         val reads = store.reads
@@ -129,7 +129,7 @@ class LibraryIndexerTest {
         val indexer = LibraryIndexer(database, store)
         val original = "/storage/emulated/0/Pictures/Album/a.jpg"
         val item = media(1, original, modified = 10, size = 100)
-        store.put(original, "rating: general\nstay\n", mtime = 5, size = 8)
+        store.put(original, """{"rating":{"general":0.9},"general":{"stay":0.8}}""", mtime = 5, size = 8)
         indexer.index(listOf(item), FolderSync(emptySet(), emptyList()))
         val dao = database.library()
         val folder = dao.allFolders().single()
@@ -169,7 +169,7 @@ class LibraryIndexerTest {
                 size = 100,
             )
             media += item
-            store.put(item.path, "rating: general\n1girl\n", mtime = 3, size = 12)
+            store.put(item.path, """{"rating":{"general":0.9},"general":{"1girl":0.8}}""", mtime = 3, size = 12)
         }
         val progress = ArrayList<Triple<Int, Int, Boolean>>()
         var coverAtFirstBatch: Long? = null
@@ -204,7 +204,7 @@ class LibraryIndexerTest {
                 path = "/storage/emulated/0/Pictures/Twitter/new_$offset.jpg",
                 modified = 2_000L + offset,
                 size = 100,
-            ).also { item -> store.put(item.path, "rating: general\n1girl\n", mtime = 3, size = 12) }
+            ).also { item -> store.put(item.path, """{"rating":{"general":0.9},"general":{"1girl":0.8}}""", mtime = 3, size = 12) }
         }
         val incrementalProgress = ArrayList<Triple<Int, Int, Boolean>>()
         indexer.index(media + added, FolderSync(emptySet(), emptyList())) { indexed, count, running ->
@@ -269,18 +269,19 @@ class LibraryIndexerTest {
 
     private fun sidecarFor(index: Int): String {
         val rating = RATINGS[index % RATINGS.size]
-        val character = if (index % 3 == 0) {
-            "character: char ${index % 40}, extra_${index % 5}\n"
+        val characterPart = if (index % 3 == 0) {
+            ""","character":{"char ${index % 40}":0.8,"extra_${index % 5}":0.7}"""
         } else {
             ""
         }
-        val general = (0 until 10).joinToString(", ") { offset ->
+        val generalEntries = (0 until 10).map { offset ->
             val number = (index + offset) % 300
-            if (offset == 0) "tag_$number" else "tag $number"
-        }
-        val extra = if (index % 50 == 0) ", blue eyes" else ""
-        val known = if (index == 0) ", hatsune_miku" else ""
-        return "rating: $rating\n$character$general$extra$known\n"
+            val name = if (offset == 0) "tag_$number" else "tag $number"
+            """"$name":0.7"""
+        }.toMutableList()
+        if (index % 50 == 0) generalEntries += """"blue eyes":0.6"""
+        if (index == 0) generalEntries += """"hatsune_miku":0.9"""
+        return """{"rating":{"$rating":0.95}$characterPart,"general":{${generalEntries.joinToString(",")}}}"""
     }
 
     private fun media(id: Long, path: String, modified: Long, size: Long) = ScannedMedia(
@@ -309,7 +310,7 @@ class LibraryIndexerTest {
 
         override fun stat(mediaPath: String): SidecarStat {
             val entry = files[mediaPath] ?: return SidecarStat(null, 0, 0)
-            return SidecarStat(path = "$mediaPath.txt", mtimeMillis = entry.mtime, sizeBytes = entry.size)
+            return SidecarStat(path = "${mediaPath.substringBeforeLast('.')}.seiri.json", mtimeMillis = entry.mtime, sizeBytes = entry.size)
         }
 
         override fun read(mediaPath: String): String {
@@ -321,6 +322,11 @@ class LibraryIndexerTest {
             val bytes = text.toByteArray(Charsets.UTF_8)
             files[mediaPath] = Entry(text, mtime = System.currentTimeMillis(), size = bytes.size.toLong())
             return stat(mediaPath)
+        }
+
+        override fun delete(mediaPath: String): SidecarStat {
+            files.remove(mediaPath)
+            return SidecarStat(null, 0, 0)
         }
 
         private data class Entry(val text: String, val mtime: Long, val size: Long)

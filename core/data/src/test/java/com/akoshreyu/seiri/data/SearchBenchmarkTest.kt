@@ -163,11 +163,11 @@ class SearchBenchmarkTest {
 
     private fun sidecarFor(index: Int): String {
         val rating = RATINGS[index % RATINGS.size]
-        val general = (0 until 10).joinToString(", ") { offset ->
+        val entries = (0 until 10).joinToString(",") { offset ->
             val number = (index + offset) % 300
-            if (offset == 0) "tag_$number" else "tag $number"
+            """"tag_$number":0.8"""
         }
-        return "rating: $rating\n$general\n"
+        return """{"rating":{"$rating":0.95},"general":{$entries}}"""
     }
 
     private fun elapsedMs(started: Long): Long = (System.nanoTime() - started) / 1_000_000
@@ -178,7 +178,7 @@ class SearchBenchmarkTest {
             files[path] = text
         }
         override fun stat(mediaPath: String): SidecarStat =
-            if (mediaPath in files) SidecarStat("$mediaPath.txt", 1, 8) else SidecarStat(null, 0, 0)
+            if (mediaPath in files) SidecarStat("${mediaPath.substringBeforeLast('.')}.seiri.json", 1, 8) else SidecarStat(null, 0, 0)
         override fun read(mediaPath: String): String = files.getValue(mediaPath)
         override fun write(mediaPath: String, text: String): SidecarStat = stat(mediaPath)
     }

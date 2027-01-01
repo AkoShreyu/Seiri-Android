@@ -84,8 +84,9 @@ class SearchLexicon(
             val hits = tags.map { raw ->
                 val colon = raw.indexOf(':')
                 val head = if (colon > 0) raw.substring(0, colon).lowercase() else ""
-                if (colon > 0 && head in setOf("character", "general", "rating")) {
-                    TagHit(raw.substring(colon + 1), head)
+                val canonical = if (colon > 0) com.akoshreyu.seiri.tags.TagCategory.canonicalInput(head) else null
+                if (canonical != null) {
+                    TagHit(raw.substring(colon + 1), canonical)
                 } else {
                     TagHit(raw, "general")
                 }

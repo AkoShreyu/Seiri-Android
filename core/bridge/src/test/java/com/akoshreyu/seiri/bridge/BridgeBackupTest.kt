@@ -438,7 +438,7 @@ class BridgeBackupTest {
 
         override suspend fun putProxy(endpoint: BridgeEndpoint, serverJobId: String, itemKey: String, offset: Long, proxyFile: File): BridgeApiResult<PutProxyResult> {
             seq++
-            results += BridgeTagResult(seq, itemKey, "tagged", "rating: general\n1girl\n", 2, "general", "m1")
+            results += BridgeTagResult(seq, itemKey, "tagged", """{"rating":{"general":0.9},"general":{"1girl":0.8}}""", 1, "general", "m1")
             return BridgeApiResult.Success(PutProxyResult.Ok(PutChunkResponse(proxyFile.length(), complete = true)))
         }
 

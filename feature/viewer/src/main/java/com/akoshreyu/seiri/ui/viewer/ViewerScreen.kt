@@ -299,6 +299,7 @@ fun ViewerScreen(
     val viewerHideTitle by graph.preferences.viewerHideTitle.collectAsStateWithLifecycle(true)
     val viewerHideInfoFilename by graph.preferences.viewerHideInfoFilename.collectAsStateWithLifecycle(false)
     val viewerInfoOrder by graph.preferences.viewerInfoOrder.collectAsStateWithLifecycle(UserPreferences.DEFAULT_VIEWER_INFO_ORDER)
+    val viewerConfidenceStyle by graph.preferences.viewerConfidenceStyle.collectAsStateWithLifecycle(UserPreferences.CONFIDENCE_PERCENT)
     val animatedImageControlsEnabled by graph.preferences.animatedImageControlsEnabled.collectAsStateWithLifecycle(false)
     var restoreGeneration by remember { mutableIntStateOf(0) }
     val context = LocalContext.current
@@ -542,6 +543,7 @@ fun ViewerScreen(
             restoreGeneration = restoreGeneration,
             viewerInfoOrder = viewerInfoOrder,
             hideFilename = viewerHideInfoFilename,
+            confidenceStyle = viewerConfidenceStyle,
             onRename = { viewModel.requestRename(item.id) },
             onDeleted = { message, actionLabel, previousText ->
                 viewModel.requestTagUndo(message, actionLabel, item.id, item.path, previousText)

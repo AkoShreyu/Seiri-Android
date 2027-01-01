@@ -167,6 +167,7 @@ fun SeiriNavHost(
     val viewerHideTitle by settingsViewModel.viewerHideTitle.collectAsStateWithLifecycle()
     val viewerHideInfoFilename by settingsViewModel.viewerHideInfoFilename.collectAsStateWithLifecycle()
     val viewerInfoOrder by settingsViewModel.viewerInfoOrder.collectAsStateWithLifecycle()
+    val viewerConfidenceStyle by settingsViewModel.viewerConfidenceStyle.collectAsStateWithLifecycle()
     val startTabPref by settingsViewModel.startTab.collectAsStateWithLifecycle()
     val animatedImageControls by settingsViewModel.animatedImageControlsEnabled.collectAsStateWithLifecycle()
     val observedStartTab by graph.preferences.startTab.collectAsStateWithLifecycle(initialValue = null)
@@ -508,6 +509,7 @@ fun SeiriNavHost(
                                 animatedImageControlsEnabled = animatedImageControls,
                                 viewerHideTitle = viewerHideTitle,
                                 viewerHideInfoFilename = viewerHideInfoFilename,
+                                viewerConfidenceStyle = viewerConfidenceStyle,
                                 viewerQuickActions = viewerQuickActions,
                                 viewerOverflowActions = viewerOverflowActions,
                                 viewerInfoOrder = viewerInfoOrder,
@@ -516,6 +518,7 @@ fun SeiriNavHost(
                                 onAnimatedImageControlsEnabled = { settingsViewModel.setAnimatedImageControlsEnabled(it) },
                                 onViewerHideTitle = { settingsViewModel.setViewerHideTitle(it) },
                                 onViewerHideInfoFilename = { settingsViewModel.setViewerHideInfoFilename(it) },
+                                onViewerConfidenceStyle = { settingsViewModel.setViewerConfidenceStyle(it) },
                                 onUpdateViewerQuickActions = { settingsViewModel.setViewerQuickActions(it) },
                                 onUpdateViewerOverflowActions = { settingsViewModel.setViewerOverflowActions(it) },
                                 onResetViewerActions = { settingsViewModel.resetViewerActions() },

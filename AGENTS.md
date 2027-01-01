@@ -1,7 +1,7 @@
 # Seiri Gallery — standing rules
 
-Local Danbooru-style gallery built on sidecar `.txt` tags. Package `com.akoshreyu.seiri`, Jetpack Compose + Material You, minSdk 35.
-Modules: `app`, `core:{model,tags,data,ui}` (data, tags/search), `feature:{albums,album,viewer,onboarding,settings,search}` (screens), `baselineprofile`.
+Local Danbooru-style gallery built on unified `<stem>.seiri.json` sidecars (ADR-014). Package `com.akoshreyu.seiri`, Jetpack Compose + Material You, minSdk 35.
+Modules: `app`, `core:{model,tags,data,bridge,ui}` (data, tags/search, bridge), `feature:{albums,album,viewer,onboarding,settings,search}` (screens), `baselineprofile`.
 
 ## Scope
 - Features first; UI/UX polish comes after the app is feature complete.
@@ -10,12 +10,13 @@ Modules: `app`, `core:{model,tags,data,ui}` (data, tags/search), `feature:{album
 
 ## Behaviour that must not regress
 - Lag-free UI. Indexing runs in the background and never blocks the UI.
-- Sidecar `.txt` tags keep their file order; new tags are appended at the end (sorting is display-only).
-- Sidecar writes are atomic and detect outside changes (refuse + reload rather than overwrite).
+- Sidecars use `<stem>.seiri.json` (no `.txt` fallback, no `version` field, omit empty sections, delete file when empty).
+- Canonical categories: `general`, `artist`, `franchise`, `character`, `meta`, `rating` (`franchise:` / `series:` in search; no `copyright` fallback). `tag_count` skips `rating`.
+- Sidecar writes are atomic, preserve `manual_tags` (including `manual_tags.rating`), `captions`, and `transcripts` across AI retagging, and detect outside changes (refuse + reload rather than overwrite).
 - Animations stay consistent: one shared exit animation (shrink back into thumbnail/cover) for viewer and albums, used by both back button and back gesture; shared fade elsewhere.
 
 ## Build and verify
-- Run `source ~/.android-env` before any gradle command.
+- Run `source ~/.android-env` before any gradle command (on Windows, ensure `JAVA_HOME`/`ANDROID_HOME` are set and run `.\gradlew.bat`).
 - Verify with `./gradlew assembleRelease assembleDebug testDebugUnitTest lint` before committing.
 - Commit to `master` with clear messages and push.
 

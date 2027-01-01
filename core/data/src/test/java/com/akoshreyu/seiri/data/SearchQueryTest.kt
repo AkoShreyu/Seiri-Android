@@ -66,13 +66,13 @@ class SearchQueryTest {
         media += item(6, "/storage/emulated/0/Pictures/Twitter/gone.jpg", taken = day("2024-03-03"), size = 4000, trashed = true)
         media += item(7, "/storage/emulated/0/Pictures/Hidden/secret.jpg", taken = day("2024-04-04"), size = 5000)
         media += item(8, "/storage/emulated/0/Pictures/Camera/old.jpeg", taken = day("2021-01-01"), size = 800)
-        store.put(media[0].path, "rating: sensitive\ncharacter: hatsune_miku\nlong_hair, smile, blue_eyes\n")
-        store.put(media[1].path, "rating: explicit\nsolo\n")
-        store.put(media[3].path, "rating: general\nsmile, blush\n")
-        store.put(media[4].path, "rating: sensitive\nsmile\n")
-        store.put(media[5].path, "rating: sensitive\nsmile\n")
-        store.put(media[6].path, "rating: general\nsmile\n")
-        store.put(media[7].path, "rating: general\nblush, long blue hair\n")
+        store.put(media[0].path, """{"rating":{"sensitive":0.9},"character":{"hatsune_miku":0.8},"general":{"long_hair":0.9,"smile":0.8,"blue_eyes":0.7}}""")
+        store.put(media[1].path, """{"rating":{"explicit":0.95},"general":{"solo":0.8}}""")
+        store.put(media[3].path, """{"rating":{"general":0.9},"general":{"smile":0.8,"blush":0.7}}""")
+        store.put(media[4].path, """{"rating":{"sensitive":0.9},"general":{"smile":0.8}}""")
+        store.put(media[5].path, """{"rating":{"sensitive":0.9},"general":{"smile":0.8}}""")
+        store.put(media[6].path, """{"rating":{"general":0.9},"general":{"smile":0.8}}""")
+        store.put(media[7].path, """{"rating":{"general":0.9},"general":{"blush":0.8,"long blue hair":0.7}}""")
         indexer.index(media, FolderSync(setOf("/storage/emulated/0/Pictures/Hidden"), emptyList()))
 
         val lexicon = lexicon()
@@ -237,7 +237,7 @@ class SearchQueryTest {
             files[path] = text
         }
         override fun stat(mediaPath: String): SidecarStat =
-            if (mediaPath in files) SidecarStat("$mediaPath.txt", 1, files.getValue(mediaPath).length.toLong())
+            if (mediaPath in files) SidecarStat("${mediaPath.substringBeforeLast('.')}.seiri.json", 1, files.getValue(mediaPath).length.toLong())
             else SidecarStat(null, 0, 0)
         override fun read(mediaPath: String): String = files.getValue(mediaPath)
         override fun write(mediaPath: String, text: String): SidecarStat = stat(mediaPath)

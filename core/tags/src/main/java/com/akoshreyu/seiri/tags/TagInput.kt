@@ -79,8 +79,9 @@ object TagInput {
         if (colon > 0) {
             val head = trimmed.substring(0, colon).trim().lowercase()
             val value = trimmed.substring(colon + 1)
-            if (head == TagCategory.CHARACTER || head == TagCategory.RATING || head == TagCategory.GENERAL) {
-                return Split(head, value, explicit = true)
+            val canonical = TagCategory.canonicalInput(head)
+            if (canonical != null) {
+                return Split(canonical, value, explicit = true)
             }
         }
         return Split(TagCategory.GENERAL, raw, explicit = false)

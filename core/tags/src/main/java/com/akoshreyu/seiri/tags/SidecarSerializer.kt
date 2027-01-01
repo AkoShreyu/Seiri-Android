@@ -9,77 +9,124 @@
 
 package com.akoshreyu.seiri.tags
 
-/**
- * Canonical sidecar. Names are already normalized: underscores are spaces, and that is how they
- * are written back. Line 1 is the rating, then an optional character line, then general tags.
- */
-data class SidecarDocument(
-    val rating: String?,
-    val characters: List<String>,
-    val general: List<String>,
-) {
-    fun add(category: String, names: List<String>): SidecarDocument = when (category) {
-        TagCategory.RATING -> {
-            val rating = names.singleOrNull()?.let(TagNormalizer::canonicalRating) ?: return this
-            copy(rating = rating)
-        }
-        TagCategory.CHARACTER -> copy(characters = appendUnique(characters, names))
-        TagCategory.GENERAL -> copy(general = appendUnique(general, names))
-        else -> this
-    }
-
-    fun remove(category: String, name: String): SidecarDocument {
-        val normalized = TagNormalizer.normalize(name)
-        if (normalized.isEmpty()) return this
-        return when (category) {
-            TagCategory.CHARACTER -> copy(characters = characters.filterNot { it == normalized })
-            TagCategory.GENERAL -> copy(general = general.filterNot { it == normalized })
-            else -> this
-        }
-    }
-
-    companion object {
-        fun create(rating: String): SidecarDocument? {
-            val canonical = TagNormalizer.canonicalRating(rating) ?: return null
-            return SidecarDocument(rating = canonical, characters = emptyList(), general = emptyList())
-        }
-
-        fun fromParsed(parsed: ParsedSidecar) = SidecarDocument(
-            rating = parsed.rating,
-            characters = parsed.characters.map { it.name },
-            general = parsed.general.map { it.name },
-        )
-    }
-}
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 
 object SidecarSerializer {
-    fun serialize(document: SidecarDocument): String = buildString {
-        val rating = document.rating
-        if (rating != null) {
-            append("rating: ")
-            append(rating)
-            append('\n')
-        }
-        if (document.characters.isNotEmpty()) {
-            append("character: ")
-            append(document.characters.joinToString(", "))
-            append('\n')
-        }
-        if (document.general.isNotEmpty()) {
-            append(document.general.joinToString(", "))
-            append('\n')
-        }
-    }
-}
+    private val prettyJson = Json { prettyPrint = true }
 
-private fun appendUnique(existing: List<String>, names: List<String>): List<String> {
-    if (names.isEmpty()) return existing
-    val result = ArrayList<String>(existing.size + names.size)
-    result += existing
-    for (raw in names) {
-        val name = TagNormalizer.normalize(raw)
-        if (name.isEmpty() || name in result) continue
-        result += name
+    /**
+     * Serializes [document] as pretty-printed ADR-014 `<stem>.seiri.json` with a trailing newline.
+     * Returns `""` when all sections are empty so callers delete the file instead of writing `{}`.
+     */
+    fun serialize(document: SidecarDocument): String = serializeOrNull(document).orEmpty()
+
+    /**
+     * Serializes [document] or returns null when all sections are empty.
+     * Omits `version`, empty maps, empty arrays, and null optional fields, while preserving
+     * explicit `null` confidence values inside tag maps.
+     */
+    fun serializeOrNull(document: SidecarDocument): String? {
+        if (document.isEmpty) return null
+        val obj = buildJsonObject {
+            putScoreMap("rating", document.rating, isRating = true)
+            putScoreMap("character", document.character)
+            putScoreMap("artist", document.artist)
+            putScoreMap("meta", document.meta)
+            putScoreMap("franchise", document.franchise)
+            putScoreMap("general", document.general)
+            document.lastTaggedAt?.takeIf { it.isNotBlank() }?.let { put("last_tagged_at", it) }
+            val models = document.modelsUsed.map { it.trim() }.filter { it.isNotEmpty() }.distinct().sorted()
+            if (models.isNotEmpty()) {
+                put("models_used", buildStringArray(models))
+            }
+            if (!document.manualTags.isEmpty) {
+                put("manual_tags", buildManualTags(document.manualTags))
+            }
+            if (document.captions.isNotEmpty()) {
+                put(
+                    "captions",
+                    buildJsonObject {
+                        for ((modelId, entry) in document.captions.toSortedMap()) {
+                            put(
+                                modelId,
+                                buildJsonObject {
+                                    put("text", entry.text)
+                                    put("updated_at", entry.updatedAt)
+                                },
+                            )
+                        }
+                    },
+                )
+            }
+            if (document.transcripts.isNotEmpty()) {
+                put(
+                    "transcripts",
+                    buildJsonObject {
+                        for ((modelId, entry) in document.transcripts.toSortedMap()) {
+                            put(
+                                modelId,
+                                buildJsonObject {
+                                    put("text", entry.text)
+                                    entry.lang?.takeIf { it.isNotBlank() }?.let { put("lang", it) }
+                                    put("updated_at", entry.updatedAt)
+                                },
+                            )
+                        }
+                    },
+                )
+            }
+        }
+        if (obj.isEmpty()) return null
+        return prettyJson.encodeToString(JsonObject.serializer(), obj) + "\n"
     }
-    return if (result.size == existing.size) existing else result
+
+    private fun kotlinx.serialization.json.JsonObjectBuilder.putScoreMap(
+        key: String,
+        values: Map<String, Double?>,
+        isRating: Boolean = false,
+    ) {
+        if (values.isEmpty()) return
+        val normalized = LinkedHashMap<String, Double?>(values.size)
+        for ((rawName, score) in values) {
+            val name = if (isRating) TagNormalizer.canonicalRating(rawName) else TagNormalizer.normalize(rawName)
+            if (name.isNullOrEmpty()) continue
+            normalized[name] = score?.let(::roundConfidence)
+        }
+        if (normalized.isEmpty()) return
+        put(
+            key,
+            buildJsonObject {
+                for ((name, score) in normalized.toSortedMap()) {
+                    put(name, if (score == null) JsonNull else JsonPrimitive(score))
+                }
+            },
+        )
+    }
+
+    private fun buildManualTags(manual: SeiriManualTags): JsonObject = buildJsonObject {
+        manual.rating?.let(TagNormalizer::canonicalRating)?.let { put("rating", it) }
+        val seen = HashSet<String>()
+        for (category in TagCategory.TAG_CATEGORIES) {
+            val clean = manual.listFor(category)
+                .map(TagNormalizer::normalize)
+                .filter { it.isNotEmpty() }
+                .distinct()
+                .sorted()
+                .filter { seen.add(it) }
+            if (clean.isNotEmpty()) {
+                put(category, buildStringArray(clean))
+            }
+        }
+    }
+
+    private fun buildStringArray(values: List<String>): JsonArray = buildJsonArray {
+        for (value in values) add(JsonPrimitive(value))
+    }
 }

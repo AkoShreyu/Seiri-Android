@@ -23,11 +23,19 @@ import java.time.ZoneOffset
  * ISO dates into epoch millis.
  */
 object SearchGrammar {
-    private val tagPrefixes = setOf(TagCategory.CHARACTER, TagCategory.GENERAL, TagCategory.RATING)
+    private val tagPrefixes = setOf(
+        TagCategory.CHARACTER,
+        TagCategory.FRANCHISE,
+        TagCategory.ARTIST,
+        TagCategory.META,
+        TagCategory.GENERAL,
+        TagCategory.RATING,
+    )
+    private val tagPrefixAliases = mapOf("series" to TagCategory.FRANCHISE)
     private val metaPrefixes = setOf(
         "file", "type", "format", "size", "modified", "taken", "folder", "tag_status", "tag_count",
     )
-    private val knownPrefixes = tagPrefixes + metaPrefixes
+    private val knownPrefixes = tagPrefixes + tagPrefixAliases.keys + metaPrefixes
     private val comparatorPrefixes = setOf("size", "modified", "taken", "tag_count")
     private val plainName = Regex("[a-z0-9 ]+")
     private val sizeExact = Regex("""^(\d+)(b|kb|mb|gb)$""", RegexOption.IGNORE_CASE)
@@ -93,12 +101,8 @@ object SearchGrammar {
         if (body.isEmpty()) return null
         val prefixed = splitPrefix(body)
         if (prefixed != null) {
-            if (prefixed.prefix !in tagPrefixes) return null
-            if (prefixed.prefix == TagCategory.RATING || prefixed.prefix == TagCategory.CHARACTER ||
-                prefixed.prefix == TagCategory.GENERAL
-            ) {
-                return DraftSuggestion(polarity, prefixed.prefix, TagNormalizer.normalize(prefixed.value))
-            }
+            val canonicalTag = canonicalTagPrefix(prefixed.prefix) ?: return null
+            return DraftSuggestion(polarity, canonicalTag, TagNormalizer.normalize(prefixed.value))
         }
         if (body.contains(':')) return null
         return DraftSuggestion(polarity, null, TagNormalizer.normalize(body))
@@ -191,6 +195,9 @@ object SearchGrammar {
         val body = encodeTag(normalized)
         return when (category) {
             TagCategory.CHARACTER -> "character:$body"
+            TagCategory.FRANCHISE -> "franchise:$body"
+            TagCategory.ARTIST -> "artist:$body"
+            TagCategory.META -> "meta:$body"
             TagCategory.RATING -> "rating:${ratingLetter(TagNormalizer.canonicalRating(normalized) ?: normalized)}"
             else -> body
         }
@@ -252,8 +259,9 @@ object SearchGrammar {
                 index += 1
                 continue
             }
-            if (prefixed != null && prefixed.prefix in tagPrefixes && prefixed.prefix != TagCategory.RATING) {
-                val taken = takeTagPrefix(prefixed, atoms, index, polarityStart, lexicon)
+            val canonicalTag = prefixed?.let { canonicalTagPrefix(it.prefix) }
+            if (prefixed != null && canonicalTag != null && canonicalTag != TagCategory.RATING) {
+                val taken = takeTagPrefix(prefixed.copy(prefix = canonicalTag), atoms, index, polarityStart, lexicon)
                 chips += taken.chip
                 index = taken.next
                 continue
@@ -668,6 +676,9 @@ object SearchGrammar {
         val encoded = encodeTag(chip.name)
         return when (chip.category) {
             TagCategory.CHARACTER -> "character:$encoded"
+            TagCategory.FRANCHISE -> "franchise:$encoded"
+            TagCategory.ARTIST -> "artist:$encoded"
+            TagCategory.META -> "meta:$encoded"
             TagCategory.GENERAL -> "general:$encoded"
             TagCategory.RATING -> "rating:${ratingLetter(chip.name)}"
             else -> encoded
@@ -773,11 +784,15 @@ object SearchGrammar {
             if (body.contains(':')) return null
             return TagDraft(null, TagNormalizer.normalize(body))
         }
-        if (prefixed.prefix == TagCategory.CHARACTER || prefixed.prefix == TagCategory.GENERAL) {
-            return TagDraft(prefixed.prefix, TagNormalizer.normalize(prefixed.value))
+        val canonical = canonicalTagPrefix(prefixed.prefix)
+        if (canonical != null && canonical != TagCategory.RATING) {
+            return TagDraft(canonical, TagNormalizer.normalize(prefixed.value))
         }
         return null
     }
+
+    private fun canonicalTagPrefix(prefix: String): String? =
+        tagPrefixAliases[prefix] ?: prefix.takeIf { it in tagPrefixes }
 
     private data class Prefixed(val prefix: String, val value: String)
 

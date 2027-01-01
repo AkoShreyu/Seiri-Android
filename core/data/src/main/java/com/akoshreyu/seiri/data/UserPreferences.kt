@@ -168,8 +168,18 @@ class UserPreferences private constructor(
             if (raw.isNullOrBlank()) {
                 DEFAULT_VIEWER_INFO_ORDER
             } else {
-                runCatching { json.decodeFromString(listSerializer, raw) }.getOrDefault(DEFAULT_VIEWER_INFO_ORDER)
+                val saved = runCatching { json.decodeFromString(listSerializer, raw) }
+                    .getOrDefault(DEFAULT_VIEWER_INFO_ORDER)
+                val kept = saved.filter { it in DEFAULT_VIEWER_INFO_ORDER }.distinct()
+                val missing = DEFAULT_VIEWER_INFO_ORDER.filter { it !in kept }
+                if (missing.isEmpty()) kept else kept + missing
             }
+        }.distinctUntilChanged()
+    }
+
+    val viewerConfidenceStyle: Flow<String> by lazy {
+        dataStore.data.map { prefs ->
+            normalizeConfidenceStyle(prefs[VIEWER_CONFIDENCE_STYLE])
         }.distinctUntilChanged()
     }
 
@@ -518,6 +528,17 @@ class UserPreferences private constructor(
         }
     }
 
+    suspend fun setViewerConfidenceStyle(style: String) {
+        val normalized = normalizeConfidenceStyle(style)
+        dataStore.edit { prefs ->
+            if (normalized == CONFIDENCE_PERCENT) {
+                prefs.remove(VIEWER_CONFIDENCE_STYLE)
+            } else {
+                prefs[VIEWER_CONFIDENCE_STYLE] = normalized
+            }
+        }
+    }
+
     suspend fun setGridCellDp(dp: Int) {
         val clamped = dp.coerceIn(GRID_CELL_MIN_DP, GRID_CELL_MAX_DP)
         dataStore.edit { prefs ->
@@ -737,7 +758,17 @@ class UserPreferences private constructor(
         val ALL_VIEWER_ACTIONS = listOf("share", "favorite", "delete", "copy", "move", "edit", "set_as", "info", "rename")
         val DEFAULT_VIEWER_QUICK_ACTIONS = listOf("share", "favorite", "delete", "copy")
         val DEFAULT_VIEWER_OVERFLOW_ACTIONS = listOf("move", "edit", "set_as", "info", "rename")
-        val DEFAULT_VIEWER_INFO_ORDER = listOf("info", "rating", "characters", "general")
+        val DEFAULT_VIEWER_INFO_ORDER = listOf("info", "rating", "artist", "franchise", "characters", "meta", "general", "details")
+
+        const val CONFIDENCE_PERCENT = "percent"
+        const val CONFIDENCE_DECIMAL = "decimal"
+        const val CONFIDENCE_BAR = "bar"
+        const val CONFIDENCE_HIDDEN = "hidden"
+
+        private fun normalizeConfidenceStyle(raw: String?): String = when (raw) {
+            CONFIDENCE_DECIMAL, CONFIDENCE_BAR, CONFIDENCE_HIDDEN -> raw
+            else -> CONFIDENCE_PERCENT
+        }
 
         private val ZOOMED_IN_LAYOUT = stringPreferencesKey("zoomed_in_layout")
         private val HIDDEN_KEY = stringSetPreferencesKey("hidden_folders")
@@ -765,6 +796,7 @@ class UserPreferences private constructor(
         private val VIEWER_HIDE_TITLE = booleanPreferencesKey("viewer_hide_title")
         private val VIEWER_HIDE_INFO_FILENAME = booleanPreferencesKey("viewer_hide_info_filename")
         private val VIEWER_INFO_ORDER = stringPreferencesKey("viewer_info_order")
+        private val VIEWER_CONFIDENCE_STYLE = stringPreferencesKey("viewer_confidence_style")
         private val VIEWER_ANIMATED_CONTROLS = booleanPreferencesKey("viewer_animated_controls")
         private val START_TAB = stringPreferencesKey("start_tab")
         private val HIDDEN_SHORTCUTS = stringSetPreferencesKey("hidden_shortcuts")

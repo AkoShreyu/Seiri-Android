@@ -21,9 +21,9 @@ import com.akoshreyu.seiri.data.SidecarWrite
 import com.akoshreyu.seiri.tags.SidecarDocument
 import com.akoshreyu.seiri.tags.SidecarParser
 import com.akoshreyu.seiri.tags.SidecarSerializer
-import com.akoshreyu.seiri.tags.TagCategory
 import java.io.File
 import java.io.IOException
+import java.time.Instant
 
 interface SidecarWriteTarget {
     suspend fun freshMediaPath(mediaId: Long): String?
@@ -116,7 +116,7 @@ class SidecarWriteBack(
             for (item in matchingItems) {
                 if (isSettled(item.state)) continue
                 // A missing library row is a deleted photo. Do not fall back to the job path:
-                // that writes an orphan .txt when the stamp is gone.
+                // that writes an orphan .seiri.json when the stamp is gone.
                 val resolvedPath = target.freshMediaPath(item.mediaId)
                 if (resolvedPath.isNullOrEmpty() || !File(resolvedPath).isFile) {
                     dao.updateItemResult(
@@ -158,6 +158,7 @@ class SidecarWriteBack(
                         mediaPath = resolvedPath,
                         existingStat = stat,
                         incomingSidecar = result.sidecar.orEmpty(),
+                        modelSig = result.modelSig,
                         policy = policy,
                     )
                 } catch (_: IOException) {
@@ -166,6 +167,22 @@ class SidecarWriteBack(
                         state = BridgeItemState.FAILED,
                         error = "read_failed",
                         errorMessage = "Could not read existing tag file for merge",
+                        retryable = true,
+                        sidecar = null,
+                        tagCount = 0,
+                        rating = null,
+                        modelSig = result.modelSig,
+                        seq = result.seq,
+                    )
+                    failed++
+                    continue
+                }
+                if (textToWrite == null) {
+                    dao.updateItemResult(
+                        id = item.id,
+                        state = BridgeItemState.FAILED,
+                        error = "invalid_sidecar",
+                        errorMessage = "PC returned an invalid .seiri.json payload",
                         retryable = true,
                         sidecar = null,
                         tagCount = 0,
@@ -271,36 +288,37 @@ class SidecarWriteBack(
         )
     }
 
+    /**
+     * Builds the unified `<stem>.seiri.json` document to write back.
+     * Under both `merge` and `replace`, existing `manual_tags` (including `manual_tags.rating`),
+     * `captions`, and `transcripts` are preserved while top-level model tag maps are refreshed.
+     * Returns null when the PC returned invalid non-empty non-JSON content.
+     */
+    @Suppress("UNUSED_PARAMETER")
     private fun buildSidecarText(
         mediaPath: String,
         existingStat: SidecarStat,
         incomingSidecar: String,
+        modelSig: String?,
         policy: String,
-    ): String {
-        val normalizedIncoming = normalizeTrailingNewline(incomingSidecar)
-        if (BridgePolicy.normalize(policy) == BridgePolicy.REPLACE || !existingStat.exists) {
-            return normalizedIncoming
+    ): String? {
+        val incomingParsed = SidecarParser.parseOrNull(incomingSidecar) ?: return null
+        val existingDoc = if (existingStat.exists) {
+            SidecarParser.parse(sidecars.read(mediaPath)).document
+        } else {
+            SidecarDocument.EMPTY
         }
-        val existingText = sidecars.read(mediaPath)
-        val existingParsed = SidecarParser.parse(existingText)
-        val incomingParsed = SidecarParser.parse(normalizedIncoming)
-        var doc = SidecarDocument.fromParsed(existingParsed)
-        if (doc.rating == null && incomingParsed.rating != null) {
-            doc = doc.add(TagCategory.RATING, listOf(incomingParsed.rating!!))
-        }
-        if (incomingParsed.characters.isNotEmpty()) {
-            doc = doc.add(TagCategory.CHARACTER, incomingParsed.characters.map { it.name })
-        }
-        if (incomingParsed.general.isNotEmpty()) {
-            doc = doc.add(TagCategory.GENERAL, incomingParsed.general.map { it.name })
-        }
-        return SidecarSerializer.serialize(doc)
-    }
-
-    private fun normalizeTrailingNewline(text: String): String {
-        if (text.isEmpty()) return ""
-        val lf = text.replace("\r\n", "\n")
-        return if (lf.endsWith('\n')) lf else "$lf\n"
+        val fallbackModelId = modelSig
+            ?.substringBefore('@')
+            ?.substringBefore(':')
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
+        val merged = existingDoc.applyModelTags(
+            incoming = incomingParsed.document,
+            fallbackModelId = fallbackModelId,
+            fallbackTimestamp = Instant.now().toString(),
+        )
+        return SidecarSerializer.serialize(merged)
     }
 
     private fun matchesSnapshot(item: BridgeJobItemEntity, stat: SidecarStat): Boolean {

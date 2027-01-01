@@ -100,7 +100,7 @@ class FileActionsTest {
 
     @Test
     fun outsideSidecarChangeIsRefused() = runBlocking {
-        val item = seed(8, "photo.jpg", "rating: general\nsmile\n", indexedMtime = 1L)
+        val item = seed(8, "photo.jpg", """{"rating":{"general":0.9},"general":{"smile":0.8}}""", indexedMtime = 1L)
         val report = actions.rename(item.id, "portrait")
         assertEquals(FileActions.OUTSIDE, report.errors.single().reason)
         assertTrue(File(item.path).exists())
@@ -154,7 +154,7 @@ class FileActionsTest {
 
     @Test
     fun trashKeepsTheSidecarAndTheTags() = runBlocking {
-        val item = seed(6, "photo.jpg", "stay\n")
+        val item = seed(6, "photo.jpg", """{"general":{"stay":0.9}}""")
         val tagId = database.library().insertTag(
             TagEntity(name = "stay", displayName = "stay", category = TagCategory.GENERAL, usageCount = 1),
         )
@@ -183,7 +183,7 @@ class FileActionsTest {
 
     @Test
     fun permanentDeleteOfAnInPlaceTrashedPhotoRemovesTheOriginalSidecar() = runBlocking {
-        val item = seed(12, "photo.jpg", "gone\n")
+        val item = seed(12, "photo.jpg", """{"general":{"gone":0.9}}""")
         val tagId = database.library().insertTag(
             TagEntity(name = "gone", displayName = "gone", category = TagCategory.GENERAL, usageCount = 1),
         )
@@ -195,13 +195,13 @@ class FileActionsTest {
         assertTrue(report.errors.toString(), report.errors.isEmpty())
         assertNull(database.library().item(item.id))
         assertFalse(side.exists())
-        assertFalse(File(root, ".trashed-9-photo.txt").exists())
+        assertFalse(File(root, ".trashed-9-photo.seiri.json").exists())
         assertTrue(database.library().itemTagIds(item.id).isEmpty())
     }
 
     @Test
     fun permanentDeleteOfATrashStoragePhotoRemovesTheAlbumSidecar() = runBlocking {
-        val item = seed(13, "photo.jpg", "gone\n")
+        val item = seed(13, "photo.jpg", """{"general":{"gone":0.9}}""")
         val side = SidecarFiles.fileFor(item.path)
         val trashed = File(root, ".trash-storage/.trashed-9-photo.jpg")
         database.library().setTrashed(item.id, trashed.invariantSeparatorsPath, trashed.name, true)
@@ -209,24 +209,25 @@ class FileActionsTest {
         assertTrue(report.errors.toString(), report.errors.isEmpty())
         assertNull(database.library().item(item.id))
         assertFalse(side.exists())
-        assertFalse(File(trashed.parentFile, "photo.txt").exists())
-        assertFalse(File(trashed.parentFile, ".trashed-9-photo.txt").exists())
+        assertFalse(File(trashed.parentFile, "photo.seiri.json").exists())
+        assertFalse(File(trashed.parentFile, ".trashed-9-photo.seiri.json").exists())
     }
 
     @Test
     fun trashedDeleteReloadsTheOriginalSidecarWhenItChangedOutside() = runBlocking {
-        val item = seed(14, "photo.jpg", "stay\n")
+        val item = seed(14, "photo.jpg", """{"general":{"stay":0.9}}""")
         val side = SidecarFiles.fileFor(item.path)
         val trashed = File(root, ".trashed-9-photo.jpg")
         database.library().setTrashed(item.id, trashed.invariantSeparatorsPath, trashed.name, true)
-        side.writeText("rating: general\nedited\n")
+        val edited = """{"rating":{"general":0.9},"general":{"edited":0.8}}"""
+        side.writeText(edited)
         val report = actions.delete(listOf(item.id))
         assertEquals(FileActions.OUTSIDE, report.errors.single().reason)
-        assertEquals("rating: general\nedited\n", side.readText())
+        assertEquals(edited, side.readText())
         val row = database.library().item(item.id)!!
         assertEquals("general", row.rating)
-        assertEquals(2, row.tagCount)
-        assertTrue(row.sidecarPath!!.endsWith("photo.txt"))
+        assertEquals(1, row.tagCount)
+        assertTrue(row.sidecarPath!!.endsWith("photo.seiri.json"))
     }
 
     @Test
@@ -789,17 +790,17 @@ class FileActionsTest {
         override fun sidecarStat(mediaPath: String) = real.sidecarStat(mediaPath)
 
         override fun rename(from: String, to: String) {
-            if (armed && to.endsWith(".txt")) {
+            if (armed && to.endsWith(".seiri.json")) {
                 armed = false
-                throw IOException("txt")
+                throw IOException("seiri.json")
             }
             real.rename(from, to)
         }
 
         override fun copy(from: String, to: String) {
-            if (armed && to.endsWith(".txt")) {
+            if (armed && to.endsWith(".seiri.json")) {
                 armed = false
-                throw IOException("txt")
+                throw IOException("seiri.json")
             }
             real.copy(from, to)
         }
