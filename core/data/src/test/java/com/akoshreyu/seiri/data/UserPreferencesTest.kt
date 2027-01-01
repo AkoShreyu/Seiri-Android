@@ -204,11 +204,27 @@ class UserPreferencesTest {
             assertEquals(UserPreferences.DEFAULT_VIEWER_OVERFLOW_ACTIONS, preferences.viewerOverflowActions.first())
 
             assertEquals(UserPreferences.DEFAULT_VIEWER_INFO_ORDER, preferences.viewerInfoOrder.first())
-            val customOrder = listOf("characters", "general", "rating", "info")
+            val customOrder = listOf("characters", "general", "rating", "artist", "franchise", "meta", "details", "info")
             preferences.setViewerInfoOrder(customOrder)
             assertEquals(customOrder, preferences.viewerInfoOrder.first())
+            val legacyOrder = listOf("characters", "general", "rating", "info")
+            preferences.setViewerInfoOrder(legacyOrder)
+            assertEquals(
+                listOf("characters", "general", "rating", "info", "artist", "franchise", "meta", "details"),
+                preferences.viewerInfoOrder.first(),
+            )
             preferences.resetViewerInfoOrderToDefault()
             assertEquals(UserPreferences.DEFAULT_VIEWER_INFO_ORDER, preferences.viewerInfoOrder.first())
+
+            assertEquals(UserPreferences.CONFIDENCE_PERCENT, preferences.viewerConfidenceStyle.first())
+            preferences.setViewerConfidenceStyle(UserPreferences.CONFIDENCE_DECIMAL)
+            assertEquals(UserPreferences.CONFIDENCE_DECIMAL, preferences.viewerConfidenceStyle.first())
+            preferences.setViewerConfidenceStyle(UserPreferences.CONFIDENCE_BAR)
+            assertEquals(UserPreferences.CONFIDENCE_BAR, preferences.viewerConfidenceStyle.first())
+            preferences.setViewerConfidenceStyle(UserPreferences.CONFIDENCE_HIDDEN)
+            assertEquals(UserPreferences.CONFIDENCE_HIDDEN, preferences.viewerConfidenceStyle.first())
+            preferences.setViewerConfidenceStyle("unknown")
+            assertEquals(UserPreferences.CONFIDENCE_PERCENT, preferences.viewerConfidenceStyle.first())
 
             assertEquals(false, preferences.viewerHideInfoFilename.first())
             preferences.setViewerHideInfoFilename(true)
