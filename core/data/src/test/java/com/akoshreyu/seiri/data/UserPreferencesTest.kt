@@ -97,17 +97,30 @@ class UserPreferencesTest {
             )
             preferences.hideFolder("/storage/emulated/0/Pictures/Renamed/kept")
             assertEquals(
-                listOf(HomePin.Favorites, HomePin.Tag("general", "solo")),
+                listOf(
+                    HomePin.Favorites,
+                    HomePin.Folder("/storage/emulated/0/Pictures/Renamed/kept"),
+                    HomePin.Tag("general", "solo"),
+                ),
                 preferences.currentHomePins(),
             )
             preferences.setPinned("/storage/emulated/0/DCIM/Camera", true)
             assertEquals(
-                listOf(HomePin.Favorites, HomePin.Tag("general", "solo"), HomePin.Folder("/storage/emulated/0/DCIM/Camera")),
+                listOf(
+                    HomePin.Favorites,
+                    HomePin.Folder("/storage/emulated/0/Pictures/Renamed/kept"),
+                    HomePin.Tag("general", "solo"),
+                    HomePin.Folder("/storage/emulated/0/DCIM/Camera"),
+                ),
                 preferences.currentHomePins(),
             )
             preferences.setPinned("/storage/emulated/0/DCIM/Camera", false)
             assertEquals(
-                listOf(HomePin.Favorites, HomePin.Tag("general", "solo")),
+                listOf(
+                    HomePin.Favorites,
+                    HomePin.Folder("/storage/emulated/0/Pictures/Renamed/kept"),
+                    HomePin.Tag("general", "solo"),
+                ),
                 preferences.currentHomePins(),
             )
         } finally {
