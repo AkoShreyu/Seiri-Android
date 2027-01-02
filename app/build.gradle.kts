@@ -53,8 +53,8 @@ android {
         minSdk = 35
         targetSdk = 37
         // MAJOR * 10000 + MINOR * 100 + PATCH (0.6.0 -> 600, 0.6.2 -> 602, 1.0.0 -> 10000)
-        versionCode = 603
-        versionName = "0.6.3"
+        versionCode = 604
+        versionName = "0.6.4"
     }
     buildFeatures {
         compose = true

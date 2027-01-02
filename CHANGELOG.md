@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.6.4] - 2027-01-02
+- Fixed `AboutVersionAndIconTest` to verify against the live package version/code dynamically instead of hardcoded `0.6.2`.
+- Updated `GalleryScreenshotTest` baselines for the compact 2-line album header and Collections `"Order"` header (without `"Pinned"` / `"Edit"`).
+- Includes all changes from **0.6.3**: Hold to select toggle & overflow Select, Random/Resolution/Tag count/Rating sort, compact collapsible album header, Collections album ordering & redesigned Settings > Collections, Trash foreign-media & `.trashed-<ts>-<stem>.seiri.json` sidecar lifecycle, Search `tag_count:x+` / `50+` / `100+` / Favorites filter, Grid spacing fix, Default startup tab fix, and Play Services QR module install.
+
 ## [0.6.3] - 2027-01-02
 - Added **Hold to select** toggle in **Settings > Appearance & Theme** (scoped to inside albums, Photos tab, and Search results; Collections album long-press stays enabled). When off, **Select** appears in the overflow menu.
 - Added **Random** sort (deterministic per-session `splitMix64` seed shared with the Viewer, plus **Reshuffle**) alongside **Resolution**, **Tag count** (Most/Fewest), and **Rating** (Explicit/General first) in the Sort menu, with Room-backed album sorting for tag count and rating.
