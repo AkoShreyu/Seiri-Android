@@ -6,6 +6,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.6.3] - 2027-01-02
+- Added **Hold to select** toggle in **Settings > Appearance & Theme** (scoped to inside albums, Photos tab, and Search results; Collections album long-press stays enabled). When off, **Select** appears in the overflow menu.
+- Added **Random** sort (deterministic per-session `splitMix64` seed shared with the Viewer, plus **Reshuffle**) alongside **Resolution**, **Tag count** (Most/Fewest), and **Rating** (Explicit/General first) in the Sort menu, with Room-backed album sorting for tag count and rating.
+- Shrunk the album header to a compact 2-line layout (single-line ellipsized name + size & item count) that collapses completely when scrolling down.
+- Added **Album order** for Collections (**On this device**): last edited, oldest, name (A–Z / Z–A), size, item count, and manual ordering, with a dedicated `Album order` editor.
+- Removed the `"Pinned"` header, `"Edit"` button on Collections, and the `Shortcuts` switches (`hiddenShortcuts`) from **Settings > Collections**; added **Shortcuts editing** and **Album order** entries that open their editors directly.
+- Fixed Trash restore and permanent delete for media trashed by another app (MediaStore snapshot fallback with `MIME_TYPE`, `.trashed-<ts>-<stem>.seiri.json` sidecar pairing on trash, explicit sidecar-deletion warning, reload/reconcile on restore only, and `finishDelete()` verification).
+- Added Search `tag_count:x+` (`>= x` semantics), `tagcount:` alias, `50+` and `100+` chips, and a **Favorites** filter (`is:fav` / `-is:fav`) in the Search Builder filters; removed unused `SearchFilterSheet.kt`.
+- Fixed **Grid spacing** in **Settings > Appearance & Theme** by wiring `gridSpacingDp` into all four media grid layouts (Compact, Comfortable, Masonry, River) and the album preview grid.
+- Fixed **Default startup tab** so switching it in Settings no longer immediately navigates away from Settings.
+- Updated **Tag on PC** QR scanning to download the Play Services barcode module on demand via `ModuleInstall` and keep the button visible with an explanatory message only when tapped on devices without Play Services.
+
 ## [0.6.2] — 2027-01-01
 - Added **Tag with PC** (`tag_on_pc`) to the viewer overflow / customizable quick actions menu (auto-appended once for existing installs), shown only when a connected paired PC is online and the item is an untrashed image.
 - Redesigned the viewer bottom drawer: `Tags (N)` header with persisted **Sort** (A–Z / Confidence) and **Confidence %** (show/hide) toggles plus **Edit** mode (staged draft with `+` on every category, Rating edit, Captions `+`, and **Reset** / **Save** bar with discard confirmation).
