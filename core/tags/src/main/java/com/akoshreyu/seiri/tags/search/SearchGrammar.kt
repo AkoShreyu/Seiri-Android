@@ -33,16 +33,17 @@ object SearchGrammar {
     )
     private val tagPrefixAliases = mapOf("series" to TagCategory.FRANCHISE)
     private val metaPrefixes = setOf(
-        "file", "type", "format", "size", "modified", "taken", "folder", "tag_status", "tag_count",
+        "file", "type", "format", "size", "modified", "taken", "folder", "tag_status", "tag_count", "tagcount", "is",
     )
     private val knownPrefixes = tagPrefixes + tagPrefixAliases.keys + metaPrefixes
-    private val comparatorPrefixes = setOf("size", "modified", "taken", "tag_count")
+    private val comparatorPrefixes = setOf("size", "modified", "taken", "tag_count", "tagcount")
     private val plainName = Regex("[a-z0-9 ]+")
     private val sizeExact = Regex("""^(\d+)(b|kb|mb|gb)$""", RegexOption.IGNORE_CASE)
     private val sizeCompare = Regex("""^(>=|<=|>|<|=)(\d+)(b|kb|mb|gb)$""", RegexOption.IGNORE_CASE)
     private val sizeRange = Regex("""^(\d+)(b|kb|mb|gb)\.\.(\d+)(b|kb|mb|gb)$""", RegexOption.IGNORE_CASE)
     private val countExact = Regex("""^(\d+)$""")
     private val countCompare = Regex("""^(>=|<=|>|<|=)(\d+)$""")
+    private val countPlus = Regex("""^(\d+)\+$""")
     private val countRange = Regex("""^(\d+)\.\.(\d+)$""")
     private val dateToken = Regex("""\d{4}-\d{2}-\d{2}""")
     private val dateExact = Regex("""^(\d{4}-\d{2}-\d{2})$""")
@@ -140,6 +141,8 @@ object SearchGrammar {
         if (opposite(chips.filterIsInstance<SearchChip.FileName>()) { it.text.lowercase() }) messages += SearchReasons.FILTER_BOTH
         val statuses = chips.filterIsInstance<SearchChip.TagStatus>().map { it.effectiveTagged() }.toSet()
         if (statuses.size > 1) messages += SearchReasons.STATUS_BOTH
+        val favorites = chips.filterIsInstance<SearchChip.Favorite>().map { it.effectiveFavorite() }.toSet()
+        if (favorites.size > 1) messages += SearchReasons.FAVORITE_BOTH
         val excludedTypes = chips.filterIsInstance<SearchChip.Type>()
             .filter { it.polarity == ChipPolarity.Exclude }
             .map { it.type }
@@ -454,9 +457,10 @@ object SearchGrammar {
             "taken" -> dateMeta(polarity, compact(value), zone, original) { bounds -> SearchChip.Taken(bounds) }
             "folder" -> folderMeta(polarity, value, lexicon, original)
             "tag_status" -> statusMeta(polarity, value, original)
-            "tag_count" -> boundsMeta(compact(value), countStatus(compact(value)), SearchReasons.BAD_TAG_COUNT, original) { bounds ->
+            "tag_count", "tagcount" -> boundsMeta(compact(value), countStatus(compact(value)), SearchReasons.BAD_TAG_COUNT, original) { bounds ->
                 SearchChip.TagCount(bounds)
             }
+            "is" -> favoriteMeta(polarity, value, original)
             TagCategory.RATING -> ratingMeta(polarity, value, original)
             else -> Meta.Invalid(invalid(original, SearchReasons.UNKNOWN_FILTER))
         }
@@ -494,6 +498,20 @@ object SearchGrammar {
             else -> return Meta.Invalid(invalid(original, SearchReasons.EXPECTED_STATUS))
         }
         return Meta.Done(SearchChip.TagStatus(tagged, polarity))
+    }
+
+    private fun favoriteMeta(polarity: ChipPolarity, value: String, original: String): Meta {
+        val token = value.trim().lowercase()
+        val candidates = listOf("fav", "favorite", "favourite", "unfav", "unfavorite")
+        if (token.isEmpty() || (token !in candidates && candidates.any { it.startsWith(token) })) {
+            return Meta.Incomplete
+        }
+        val fav = when (token) {
+            "fav", "favorite", "favourite" -> true
+            "unfav", "unfavorite" -> false
+            else -> return Meta.Invalid(invalid(original, SearchReasons.EXPECTED_FAVORITE))
+        }
+        return Meta.Done(SearchChip.Favorite(fav, polarity))
     }
 
     private fun ratingMeta(polarity: ChipPolarity, value: String, original: String): Meta {
@@ -589,6 +607,11 @@ object SearchGrammar {
             val value = match.groupValues[2].toLongOrNull() ?: return BoundStatus.Invalid
             return BoundStatus.Ready(compareBounds(match.groupValues[1], value))
         }
+        countPlus.matchEntire(compact)?.let { match ->
+            val value = match.groupValues[1].toLongOrNull() ?: return BoundStatus.Invalid
+            // Confirmed: x+ follows existing >= semantics (50+ is >=50).
+            return BoundStatus.Ready(ValueBounds(value, false, null, false))
+        }
         countExact.matchEntire(compact)?.let { match ->
             val value = match.groupValues[1].toLongOrNull() ?: return BoundStatus.Invalid
             return BoundStatus.Ready(ValueBounds(value, false, value, false))
@@ -669,6 +692,10 @@ object SearchGrammar {
             polarityMark(chip.polarity) + "tag_status:$value"
         }
         is SearchChip.TagCount -> "tag_count:" + formatBounds(chip.bounds) { it.toString() }
+        is SearchChip.Favorite -> {
+            val value = if (chip.favorite) "fav" else "unfav"
+            polarityMark(chip.polarity) + "is:$value"
+        }
         is SearchChip.Invalid -> chip.text
     }
 
@@ -773,6 +800,8 @@ object SearchGrammar {
         left is SearchChip.TagStatus && right is SearchChip.TagStatus ->
             left.tagged == right.tagged && left.polarity == right.polarity
         left is SearchChip.TagCount && right is SearchChip.TagCount -> left.bounds == right.bounds
+        left is SearchChip.Favorite && right is SearchChip.Favorite ->
+            left.favorite == right.favorite && left.polarity == right.polarity
         else -> false
     }
 

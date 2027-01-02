@@ -136,6 +136,7 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.akoshreyu.seiri.viewer.R
 import com.akoshreyu.seiri.ui.R as UiR
+import com.akoshreyu.seiri.data.AlbumSources
 import com.akoshreyu.seiri.data.ItemActionController
 import com.akoshreyu.seiri.data.MediaItem
 import com.akoshreyu.seiri.data.MediaRepository
@@ -180,6 +181,7 @@ class ViewerViewModel(
     private val query: String,
     private val sortKey: String,
     val initialItemId: Long = -1L,
+    private val randomSeed: Long = 0L,
 ) : ViewModel() {
     private val _uiState = MutableStateFlow(ViewerUiState(loading = true, items = emptyList()))
     val uiState: StateFlow<ViewerUiState> = _uiState.asStateFlow()
@@ -215,12 +217,12 @@ class ViewerViewModel(
         val sort = SearchSort.fromKey(sortKey)
         val scope = SearchScope.fromKey(albumKey)
         val items = if (viewerListSource(fromSearch, query, sort, scope)) {
-            repository.loadAlbum(albumKey, sort)
+            repository.loadAlbum(albumKey, sort, randomSeed)
         } else {
             val words = repository.searchLexicon()
             val chips = SearchGrammar.chipsFrom(query, words, ZoneId.systemDefault())
             val bound = repository.bindSearch(chips, scope, sort)
-            if (bound == null) emptyList() else repository.loadSearch(bound)
+            if (bound == null) emptyList() else repository.loadSearch(bound, randomSeed)
         }
         if (initialItemId > 0L) {
             val match = items.indexOfFirst { it.id == initialItemId }
@@ -313,8 +315,9 @@ class ViewerViewModel(
             query: String,
             sortKey: String,
             initialItemId: Long = -1L,
+            randomSeed: Long = 0L,
         ): ViewModelProvider.Factory = viewModelFactory {
-            initializer { ViewerViewModel(repository, albumKey, initialIndex, fromSearch, query, sortKey, initialItemId) }
+            initializer { ViewerViewModel(repository, albumKey, initialIndex, fromSearch, query, sortKey, initialItemId, randomSeed) }
         }
     }
 }
@@ -328,13 +331,14 @@ fun ViewerScreen(
     query: String = "",
     sort: String = "newest",
     initialItemId: Long = -1L,
+    randomSeed: Long = 0L,
     onVisibleItem: (Long) -> Unit = {},
     onSearchTag: (category: String, name: String, everywhere: Boolean, currentItemId: Long, currentIndex: Int) -> Unit = { _, _, _, _, _ -> },
 ) {
     val graph = LocalSeiriGraph.current
     val viewModel: ViewerViewModel = viewModel(
-        key = "$albumKey:$initialIndex:$fromSearch:$query:$sort:$initialItemId",
-        factory = ViewerViewModel.factory(graph.repository, albumKey, initialIndex, fromSearch, query, sort, initialItemId),
+        key = "$albumKey:$initialIndex:$fromSearch:$query:$sort:$initialItemId:$randomSeed",
+        factory = ViewerViewModel.factory(graph.repository, albumKey, initialIndex, fromSearch, query, sort, initialItemId, randomSeed),
     )
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     var chromeVisible by rememberSaveable { mutableStateOf(true) }
@@ -418,7 +422,7 @@ fun ViewerScreen(
             onDismiss = { confirmTrashOpen = false },
             onConfirm = {
                 confirmTrashOpen = false
-                trashing?.let { viewModel.trash(it.id, trashed = true) }
+                trashing?.let { viewModel.trash(it.id, trashed = albumKey != AlbumSources.TRASH) }
             },
         )
     }

@@ -101,6 +101,27 @@ class SearchSqlTest {
         assertTrue(rating.statement.contains("ELSE 4 END ASC, items.id DESC"))
         val tags = SearchSql.compile(BoundQuery(scope = BoundScope.Library, sort = SearchSort.TagCount))
         assertTrue(tags.statement.contains("items.tag_count DESC, items.id DESC"))
+        val tagsAsc = SearchSql.compile(BoundQuery(scope = BoundScope.Library, sort = SearchSort.TagCountAsc))
+        assertTrue(tagsAsc.statement.contains("items.tag_count ASC, items.id ASC"))
+        val ratingAsc = SearchSql.compile(BoundQuery(scope = BoundScope.Library, sort = SearchSort.RatingAsc))
+        assertTrue(ratingAsc.statement.contains("WHEN 'general' THEN 0"))
+        val dims = SearchSql.compile(BoundQuery(scope = BoundScope.Library, sort = SearchSort.Dimensions))
+        assertTrue(dims.statement.contains("items.width AS INTEGER) * CAST(items.height AS INTEGER)) DESC"))
+        val favOnly = SearchSql.compile(BoundQuery(scope = BoundScope.Library, favorite = true))
+        assertTrue(favOnly.statement.contains("items.is_favorite = 1"))
+        val nonFav = SearchSql.compile(BoundQuery(scope = BoundScope.Library, favorite = false))
+        assertTrue(nonFav.statement.contains("items.is_favorite = 0"))
+    }
+
+    @Test
+    fun splitMix64IsDeterministicAndSeedSensitive() {
+        val ids = (1L..50L).toList()
+        val orderA1 = ids.sortedBy { splitMix64(it xor 111L).toULong() }
+        val orderA2 = ids.sortedBy { splitMix64(it xor 111L).toULong() }
+        val orderB = ids.sortedBy { splitMix64(it xor 222L).toULong() }
+        assertEquals(orderA1, orderA2)
+        assertFalse(orderA1 == orderB)
+        assertFalse(orderA1 == ids)
     }
 
     @Test

@@ -59,7 +59,7 @@ interface ActionIndex {
 
     suspend fun applyFavorite(row: StoredFile)
 
-    suspend fun applyTrashed(row: StoredFile)
+    suspend fun applyTrashed(row: StoredFile, sidecarPath: String? = null)
 
     suspend fun applyDelete(id: Long)
 
@@ -197,10 +197,10 @@ class RoomActionIndex(
         dao.setFavorite(row.id, row.favorite)
     }
 
-    override suspend fun applyTrashed(row: StoredFile) {
+    override suspend fun applyTrashed(row: StoredFile, sidecarPath: String?) {
         if (row.trashed) {
-            // Sidecar stays beside the original file. Tags stay on this MediaStore id.
             dao.setTrashed(row.id, row.path, row.name, true)
+            if (sidecarPath != null) dao.setSidecarPath(row.id, sidecarPath)
             return
         }
         val parent = AlbumGrouping.parentFolderPath(row.path)
@@ -209,6 +209,7 @@ class RoomActionIndex(
         } else {
             dao.setTrashed(row.id, row.path, row.name, false)
         }
+        // Only reload metadata and reconcile sidecar changes on restore.
         editor.reloadFromDisk(row.id, row.path)
     }
 
@@ -778,35 +779,43 @@ class FileActions(
     suspend fun delete(ids: List<Long>): ActionReport {
         val errors = ArrayList<FileActionError>()
         val allowed = ArrayList<MediaRef>()
-        var reloaded = false
         for (id in ids) {
             val item = index.item(id)
-            if (item == null) {
+            if (item != null) {
+                allowed += MediaRef(item.id, item.mime)
+                continue
+            }
+            val row = media.snapshot(id)
+            if (row == null) {
                 errors += FileActionError(id.toString(), MISSING)
                 continue
             }
-            val lookup = sidecarMediaPath(item)
-            val stat = files.sidecarStat(lookup)
-            if (!stampMatches(item, stat)) {
-                index.reloadSidecar(item.id, lookup)
-                reloaded = true
-                errors += FileActionError(item.name, OUTSIDE)
-                continue
-            }
-            allowed += MediaRef(item.id, item.mime)
+            allowed += MediaRef(row.id, row.mime)
         }
         if (allowed.isEmpty()) {
-            return ActionReport(errors, changed = reloaded, affected = if (reloaded) ids else emptyList())
+            return ActionReport(errors)
         }
         val allowedIds = allowed.map { it.id }
         return when (val step = media.delete(allowed)) {
-            is MediaStep.Launch -> ActionReport(errors, changed = reloaded, launch = step.sender, affected = allowedIds)
-            is MediaStep.Failed -> ActionReport(errors + FileActionError("", step.message), changed = reloaded)
+            is MediaStep.Launch -> ActionReport(errors, launch = step.sender, affected = allowedIds)
+            is MediaStep.Failed -> ActionReport(errors + FileActionError("", step.message))
             is MediaStep.Applied -> removeDeleted(allowedIds, errors)
         }
     }
 
-    suspend fun finishDelete(ids: List<Long>): ActionReport = removeDeleted(ids, ArrayList())
+    suspend fun finishDelete(ids: List<Long>): ActionReport {
+        val deleted = ArrayList<Long>()
+        val errors = ArrayList<FileActionError>()
+        for (id in ids) {
+            val remaining = media.snapshot(id)
+            if (remaining != null) {
+                errors += FileActionError(remaining.name, DELETE_REJECTED)
+            } else {
+                deleted += id
+            }
+        }
+        return removeDeleted(deleted, errors)
+    }
 
     private suspend fun writeFavorites(
         rows: List<StoredFile>,
@@ -830,26 +839,70 @@ class FileActions(
         val found = rows.map { it.id }.toSet()
         val extra = requested.filter { it !in found }.map { FileActionError(it.toString(), MISSING) }
         for (row in rows) {
-            if (index.item(row.id) == null) continue
-            index.applyTrashed(row)
+            val item = index.item(row.id)
+            if (item == null) continue
+            val nextSidecar = moveSidecarForTrashState(item, row)
+            index.applyTrashed(row, nextSidecar)
         }
         return ActionReport(errors + extra, changed = rows.isNotEmpty(), affected = rows.map { it.id })
+    }
+
+    private suspend fun moveSidecarForTrashState(item: ItemEntity, row: StoredFile): String? {
+        if (row.trashed) {
+            val sourcePath = item.sidecarPath?.takeIf { files.exists(it) }
+                ?: SidecarFiles.fileFor(sidecarMediaPath(item)).path.takeIf { files.exists(it) }
+                ?: return item.sidecarPath
+            if (index.sidecarSharedWithOther(item.id, sourcePath)) return item.sidecarPath
+            val targetPath = SidecarFiles.trashedFileFor(row.path).path
+            if (files.sameFile(sourcePath, targetPath) || SidecarFiles.inTrashStorage(row.path)) return sourcePath
+            if (File(sourcePath).invariantSeparatorsPath == File(targetPath).invariantSeparatorsPath) return sourcePath
+            return try {
+                if (files.exists(targetPath)) files.delete(targetPath)
+                files.rename(sourcePath, targetPath)
+                targetPath
+            } catch (_: IOException) {
+                sourcePath
+            }
+        }
+        // Restoring: move any trashed sidecar back to <stem>.seiri.json beside the restored media file.
+        val restoredTarget = SidecarFiles.fileFor(row.path).path
+        val restoredKey = File(restoredTarget).invariantSeparatorsPath
+        val candidates = listOfNotNull(
+            item.sidecarPath?.takeIf { File(it).invariantSeparatorsPath != restoredKey && files.exists(it) },
+            SidecarFiles.trashedFileFor(item.path).path.takeIf { File(it).invariantSeparatorsPath != restoredKey && files.exists(it) },
+        ).distinctBy { File(it).invariantSeparatorsPath }
+        val trashedSidecar = candidates.firstOrNull() ?: return if (files.exists(restoredTarget)) restoredTarget else null
+        if (index.sidecarSharedWithOther(item.id, trashedSidecar)) return restoredTarget
+        return try {
+            if (!files.exists(restoredTarget)) {
+                files.rename(trashedSidecar, restoredTarget)
+            }
+            restoredTarget
+        } catch (_: IOException) {
+            trashedSidecar
+        }
     }
 
     private suspend fun removeDeleted(ids: List<Long>, errors: ArrayList<FileActionError>): ActionReport {
         for (id in ids) {
             val item = index.item(id) ?: continue
-            val stat = files.sidecarStat(sidecarMediaPath(item))
-            if (stat.exists && !index.sidecarSharedWithOther(item.id, stat.path!!)) {
+            val sidecarPaths = LinkedHashSet<String>()
+            val normalStat = files.sidecarStat(sidecarMediaPath(item))
+            if (normalStat.exists && normalStat.path != null) sidecarPaths += normalStat.path
+            item.sidecarPath?.takeIf { it.isNotEmpty() && files.exists(it) }?.let { sidecarPaths += it }
+            val trashedPath = SidecarFiles.trashedFileFor(item.path).path
+            if (files.exists(trashedPath)) sidecarPaths += trashedPath
+            for (path in sidecarPaths) {
+                if (index.sidecarSharedWithOther(item.id, path)) continue
                 try {
-                    files.delete(stat.path)
+                    files.delete(path)
                 } catch (_: IOException) {
                     errors += FileActionError(item.name, SIDECAR_LEFT)
                 }
             }
             index.applyDelete(id)
         }
-        return ActionReport(errors, changed = true, affected = ids)
+        return ActionReport(errors, changed = ids.isNotEmpty(), affected = ids)
     }
 
     private suspend fun knownItems(ids: List<Long>): Known {
@@ -857,7 +910,13 @@ class FileActions(
         val kept = ArrayList<MediaRef>()
         for (id in ids) {
             val item = index.item(id)
-            if (item == null) errors += FileActionError(id.toString(), MISSING) else kept += MediaRef(item.id, item.mime)
+            if (item != null) {
+                kept += MediaRef(item.id, item.mime)
+                continue
+            }
+            val row = media.snapshot(id)
+            if (row == null) errors += FileActionError(id.toString(), MISSING)
+            else kept += MediaRef(row.id, row.mime)
         }
         return Known(kept, errors)
     }
@@ -919,6 +978,8 @@ class FileActions(
         const val MEDIA_RENAME = "The photo could not be renamed."
         const val NO_FOLDER = "The folder for this photo is missing."
         const val MISSING = "This item is no longer in the library."
+        const val DELETE_REJECTED = "The media store did not delete this item."
+        const val ACTION_CANCELLED = "Action was cancelled or denied."
         const val SIDECAR_LEFT = "The photo was removed, but the tag file is still there."
         const val SAME_FOLDER = "That photo is already in this folder."
         const val TRASHED = "Trashed photos stay in Trash."

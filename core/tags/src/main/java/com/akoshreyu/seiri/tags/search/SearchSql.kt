@@ -38,6 +38,7 @@ data class BoundQuery(
     val foldersExclude: List<String> = emptyList(),
     val tagged: Boolean? = null,
     val tagCount: ValueBounds = ValueBounds(),
+    val favorite: Boolean? = null,
     val sort: SearchSort = SearchSort.Newest,
 )
 
@@ -91,6 +92,8 @@ object SearchSql {
         val tagCount = fold(chips.filterIsInstance<SearchChip.TagCount>().map { it.bounds }) ?: return null
         val statuses = chips.filterIsInstance<SearchChip.TagStatus>().map { it.effectiveTagged() }.toSet()
         if (statuses.size > 1) return null
+        val favorites = chips.filterIsInstance<SearchChip.Favorite>().map { it.effectiveFavorite() }.toSet()
+        if (favorites.size > 1) return null
         return BoundQuery(
             scope = boundScope,
             includeGroups = includes,
@@ -111,6 +114,7 @@ object SearchSql {
             foldersExclude = chips.filterIsInstance<SearchChip.Folder>().filter { it.polarity == ChipPolarity.Exclude }.map { it.name.lowercase() }.distinct(),
             tagged = statuses.singleOrNull(),
             tagCount = tagCount,
+            favorite = favorites.singleOrNull(),
             sort = sort,
         )
     }
@@ -198,6 +202,11 @@ object SearchSql {
             false -> where += "items.sidecar_path IS NULL"
             null -> Unit
         }
+        when (query.favorite) {
+            true -> where += "items.is_favorite = 1"
+            false -> where += "items.is_favorite = 0"
+            null -> Unit
+        }
         addBounds(where, args, "items.tag_count", query.tagCount)
         val whereSql = where.joinToString(" AND ")
         val count = "SELECT COUNT(*) AS count FROM items WHERE $whereSql"
@@ -242,10 +251,17 @@ object SearchSql {
             SearchSort.NameDesc -> "items.name COLLATE NOCASE DESC, items.id DESC"
             SearchSort.Size -> "items.size DESC, items.id DESC"
             SearchSort.SizeAsc -> "items.size ASC, items.id ASC"
+            SearchSort.Dimensions -> "(CAST(items.width AS INTEGER) * CAST(items.height AS INTEGER)) DESC, items.id DESC"
+            SearchSort.DimensionsAsc -> "(CAST(items.width AS INTEGER) * CAST(items.height AS INTEGER)) ASC, items.id ASC"
             SearchSort.TagCount -> "items.tag_count DESC, items.id DESC"
+            SearchSort.TagCountAsc -> "items.tag_count ASC, items.id ASC"
             SearchSort.Rating ->
                 "CASE items.rating WHEN 'explicit' THEN 0 WHEN 'questionable' THEN 1 " +
                     "WHEN 'sensitive' THEN 2 WHEN 'general' THEN 3 ELSE 4 END ASC, items.id DESC"
+            SearchSort.RatingAsc ->
+                "CASE items.rating WHEN 'general' THEN 0 WHEN 'sensitive' THEN 1 " +
+                    "WHEN 'questionable' THEN 2 WHEN 'explicit' THEN 3 ELSE 4 END ASC, items.id ASC"
+            SearchSort.Random -> "$capture DESC, items.id DESC"
         }
     }
 

@@ -23,8 +23,12 @@ class AlbumPagingSource(
     private val hiddenFolders: Set<String>,
     private val sort: SearchSort = SearchSort.Newest,
     private val pageSize: Int = PAGE_SIZE,
+    private val randomSeed: Long = 0L,
+    private val roomLoader: (suspend (limit: Int, offset: Int) -> List<MediaItem>)? = null,
+    private val roomCount: (suspend () -> Int)? = null,
 ) : PagingSource<Int, MediaItem>() {
     @Volatile private var totalCount: Int = -1
+    @Volatile private var shuffledCache: List<MediaItem>? = null
 
     override val jumpingSupported: Boolean get() = true
 
@@ -32,14 +36,26 @@ class AlbumPagingSource(
         val offset = params.key ?: 0
         return try {
             val (items, total) = withContext(Dispatchers.IO) {
-                val known = totalCount
-                val total = if (known > 0) {
-                    known
+                if (sort == SearchSort.Random) {
+                    val ordered = shuffledCache ?: reader.listAlbum(albumKey, hiddenFolders, sort, randomSeed)
+                        .also { shuffledCache = it }
+                    val start = offset.coerceIn(0, ordered.size)
+                    val end = (start + params.loadSize).coerceAtMost(ordered.size)
+                    ordered.subList(start, end) to ordered.size
+                } else if (sort.usesRoomIndex && roomLoader != null && roomCount != null) {
+                    val known = totalCount
+                    val total = if (known >= 0) known else roomCount.invoke().also { totalCount = it }
+                    roomLoader.invoke(params.loadSize, offset) to total
                 } else {
-                    reader.countAlbum(albumKey, hiddenFolders).also { if (it > 0) totalCount = it }
+                    val known = totalCount
+                    val total = if (known > 0) {
+                        known
+                    } else {
+                        reader.countAlbum(albumKey, hiddenFolders).also { if (it > 0) totalCount = it }
+                    }
+                    val items = reader.page(albumKey, hiddenFolders, params.loadSize, offset, sort, randomSeed)
+                    items to total
                 }
-                val items = reader.page(albumKey, hiddenFolders, params.loadSize, offset, sort)
-                items to total
             }
             albumPage(offset, params.loadSize, pageSize, items, params.placeholdersEnabled, total)
         } catch (cancelled: CancellationException) {

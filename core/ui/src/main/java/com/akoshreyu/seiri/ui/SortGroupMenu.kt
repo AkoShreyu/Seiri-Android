@@ -35,6 +35,10 @@ enum class SortProperty {
     Date,
     Name,
     Size,
+    Dimensions,
+    TagCount,
+    Rating,
+    Random,
 }
 
 enum class SortDirection {
@@ -49,7 +53,13 @@ fun SearchSort.toPropertyAndDirection(): Pair<SortProperty, SortDirection> = whe
     SearchSort.NameDesc -> SortProperty.Name to SortDirection.Descending
     SearchSort.Size -> SortProperty.Size to SortDirection.Descending
     SearchSort.SizeAsc -> SortProperty.Size to SortDirection.Ascending
-    SearchSort.TagCount, SearchSort.Rating -> SortProperty.Date to SortDirection.Descending
+    SearchSort.Dimensions -> SortProperty.Dimensions to SortDirection.Descending
+    SearchSort.DimensionsAsc -> SortProperty.Dimensions to SortDirection.Ascending
+    SearchSort.TagCount -> SortProperty.TagCount to SortDirection.Descending
+    SearchSort.TagCountAsc -> SortProperty.TagCount to SortDirection.Ascending
+    SearchSort.Rating -> SortProperty.Rating to SortDirection.Descending
+    SearchSort.RatingAsc -> SortProperty.Rating to SortDirection.Ascending
+    SearchSort.Random -> SortProperty.Random to SortDirection.Descending
 }
 
 fun searchSortOf(property: SortProperty, direction: SortDirection): SearchSort = when (property) {
@@ -65,6 +75,19 @@ fun searchSortOf(property: SortProperty, direction: SortDirection): SearchSort =
         SortDirection.Descending -> SearchSort.Size
         SortDirection.Ascending -> SearchSort.SizeAsc
     }
+    SortProperty.Dimensions -> when (direction) {
+        SortDirection.Descending -> SearchSort.Dimensions
+        SortDirection.Ascending -> SearchSort.DimensionsAsc
+    }
+    SortProperty.TagCount -> when (direction) {
+        SortDirection.Descending -> SearchSort.TagCount
+        SortDirection.Ascending -> SearchSort.TagCountAsc
+    }
+    SortProperty.Rating -> when (direction) {
+        SortDirection.Descending -> SearchSort.Rating
+        SortDirection.Ascending -> SearchSort.RatingAsc
+    }
+    SortProperty.Random -> SearchSort.Random
 }
 
 @Composable
@@ -99,7 +122,8 @@ fun SortGroupMenu(
                 text = { Text(stringResource(R.string.sort_date)) },
                 leadingIcon = if (property == SortProperty.Date) { { Icon(Icons.Filled.Check, null) } } else null,
                 onClick = {
-                    onSort(searchSortOf(SortProperty.Date, direction))
+                    val nextDir = if (property == SortProperty.Date) direction else SortDirection.Descending
+                    onSort(searchSortOf(SortProperty.Date, nextDir))
                     menuOpen = false
                 },
             )
@@ -121,41 +145,94 @@ fun SortGroupMenu(
                     menuOpen = false
                 },
             )
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.sort_dimensions)) },
+                leadingIcon = if (property == SortProperty.Dimensions) { { Icon(Icons.Filled.Check, null) } } else null,
+                onClick = {
+                    val nextDir = if (property == SortProperty.Dimensions) direction else SortDirection.Descending
+                    onSort(searchSortOf(SortProperty.Dimensions, nextDir))
+                    menuOpen = false
+                },
+            )
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.sort_tag_count)) },
+                leadingIcon = if (property == SortProperty.TagCount) { { Icon(Icons.Filled.Check, null) } } else null,
+                onClick = {
+                    val nextDir = if (property == SortProperty.TagCount) direction else SortDirection.Descending
+                    onSort(searchSortOf(SortProperty.TagCount, nextDir))
+                    menuOpen = false
+                },
+            )
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.sort_rating)) },
+                leadingIcon = if (property == SortProperty.Rating) { { Icon(Icons.Filled.Check, null) } } else null,
+                onClick = {
+                    val nextDir = if (property == SortProperty.Rating) direction else SortDirection.Descending
+                    onSort(searchSortOf(SortProperty.Rating, nextDir))
+                    menuOpen = false
+                },
+            )
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.sort_random)) },
+                leadingIcon = if (property == SortProperty.Random) { { Icon(Icons.Filled.Check, null) } } else null,
+                onClick = {
+                    onSort(SearchSort.Random)
+                    menuOpen = false
+                },
+            )
 
             HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
 
-            Text(
-                text = stringResource(R.string.order_section),
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
-            )
-            val descLabel = when (property) {
-                SortProperty.Date -> stringResource(R.string.sort_newest)
-                SortProperty.Name -> stringResource(R.string.sort_name_desc)
-                SortProperty.Size -> stringResource(R.string.sort_size_desc)
+            if (property == SortProperty.Random) {
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.sort_reshuffle)) },
+                    onClick = {
+                        onSort(SearchSort.Random)
+                        menuOpen = false
+                    },
+                )
+            } else {
+                Text(
+                    text = stringResource(R.string.order_section),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                )
+                val descLabel = when (property) {
+                    SortProperty.Date -> stringResource(R.string.sort_newest)
+                    SortProperty.Name -> stringResource(R.string.sort_name_desc)
+                    SortProperty.Size -> stringResource(R.string.sort_size_desc)
+                    SortProperty.Dimensions -> stringResource(R.string.sort_dimensions_desc)
+                    SortProperty.TagCount -> stringResource(R.string.sort_tag_count_desc)
+                    SortProperty.Rating -> stringResource(R.string.sort_rating_desc)
+                    SortProperty.Random -> stringResource(R.string.sort_random)
+                }
+                val ascLabel = when (property) {
+                    SortProperty.Date -> stringResource(R.string.sort_oldest)
+                    SortProperty.Name -> stringResource(R.string.sort_name_asc)
+                    SortProperty.Size -> stringResource(R.string.sort_size_asc)
+                    SortProperty.Dimensions -> stringResource(R.string.sort_dimensions_asc)
+                    SortProperty.TagCount -> stringResource(R.string.sort_tag_count_asc)
+                    SortProperty.Rating -> stringResource(R.string.sort_rating_asc)
+                    SortProperty.Random -> stringResource(R.string.sort_random)
+                }
+                DropdownMenuItem(
+                    text = { Text(descLabel) },
+                    leadingIcon = if (direction == SortDirection.Descending) { { Icon(Icons.Filled.Check, null) } } else null,
+                    onClick = {
+                        onSort(searchSortOf(property, SortDirection.Descending))
+                        menuOpen = false
+                    },
+                )
+                DropdownMenuItem(
+                    text = { Text(ascLabel) },
+                    leadingIcon = if (direction == SortDirection.Ascending) { { Icon(Icons.Filled.Check, null) } } else null,
+                    onClick = {
+                        onSort(searchSortOf(property, SortDirection.Ascending))
+                        menuOpen = false
+                    },
+                )
             }
-            val ascLabel = when (property) {
-                SortProperty.Date -> stringResource(R.string.sort_oldest)
-                SortProperty.Name -> stringResource(R.string.sort_name_asc)
-                SortProperty.Size -> stringResource(R.string.sort_size_asc)
-            }
-            DropdownMenuItem(
-                text = { Text(descLabel) },
-                leadingIcon = if (direction == SortDirection.Descending) { { Icon(Icons.Filled.Check, null) } } else null,
-                onClick = {
-                    onSort(searchSortOf(property, SortDirection.Descending))
-                    menuOpen = false
-                },
-            )
-            DropdownMenuItem(
-                text = { Text(ascLabel) },
-                leadingIcon = if (direction == SortDirection.Ascending) { { Icon(Icons.Filled.Check, null) } } else null,
-                onClick = {
-                    onSort(searchSortOf(property, SortDirection.Ascending))
-                    menuOpen = false
-                },
-            )
 
             HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
 

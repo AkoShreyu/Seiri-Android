@@ -22,10 +22,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.outlined.Delete
-import androidx.compose.material.icons.outlined.FavoriteBorder
-import androidx.compose.material.icons.outlined.FolderSpecial
-import androidx.compose.material.icons.outlined.PhotoLibrary
+import androidx.compose.material.icons.automirrored.outlined.Sort
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -39,21 +36,32 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
-import com.akoshreyu.seiri.data.AlbumSources
+import com.akoshreyu.seiri.data.AlbumSort
 import com.akoshreyu.seiri.settings.R
 import com.akoshreyu.seiri.ui.R as UiR
 
 @Composable
 fun CollectionsSettingsScreen(
     deviceAlbumsColumns: Int,
-    hiddenShortcuts: Set<String>,
+    albumSort: AlbumSort,
     onDeviceAlbumsColumns: (Int) -> Unit,
-    onShortcutHidden: (String, Boolean) -> Unit,
     onOpenPinEditor: () -> Unit,
+    onOpenAlbumOrder: () -> Unit,
     onOpenHiddenFolders: () -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val sortSummary = when (albumSort) {
+        AlbumSort.LastEdited -> "Last edited"
+        AlbumSort.Oldest -> "Oldest"
+        AlbumSort.NameAsc -> "Name (A–Z)"
+        AlbumSort.NameDesc -> "Name (Z–A)"
+        AlbumSort.SizeDesc -> "Size (Largest)"
+        AlbumSort.SizeAsc -> "Size (Smallest)"
+        AlbumSort.CountDesc -> "Count (Most)"
+        AlbumSort.CountAsc -> "Count (Fewest)"
+        AlbumSort.Manual -> "Manual"
+    }
     Scaffold(
         modifier = modifier.fillMaxSize(),
         topBar = {
@@ -109,14 +117,21 @@ fun CollectionsSettingsScreen(
                 }
             }
 
-            // Pinned & Hidden folders
+            // Shortcuts editing, Album order, and Hidden folders
             item {
-                SettingsCardGroup(title = "FOLDERS & PINNING") {
+                SettingsCardGroup(title = "ORGANIZATION") {
                     SettingsNavItem(
-                        title = stringResource(R.string.settings_edit_pins),
-                        summary = stringResource(R.string.settings_edit_pins_detail),
+                        title = stringResource(R.string.settings_edit_shortcuts),
+                        summary = stringResource(R.string.settings_edit_shortcuts_detail),
                         icon = Icons.Outlined.PushPin,
                         onClick = onOpenPinEditor,
+                    )
+                    SettingsDivider()
+                    SettingsNavItem(
+                        title = stringResource(R.string.settings_album_order),
+                        summary = sortSummary,
+                        icon = Icons.AutoMirrored.Outlined.Sort,
+                        onClick = onOpenAlbumOrder,
                     )
                     SettingsDivider()
                     SettingsNavItem(
@@ -124,35 +139,6 @@ fun CollectionsSettingsScreen(
                         summary = stringResource(R.string.settings_hidden_folders_detail),
                         icon = Icons.Outlined.VisibilityOff,
                         onClick = onOpenHiddenFolders,
-                    )
-                }
-            }
-
-            // Built-in shortcut items
-            item {
-                SettingsCardGroup(title = stringResource(R.string.settings_section_shortcuts)) {
-                    SettingsSwitchItem(
-                        title = stringResource(UiR.string.shortcut_all),
-                        summary = "Show 'All media' shortcut card in pinned header",
-                        checked = AlbumSources.ALL !in hiddenShortcuts,
-                        onCheckedChange = { shown -> onShortcutHidden(AlbumSources.ALL, !shown) },
-                        icon = Icons.Outlined.PhotoLibrary,
-                    )
-                    SettingsDivider()
-                    SettingsSwitchItem(
-                        title = stringResource(UiR.string.shortcut_favorites),
-                        summary = "Show 'Favorites' shortcut card in pinned header",
-                        checked = AlbumSources.FAVORITES !in hiddenShortcuts,
-                        onCheckedChange = { shown -> onShortcutHidden(AlbumSources.FAVORITES, !shown) },
-                        icon = Icons.Outlined.FavoriteBorder,
-                    )
-                    SettingsDivider()
-                    SettingsSwitchItem(
-                        title = stringResource(UiR.string.shortcut_trash),
-                        summary = "Show 'Trash' shortcut card in pinned header",
-                        checked = AlbumSources.TRASH !in hiddenShortcuts,
-                        onCheckedChange = { shown -> onShortcutHidden(AlbumSources.TRASH, !shown) },
-                        icon = Icons.Outlined.Delete,
                     )
                 }
             }

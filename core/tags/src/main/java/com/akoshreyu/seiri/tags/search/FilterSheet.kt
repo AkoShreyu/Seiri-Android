@@ -30,6 +30,7 @@ object FilterSheet {
         val includeFolders: List<String> = emptyList(),
         val tagStatus: SearchChip.TagStatus? = null,
         val tagCount: ValueBounds? = null,
+        val favorite: SearchChip.Favorite? = null,
         val fileName: String? = null,
     )
 
@@ -63,6 +64,7 @@ object FilterSheet {
         tagStatus = chips.filterIsInstance<SearchChip.TagStatus>()
             .firstOrNull { it.polarity == ChipPolarity.Include },
         tagCount = shownFold(chips.filterIsInstance<SearchChip.TagCount>().map { it.bounds }) { SearchChip.TagCount(it) },
+        favorite = chips.filterIsInstance<SearchChip.Favorite>().firstOrNull(),
         fileName = chips.filterIsInstance<SearchChip.FileName>()
             .firstOrNull { it.polarity == ChipPolarity.Include }
             ?.text,
@@ -90,6 +92,7 @@ object FilterSheet {
         distinctNames(controls.includeFolders).forEach { add(SearchChip.Folder(it, ChipPolarity.Include)) }
         controls.tagStatus?.takeIf { it.polarity == ChipPolarity.Include }?.let { add(it) }
         controls.tagCount?.let { add(SearchChip.TagCount(it)) }
+        controls.favorite?.let { add(it) }
         controls.fileName?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }?.let {
             add(SearchChip.FileName(it, ChipPolarity.Include))
         }
@@ -203,6 +206,11 @@ object FilterSheet {
         return apply(chips, controls.copy(tagStatus = status))
     }
 
+    fun setFavorite(chips: List<SearchChip>, favorite: Boolean?): List<SearchChip> {
+        val without = chips.filterNot { it is SearchChip.Favorite }
+        return if (favorite == null) without else without + SearchChip.Favorite(favorite = favorite)
+    }
+
     fun setSize(chips: List<SearchChip>, bounds: ValueBounds?): List<SearchChip> {
         val controls = read(chips)
         if (controls.size == bounds && (bounds == null || chips.count { it is SearchChip.Size } <= 1)) return chips
@@ -298,6 +306,7 @@ object FilterSheet {
         is SearchChip.Folder -> chip.polarity == ChipPolarity.Include
         is SearchChip.FileName -> chip.polarity == ChipPolarity.Include
         is SearchChip.TagStatus -> chip.polarity == ChipPolarity.Include
+        is SearchChip.Favorite -> true
         is SearchChip.Size, is SearchChip.Modified, is SearchChip.Taken, is SearchChip.TagCount -> true
         is SearchChip.Invalid -> false
     }

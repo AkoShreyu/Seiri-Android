@@ -21,6 +21,7 @@ import com.akoshreyu.seiri.tags.search.SearchLexicon
 import com.akoshreyu.seiri.tags.search.SearchScope
 import com.akoshreyu.seiri.tags.search.SearchSort
 import com.akoshreyu.seiri.tags.search.SearchSql
+import com.akoshreyu.seiri.tags.search.splitMix64
 
 /** Runs a compiled search against the Room index. Callers stay off the main thread via Room. */
 class SearchRunner(private val dao: LibraryDao) {
@@ -42,7 +43,14 @@ class SearchRunner(private val dao: LibraryDao) {
         return SearchSql.bind(chips, scope, folderId, sort, tagIds)
     }
 
-    suspend fun list(query: BoundQuery): List<MediaItem> = hits(SearchSql.compile(query))
+    suspend fun list(query: BoundQuery, randomSeed: Long = 0L): List<MediaItem> {
+        val items = hits(SearchSql.compile(query))
+        return if (query.sort == SearchSort.Random) {
+            items.sortedWith(compareBy<MediaItem> { splitMix64(it.id xor randomSeed).toULong() }.thenBy { it.id })
+        } else {
+            items
+        }
+    }
 
     /**
      * Ids in [scope] with no sidecar. Uses the same binder as the search bar

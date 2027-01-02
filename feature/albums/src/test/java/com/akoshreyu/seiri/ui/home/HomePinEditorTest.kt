@@ -72,30 +72,17 @@ class HomePinEditorTest {
         )
         rule.setContent {
             SeiriTheme {
-                AlbumsHomeContent(
-                    state = AlbumsHomeUiState(
-                        loading = false,
-                        shortcuts = emptyList(),
-                        albums = listOf(album),
-                        pinnedPaths = emptySet(),
-                        homePins = pins,
-                    ),
-                    overflowExpanded = false,
-                    onOverflowExpandedChange = {},
-                    onOpenShortcut = {},
-                    onOpenAlbum = {},
-                    onOpenHiddenFolders = {},
-                    onOpenSettings = {},
-                    onRefresh = {},
-                    onSavePins = { saved += it },
+                HomePinEditor(
+                    pins = pins,
+                    albums = listOf(album),
+                    tags = tags,
+                    onChange = { saved += it },
                     onSearchTags = { queries += it },
-                    tagChoices = tags,
-                    thumbnail = { _, modifier -> Box(modifier) },
+                    contentBottomPadding = androidx.compose.ui.unit.Dp(0f),
                     modifier = Modifier.fillMaxSize(),
                 )
             }
         }
-        rule.onNodeWithText("Edit").performClick()
         rule.waitForIdle()
         rule.onAllNodesWithContentDescription("Move up")[1].performClick()
         rule.waitForIdle()

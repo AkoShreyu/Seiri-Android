@@ -261,6 +261,16 @@ class SearchParserTest {
         assertEquals("", state.draft)
     }
 
+    @Test
+    fun tagCountPlusAndAliasAndFavorites() {
+        assertEquals(listOf(count(lower = 50L, lowerExclusive = false)), parse("tag_count:50+"))
+        assertEquals(listOf(count(lower = 100L, lowerExclusive = false)), parse("tagcount:100+"))
+        assertEquals(listOf(count(lower = 0L, lowerExclusive = false)), parse("tag_count:0+"))
+        assertEquals(listOf(SearchChip.Favorite(true, ChipPolarity.Include)), parse("is:fav"))
+        assertEquals(listOf(SearchChip.Favorite(true, ChipPolarity.Exclude)), parse("-is:fav"))
+        assertEquals(listOf(SearchChip.Favorite(false, ChipPolarity.Include)), parse("is:unfav"))
+    }
+
     private fun lexiconOfRibbons() = SearchLexicon.of("long hair", "long hair ribbons")
 
     private fun parse(raw: String) = SearchGrammar.parse(raw, lexicon, zone)

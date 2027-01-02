@@ -214,20 +214,66 @@ class FileActionsTest {
     }
 
     @Test
-    fun trashedDeleteReloadsTheOriginalSidecarWhenItChangedOutside() = runBlocking {
+    fun trashedDeleteRemovesSidecarEvenWhenChangedOutside() = runBlocking {
         val item = seed(14, "photo.jpg", """{"general":{"stay":0.9}}""")
         val side = SidecarFiles.fileFor(item.path)
         val trashed = File(root, ".trashed-9-photo.jpg")
         database.library().setTrashed(item.id, trashed.invariantSeparatorsPath, trashed.name, true)
-        val edited = """{"rating":{"general":0.9},"general":{"edited":0.8}}"""
-        side.writeText(edited)
+        side.writeText("""{"rating":{"general":0.9},"general":{"edited":0.8}}""")
         val report = actions.delete(listOf(item.id))
-        assertEquals(FileActions.OUTSIDE, report.errors.single().reason)
-        assertEquals(edited, side.readText())
-        val row = database.library().item(item.id)!!
-        assertEquals("general", row.rating)
-        assertEquals(1, row.tagCount)
-        assertTrue(row.sidecarPath!!.endsWith("photo.seiri.json"))
+        assertTrue(report.errors.isEmpty())
+        assertFalse(side.exists())
+        assertNull(database.library().item(item.id))
+    }
+
+    @Test
+    fun inPlaceTrashRenamesSidecarAndRestoreReloadsIt() = runBlocking {
+        val item = seed(18, "sunset.jpg", """{"general":{"sky":0.9}}""")
+        val originalSide = SidecarFiles.fileFor(item.path)
+        val trashedMedia = File(root, ".trashed-123-sunset.jpg")
+        val trashedSide = SidecarFiles.trashedFileFor(trashedMedia.path)
+        media.trashRows = listOf(StoredFile(item.id, trashedMedia.path, trashedMedia.name, favorite = false, trashed = true, mime = "image/jpeg"))
+        val trashReport = actions.trash(listOf(item.id), true)
+        assertTrue(trashReport.errors.isEmpty())
+        assertFalse(originalSide.exists())
+        assertTrue(trashedSide.exists())
+
+        // Simulate outside edit while trashed; restore should move back and reload metadata.
+        trashedSide.writeText("""{"rating":{"general":0.9},"general":{"sky":0.9,"cloud":0.8}}""")
+        media.trashRows = listOf(StoredFile(item.id, item.path, item.name, favorite = false, trashed = false, mime = "image/jpeg"))
+        val restoreReport = actions.trash(listOf(item.id), false)
+        assertTrue(restoreReport.errors.isEmpty())
+        assertFalse(trashedSide.exists())
+        assertTrue(originalSide.exists())
+        val restored = database.library().item(item.id)!!
+        assertFalse(restored.isTrashed)
+        assertEquals("general", restored.rating)
+        assertEquals(2, restored.tagCount)
+    }
+
+    @Test
+    fun foreignTrashedUnindexedItemCanBeRestoredAndDeleted() = runBlocking {
+        val foreignId = 555L
+        val trashedPath = File(root, ".trashed-77-foreign.jpg").path
+        media.snapshots[foreignId] = StoredFile(foreignId, trashedPath, ".trashed-77-foreign.jpg", favorite = false, trashed = true, mime = "image/jpeg")
+        media.trashRows = listOf(StoredFile(foreignId, File(root, "foreign.jpg").path, "foreign.jpg", favorite = false, trashed = false, mime = "image/jpeg"))
+        val restoreReport = actions.trash(listOf(foreignId), false)
+        assertTrue(restoreReport.errors.isEmpty())
+        assertEquals(listOf(foreignId), media.lastTrashIds)
+
+        val deleteReport = actions.delete(listOf(foreignId))
+        assertTrue(deleteReport.errors.isEmpty())
+    }
+
+    @Test
+    fun finishDeleteRefusesToDropRowWhenMediaStoreStillHasItem() = runBlocking {
+        val item = seed(19, "stubborn.jpg", """{"general":{"keep":0.9}}""")
+        val side = SidecarFiles.fileFor(item.path)
+        media.snapshots[item.id] = StoredFile(item.id, item.path, item.name, favorite = false, trashed = true, mime = "image/jpeg")
+        val report = actions.finishDelete(listOf(item.id))
+        assertEquals(FileActions.DELETE_REJECTED, report.errors.single().reason)
+        assertTrue(side.exists())
+        assertTrue(database.library().item(item.id) != null)
     }
 
     @Test
@@ -739,7 +785,9 @@ class FileActionsTest {
             trashed = false,
         )
 
-        override fun snapshot(id: Long): StoredFile? = null
+        val snapshots: MutableMap<Long, StoredFile> = mutableMapOf()
+
+        override fun snapshot(id: Long): StoredFile? = snapshots[id]
 
         override fun favorite(items: List<MediaRef>, favorite: Boolean): MediaStep = MediaStep.Applied(
             items.map { StoredFile(it.id, "", "", favorite, false) },

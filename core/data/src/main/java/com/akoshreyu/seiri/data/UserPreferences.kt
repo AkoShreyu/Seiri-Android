@@ -50,11 +50,22 @@ class UserPreferences private constructor(
         dataStore.data.map { it[SHOW_UNTAGGED] == true }.distinctUntilChanged()
     }
 
-    /** Built-in home cards to hide. Missing or empty means All, Favorites, and Trash are shown. */
-    val hiddenShortcuts: Flow<Set<String>> by lazy {
-        dataStore.data
-            .map { prefs -> prefs[HIDDEN_SHORTCUTS].orEmpty().intersect(SHORTCUT_KEYS) }
-            .distinctUntilChanged()
+    /** Missing means hold-to-select is enabled inside media grids. */
+    val holdToSelect: Flow<Boolean> by lazy {
+        dataStore.data.map { it[HOLD_TO_SELECT] ?: true }.distinctUntilChanged()
+    }
+
+    val albumSort: Flow<AlbumSort> by lazy {
+        dataStore.data.map { AlbumSort.fromKey(it[ALBUM_SORT]) }.distinctUntilChanged()
+    }
+
+    val albumManualOrder: Flow<List<String>> by lazy {
+        dataStore.data.map { prefs ->
+            val raw = prefs[ALBUM_MANUAL_ORDER]
+            if (raw.isNullOrBlank()) emptyList() else {
+                runCatching { json.decodeFromString(listSerializer, raw) }.getOrDefault(emptyList())
+            }
+        }.distinctUntilChanged()
     }
 
     /** Missing means trash runs immediately. */
@@ -372,6 +383,26 @@ class UserPreferences private constructor(
     suspend fun setShowUntaggedCounts(show: Boolean) {
         dataStore.edit { prefs ->
             if (show) prefs[SHOW_UNTAGGED] = true else prefs.remove(SHOW_UNTAGGED)
+        }
+    }
+
+    suspend fun setHoldToSelect(enabled: Boolean) {
+        dataStore.edit { prefs ->
+            if (enabled) prefs.remove(HOLD_TO_SELECT) else prefs[HOLD_TO_SELECT] = false
+        }
+    }
+
+    suspend fun setAlbumSort(sort: AlbumSort) {
+        dataStore.edit { prefs ->
+            if (sort == AlbumSort.LastEdited) prefs.remove(ALBUM_SORT) else prefs[ALBUM_SORT] = sort.key
+        }
+    }
+
+    suspend fun setAlbumManualOrder(paths: List<String>) {
+        val cleaned = paths.map { FolderRules.normalizeFolderPath(it) }.filter { it.isNotEmpty() }.distinct()
+        dataStore.edit { prefs ->
+            if (cleaned.isEmpty()) prefs.remove(ALBUM_MANUAL_ORDER)
+            else prefs[ALBUM_MANUAL_ORDER] = json.encodeToString(listSerializer, cleaned)
         }
     }
 
@@ -716,16 +747,6 @@ class UserPreferences private constructor(
         if (HOME_PINS !in prefs) null else HomePins.decodeAll(decodeHomePinRaw(prefs[HOME_PINS].orEmpty()))
     }
 
-    /** [key] is [AlbumSources.ALL], [AlbumSources.FAVORITES], or [AlbumSources.TRASH]. */
-    suspend fun setShortcutHidden(key: String, hidden: Boolean) {
-        if (key !in SHORTCUT_KEYS) return
-        dataStore.edit { prefs ->
-            val current = prefs[HIDDEN_SHORTCUTS].orEmpty().intersect(SHORTCUT_KEYS).toMutableSet()
-            if (hidden) current.add(key) else current.remove(key)
-            if (current.isEmpty()) prefs.remove(HIDDEN_SHORTCUTS) else prefs[HIDDEN_SHORTCUTS] = current
-        }
-    }
-
     suspend fun hideFolder(path: String) {
         val folder = FolderRules.normalizeFolderPath(path)
         if (folder.isEmpty()) return
@@ -878,7 +899,9 @@ class UserPreferences private constructor(
         private val VIEWER_INFO_CARD_POSITION = stringPreferencesKey("viewer_info_card_position")
         private val VIEWER_ANIMATED_CONTROLS = booleanPreferencesKey("viewer_animated_controls")
         private val START_TAB = stringPreferencesKey("start_tab")
-        private val HIDDEN_SHORTCUTS = stringSetPreferencesKey("hidden_shortcuts")
+        private val HOLD_TO_SELECT = booleanPreferencesKey("hold_to_select")
+        private val ALBUM_SORT = stringPreferencesKey("album_sort")
+        private val ALBUM_MANUAL_ORDER = stringPreferencesKey("album_manual_order")
         private val GRID_CELL_DP = intPreferencesKey("grid_cell_dp")
         private val INDEX_COMPLETE = booleanPreferencesKey("initial_index_complete")
         private val HOME_PINS = stringPreferencesKey("home_pins")
@@ -897,6 +920,5 @@ class UserPreferences private constructor(
         private val UPDATE_DISMISSED_TAG = stringPreferencesKey("update_dismissed_tag")
         private val UPDATE_DISMISSED_AT = longPreferencesKey("update_dismissed_at")
         private val UPDATE_INSTALLED_FROM_VERSION = stringPreferencesKey("update_installed_from_version")
-        private val SHORTCUT_KEYS = setOf(AlbumSources.ALL, AlbumSources.FAVORITES, AlbumSources.TRASH)
     }
 }

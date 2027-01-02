@@ -42,6 +42,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import com.akoshreyu.seiri.data.AlbumSort
 import com.akoshreyu.seiri.data.UserPreferences
 import com.akoshreyu.seiri.settings.R
 import com.akoshreyu.seiri.ui.R as UiR
@@ -96,8 +97,11 @@ class SettingsViewModel(private val preferences: UserPreferences) : ViewModel() 
     val confirmTrash: StateFlow<Boolean> = preferences.confirmTrash
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
 
-    val hiddenShortcuts: StateFlow<Set<String>> = preferences.hiddenShortcuts
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptySet())
+    val holdToSelect: StateFlow<Boolean> = preferences.holdToSelect
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), true)
+
+    val albumSort: StateFlow<AlbumSort> = preferences.albumSort
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), AlbumSort.LastEdited)
 
     val viewerQuickActions: StateFlow<List<String>> = preferences.viewerQuickActions
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), UserPreferences.DEFAULT_VIEWER_QUICK_ACTIONS)
@@ -201,8 +205,8 @@ class SettingsViewModel(private val preferences: UserPreferences) : ViewModel() 
         viewModelScope.launch { preferences.setConfirmTrash(confirm) }
     }
 
-    fun setShortcutHidden(key: String, hidden: Boolean) {
-        viewModelScope.launch { preferences.setShortcutHidden(key, hidden) }
+    fun setHoldToSelect(enabled: Boolean) {
+        viewModelScope.launch { preferences.setHoldToSelect(enabled) }
     }
 
     fun setZoomedInLayout(layout: String) {

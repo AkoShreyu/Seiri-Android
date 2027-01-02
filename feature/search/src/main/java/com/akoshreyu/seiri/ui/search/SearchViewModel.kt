@@ -102,6 +102,8 @@ class SearchViewModel(
     // survive). The screen passes the decoded route, so a user choice is stored separately.
     private val scope = MutableStateFlow(SearchScope.fromKey(savedState.get<String>(CHOSEN_SCOPE) ?: initialScope))
     private val sort = MutableStateFlow(SearchSort.fromKey(savedState.get<String>(CHOSEN_SORT) ?: initialSort))
+    private val randomSeedState = MutableStateFlow(0L)
+    val randomSeed: StateFlow<Long> = randomSeedState.asStateFlow()
     private val state = MutableStateFlow(
         SearchState(draft = savedState["draft"] ?: ""),
     )
@@ -130,8 +132,8 @@ class SearchViewModel(
     val count: StateFlow<Int?> = countState.asStateFlow()
     val selection: StateFlow<ItemSelection> = selectionState.asStateFlow()
 
-    val pages: Flow<PagingData<MediaItem>> = combine(state, scope, sort, lexicon) { editor, scope, sort, words ->
-        QuerySnap(editor, scope, sort, words)
+    val pages: Flow<PagingData<MediaItem>> = combine(state, scope, sort, lexicon, randomSeedState) { editor, scope, sort, words, seed ->
+        QuerySnap(editor, scope, sort, words, seed)
     }.flatMapLatest { snap ->
         val problems = SearchGrammar.contradictions(snap.editor.chips, snap.words)
         if (!SearchGrammar.canRun(snap.editor.chips, problems, snap.scope)) {
@@ -139,7 +141,7 @@ class SearchViewModel(
         }
         val bound = repository.bindSearch(snap.editor.chips, snap.scope, snap.sort)
             ?: return@flatMapLatest flowOf(PagingData.empty())
-        repository.searchPages(bound)
+        repository.searchPages(bound, snap.seed)
     }.cachedIn(viewModelScope)
 
     init {
@@ -479,7 +481,18 @@ class SearchViewModel(
         savedState[CHOSEN_SCOPE] = SearchScope.keyOf(next)
     }
 
+    fun enterSelection() {
+        selectionState.update { it.enter() }
+    }
+
+    fun setFavorite(favorite: Boolean?) {
+        publish(state.value.copy(chips = FilterSheet.setFavorite(state.value.chips, favorite)))
+    }
+
     fun setSort(next: SearchSort) {
+        if (next == SearchSort.Random) {
+            randomSeedState.value = kotlin.random.Random.Default.nextLong()
+        }
         sort.value = next
         savedState[CHOSEN_SORT] = SearchSort.keyOf(next)
     }
@@ -516,6 +529,7 @@ class SearchViewModel(
         val scope: SearchScope,
         val sort: SearchSort,
         val words: SearchLexicon,
+        val seed: Long,
     )
 
     companion object {

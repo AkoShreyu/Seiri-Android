@@ -56,6 +56,7 @@ import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.outlined.Delete
@@ -145,6 +146,7 @@ import com.akoshreyu.seiri.tags.search.SearchScope
 import com.akoshreyu.seiri.tags.search.SearchSort
 import com.akoshreyu.seiri.tags.search.SearchState
 import com.akoshreyu.seiri.tags.search.ValueBounds
+import com.akoshreyu.seiri.tags.search.effectiveFavorite
 import com.akoshreyu.seiri.tags.search.effectiveTagged
 import com.akoshreyu.seiri.tags.search.withPolarity
 import com.akoshreyu.seiri.ui.AlbumGrouping
@@ -184,6 +186,7 @@ fun SearchScreen(
     revealed: Pair<String, Long>?,
     onBack: () -> Unit,
     onOpenItem: (index: Int, scopeKey: String, query: String, sortKey: String, itemId: Long) -> Unit,
+    onOpenItemSeeded: ((index: Int, scopeKey: String, query: String, sortKey: String, itemId: Long, seed: Long) -> Unit)? = null,
     initialOpenFilters: Boolean = false,
 ) {
     val graph = LocalSeiriGraph.current
@@ -195,6 +198,7 @@ fun SearchScreen(
     )
 
     val mode by viewModel.modeState.collectAsStateWithLifecycle()
+    val randomSeed by viewModel.randomSeed.collectAsStateWithLifecycle()
     val grouping by viewModel.groupingState.collectAsStateWithLifecycle()
     val editor by viewModel.editor.collectAsStateWithLifecycle()
     val scope by viewModel.scopeState.collectAsStateWithLifecycle()
@@ -261,6 +265,7 @@ fun SearchScreen(
         cachedZoomedInLayout = observedZoomedInLayout
     }
     val gridSpacing by graph.preferences.gridSpacingDp.collectAsStateWithLifecycle(3)
+    val holdToSelect by graph.preferences.holdToSelect.collectAsStateWithLifecycle(true)
 
     BackHandler(enabled = true) {
         if (selection.active) {
@@ -306,6 +311,7 @@ fun SearchScreen(
             onSetModified = viewModel::setModified,
             onSetTaken = viewModel::setTaken,
             onSetStatus = viewModel::setStatus,
+            onSetFavorite = viewModel::setFavorite,
             onSetTagCount = viewModel::setTagCount,
             snackbarHostState = snackbarHostState,
         )
@@ -325,6 +331,8 @@ fun SearchScreen(
             showCountBadges = showCountBadges,
             zoomedInLayout = zoomedInLayout,
             gridSpacingDp = gridSpacing,
+            holdToSelect = holdToSelect,
+            onEnterSelection = viewModel::enterSelection,
             preferences = graph.preferences,
             lexicon = lexicon,
             zone = remember { ZoneId.systemDefault() },
@@ -333,7 +341,11 @@ fun SearchScreen(
             onSort = viewModel::setSort,
             onGrouping = viewModel::setGrouping,
             onOpenItem = { indexInGrid, itemId ->
-                onOpenItem(indexInGrid, SearchScope.keyOf(scope), viewModel.canonicalQuery(), SearchSort.keyOf(sort), itemId)
+                if (onOpenItemSeeded != null) {
+                    onOpenItemSeeded(indexInGrid, SearchScope.keyOf(scope), viewModel.canonicalQuery(), SearchSort.keyOf(sort), itemId, randomSeed)
+                } else {
+                    onOpenItem(indexInGrid, SearchScope.keyOf(scope), viewModel.canonicalQuery(), SearchSort.keyOf(sort), itemId)
+                }
             },
             onLongPressItem = viewModel::longPressItem,
             onToggleItem = viewModel::toggleItem,
@@ -407,6 +419,7 @@ private fun SearchBuilderScreen(
     onSetModified: (ValueBounds?) -> Unit,
     onSetTaken: (ValueBounds?) -> Unit,
     onSetStatus: (Boolean?) -> Unit,
+    onSetFavorite: (Boolean?) -> Unit = {},
     onSetTagCount: (ValueBounds?) -> Unit,
     snackbarHostState: SnackbarHostState,
 ) {
@@ -988,6 +1001,30 @@ private fun SearchBuilderScreen(
                     }
                 }
 
+                // (g2) Favorites: All | Favorites only | Not favorites
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(stringResource(R.string.filter_favorites), style = MaterialTheme.typography.labelLarge)
+                    val favChip = editor.chips.filterIsInstance<SearchChip.Favorite>().firstOrNull()
+                    val favState = favChip?.effectiveFavorite()
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(
+                            selected = favState == null,
+                            onClick = { onSetFavorite(null) },
+                            label = { Text(stringResource(R.string.filter_all)) },
+                        )
+                        FilterChip(
+                            selected = favState == true,
+                            onClick = { onSetFavorite(if (favState == true) null else true) },
+                            label = { Text(stringResource(R.string.filter_favorites_only)) },
+                        )
+                        FilterChip(
+                            selected = favState == false,
+                            onClick = { onSetFavorite(if (favState == false) null else false) },
+                            label = { Text(stringResource(R.string.filter_not_favorites)) },
+                        )
+                    }
+                }
+
                 // (h) Tag Count: presets + bounds field
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(stringResource(R.string.filter_count), style = MaterialTheme.typography.labelLarge)
@@ -1014,6 +1051,18 @@ private fun SearchBuilderScreen(
                         CountPresetChip(
                             label = stringResource(R.string.tag_count_10_plus),
                             bounds = ValueBounds(lower = 10L),
+                            active = activeCount,
+                            onSelect = onSetTagCount,
+                        )
+                        CountPresetChip(
+                            label = stringResource(R.string.tag_count_50_plus),
+                            bounds = ValueBounds(lower = 50L),
+                            active = activeCount,
+                            onSelect = onSetTagCount,
+                        )
+                        CountPresetChip(
+                            label = stringResource(R.string.tag_count_100_plus),
+                            bounds = ValueBounds(lower = 100L),
                             active = activeCount,
                             onSelect = onSetTagCount,
                         )
@@ -1083,6 +1132,8 @@ private fun SearchResultsScreen(
     onTagOnPc: (() -> Unit)? = null,
     zoomedInLayout: String = UserPreferences.ZOOMED_IN_RIVER,
     gridSpacingDp: Int = 3,
+    holdToSelect: Boolean = true,
+    onEnterSelection: () -> Unit = {},
     preferences: UserPreferences? = null,
     lexicon: SearchLexicon = SearchLexicon.EMPTY,
     zone: ZoneId = remember { ZoneId.systemDefault() },
@@ -1146,6 +1197,29 @@ private fun SearchResultsScreen(
                                 onSort = onSort,
                                 onGrouping = onGrouping,
                             )
+                            if (!holdToSelect) {
+                                var searchOverflowOpen by remember { mutableStateOf(false) }
+                                Box {
+                                    IconButton(onClick = { searchOverflowOpen = true }) {
+                                        Icon(
+                                            Icons.Filled.MoreVert,
+                                            contentDescription = stringResource(UiR.string.action_more),
+                                        )
+                                    }
+                                    DropdownMenu(
+                                        expanded = searchOverflowOpen,
+                                        onDismissRequest = { searchOverflowOpen = false },
+                                    ) {
+                                        DropdownMenuItem(
+                                            text = { Text(stringResource(UiR.string.action_select)) },
+                                            onClick = {
+                                                searchOverflowOpen = false
+                                                onEnterSelection()
+                                            },
+                                        )
+                                    }
+                                }
+                            }
                         },
                     )
                     if (editor.chips.isNotEmpty()) {
@@ -1202,6 +1276,7 @@ private fun SearchResultsScreen(
                         showCountBadges = showCountBadges,
                         zoomedInLayout = zoomedInLayout,
                         gridSpacing = gridSpacingDp,
+                        holdToSelect = holdToSelect,
                         grouping = grouping,
                         onGrouping = onGrouping,
                         modifier = Modifier
@@ -1464,6 +1539,7 @@ private fun chipDisplayLabel(chip: SearchChip, lexicon: SearchLexicon, zone: Zon
     is SearchChip.Format -> "format: ${chip.extension}"
     is SearchChip.Folder -> "folder: \"${lexicon.folderLabel(chip.name)}\""
     is SearchChip.TagStatus -> "status: ${if (chip.effectiveTagged()) "tagged" else "untagged"}"
+    is SearchChip.Favorite -> if (chip.effectiveFavorite()) "is: fav" else "-is: fav"
     is SearchChip.Size -> "size: ${FilterSheet.fieldText(chip, zone)}"
     is SearchChip.Modified -> "modified: ${FilterSheet.fieldText(chip, zone)}"
     is SearchChip.Taken -> "taken: ${FilterSheet.fieldText(chip, zone)}"

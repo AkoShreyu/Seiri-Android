@@ -32,6 +32,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.outlined.Contrast
 import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.TouchApp
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -68,12 +69,14 @@ fun AppearanceSettingsScreen(
     themeMode: String,
     dynamicColor: Boolean,
     gridSpacingDp: Int,
+    holdToSelect: Boolean = true,
     startTab: String,
     onThemePalette: (String) -> Unit,
     onAmoledBlack: (Boolean) -> Unit,
     onThemeMode: (String) -> Unit,
     onDynamicColor: (Boolean) -> Unit,
     onGridSpacingDp: (Int) -> Unit,
+    onHoldToSelect: (Boolean) -> Unit = {},
     onStartTab: (String) -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
@@ -378,6 +381,14 @@ fun AppearanceSettingsScreen(
                             }
                         }
                     }
+                    SettingsDivider()
+                    SettingsSwitchItem(
+                        title = stringResource(R.string.settings_hold_to_select),
+                        summary = stringResource(R.string.settings_hold_to_select_detail),
+                        checked = holdToSelect,
+                        onCheckedChange = onHoldToSelect,
+                        icon = Icons.Outlined.TouchApp,
+                    )
                 }
             }
 

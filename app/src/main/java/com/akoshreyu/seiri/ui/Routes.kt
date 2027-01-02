@@ -27,6 +27,12 @@ data object TagsTabRoute
 data object HiddenFoldersRoute
 
 @Serializable
+data object PinEditorRoute
+
+@Serializable
+data object AlbumOrderRoute
+
+@Serializable
 data object SettingsRoute
 
 @Serializable
@@ -79,6 +85,7 @@ data class ViewerRoute(
     val query: String = "",
     val sort: String = "newest",
     val initialItemId: Long = -1L,
+    val randomSeed: Long = 0L,
 )
 
 

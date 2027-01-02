@@ -318,17 +318,24 @@ class AlbumViewModel(
     private val sortState = MutableStateFlow(SearchSort.Newest)
     val sort: StateFlow<SearchSort> = sortState.asStateFlow()
 
+    private val randomSeedState = MutableStateFlow(0L)
+    val randomSeed: StateFlow<Long> = randomSeedState.asStateFlow()
+
     private val userGrouping = MutableStateFlow<AlbumGrouping?>(null)
     val grouping: StateFlow<AlbumGrouping> = combine(preferences.albumGrouping, userGrouping) { pref, user ->
         user ?: albumGroupingFromKey(pref)
     }.stateIn(viewModelScope, SharingStarted.Eagerly, AlbumGrouping.Day)
 
     @OptIn(ExperimentalCoroutinesApi::class)
-    val pages = sortState.flatMapLatest { sortOrder ->
-        repository.albumPages(albumKey, sortOrder)
-    }.cachedIn(viewModelScope)
+    val pages = combine(sortState, randomSeedState) { sortOrder, seed -> sortOrder to seed }
+        .flatMapLatest { (sortOrder, seed) ->
+            repository.albumPages(albumKey, sortOrder, seed)
+        }.cachedIn(viewModelScope)
 
     fun setSort(newSort: SearchSort) {
+        if (newSort == SearchSort.Random) {
+            randomSeedState.value = kotlin.random.Random.Default.nextLong()
+        }
         sortState.value = newSort
     }
 
@@ -363,6 +370,10 @@ class AlbumViewModel(
 
     fun longPressItem(id: Long) {
         selectionState.update { it.longPress(id) }
+    }
+
+    fun enterSelection() {
+        selectionState.update { it.enter() }
     }
 
     fun dragTo(order: List<Long>, underId: Long) {
@@ -427,7 +438,7 @@ class AlbumViewModel(
 
     suspend fun mediaForSelection(ids: Set<Long>): List<MediaItem> {
         if (ids.isEmpty()) return emptyList()
-        return repository.loadAlbum(albumKey, sortState.value).filter { it.id in ids }
+        return repository.loadAlbum(albumKey, sortState.value, randomSeedState.value).filter { it.id in ids }
     }
 
     fun toggleItem(id: Long) {
@@ -552,6 +563,7 @@ fun AlbumScreen(
     bottomContentPadding: Dp = 0.dp,
     onOpenSettings: (() -> Unit)? = null,
     initialZoomedInLayout: String? = null,
+    onOpenItemSeeded: ((Int, Long, String, Long) -> Unit)? = null,
 ) {
     val graph = LocalSeiriGraph.current
     val context = LocalContext.current
@@ -560,12 +572,14 @@ fun AlbumScreen(
     val showUntagged by preferences.showUntaggedCounts.collectAsStateWithLifecycle(false)
     val showCountBadges by preferences.showTagCountBadges.collectAsStateWithLifecycle(false)
     val gridSpacing by preferences.gridSpacingDp.collectAsStateWithLifecycle(3)
+    val holdToSelect by preferences.holdToSelect.collectAsStateWithLifecycle(true)
     val copiedMessage = stringResource(UiR.string.copied_to_clipboard)
     val viewModel: AlbumViewModel = viewModel(
         key = albumKey,
         factory = AlbumViewModel.factory(graph.repository, graph.preferences, albumKey),
     )
     val currentSort by viewModel.sort.collectAsStateWithLifecycle()
+    val currentRandomSeed by viewModel.randomSeed.collectAsStateWithLifecycle()
     val currentGrouping by viewModel.grouping.collectAsStateWithLifecycle()
     val header by viewModel.header.collectAsStateWithLifecycle()
     val pages = viewModel.pages.collectAsLazyPagingItems()
@@ -676,7 +690,13 @@ fun AlbumScreen(
         selection = selection,
         scrubTimes = scrubTimes,
         onBack = onBack,
-        onOpenItem = { index, itemId -> onOpenItem(index, itemId, currentSort.key) },
+        onOpenItem = { index, itemId ->
+            if (onOpenItemSeeded != null) {
+                onOpenItemSeeded(index, itemId, currentSort.key, currentRandomSeed)
+            } else {
+                onOpenItem(index, itemId, currentSort.key)
+            }
+        },
         onSearch = onSearch,
         onLongPressItem = viewModel::longPressItem,
         onDrag = viewModel::dragTo,
@@ -744,6 +764,8 @@ fun AlbumScreen(
         showUntagged = showUntagged,
         showCountBadges = showCountBadges,
         gridSpacing = gridSpacing,
+        holdToSelect = holdToSelect,
+        onEnterSelection = viewModel::enterSelection,
         zoomedInLayout = zoomedInLayout,
         currentSort = currentSort,
         currentGrouping = currentGrouping,
@@ -796,6 +818,8 @@ private fun AlbumBrowseContent(
     showUntagged: Boolean = false,
     showCountBadges: Boolean = false,
     gridSpacing: Int = 3,
+    holdToSelect: Boolean = true,
+    onEnterSelection: () -> Unit = {},
     zoomedInLayout: String = UserPreferences.ZOOMED_IN_RIVER,
     currentSort: SearchSort = SearchSort.Newest,
     currentGrouping: AlbumGrouping = AlbumGrouping.Day,
@@ -886,11 +910,33 @@ private fun AlbumBrowseContent(
                         IconButton(onClick = { onOpenSettings?.invoke() }) {
                             Icon(Icons.Outlined.Settings, contentDescription = stringResource(UiR.string.settings))
                         }
+                        if (!holdToSelect) {
+                            Box {
+                                IconButton(onClick = { albumOverflowOpen = true }) {
+                                    Icon(
+                                        Icons.Filled.MoreVert,
+                                        contentDescription = stringResource(UiR.string.action_more),
+                                    )
+                                }
+                                DropdownMenu(
+                                    expanded = albumOverflowOpen,
+                                    onDismissRequest = { albumOverflowOpen = false },
+                                ) {
+                                    DropdownMenuItem(
+                                        text = { Text(stringResource(UiR.string.action_select)) },
+                                        onClick = {
+                                            albumOverflowOpen = false
+                                            onEnterSelection()
+                                        },
+                                    )
+                                }
+                            }
+                        }
                     } else {
                         IconButton(onClick = onSearch) {
                             Icon(Icons.Filled.Search, contentDescription = stringResource(UiR.string.search))
                         }
-                        if (onTagUntaggedOnPc != null) {
+                        if (!holdToSelect || onTagUntaggedOnPc != null) {
                             Box {
                                 IconButton(onClick = { albumOverflowOpen = true }) {
                                     Icon(
@@ -902,13 +948,24 @@ private fun AlbumBrowseContent(
                                     expanded = albumOverflowOpen,
                                     onDismissRequest = { albumOverflowOpen = false },
                                 ) {
-                                    DropdownMenuItem(
-                                        text = { Text(stringResource(UiR.string.action_tag_untagged_on_pc)) },
-                                        onClick = {
-                                            albumOverflowOpen = false
-                                            onTagUntaggedOnPc()
-                                        },
-                                    )
+                                    if (!holdToSelect) {
+                                        DropdownMenuItem(
+                                            text = { Text(stringResource(UiR.string.action_select)) },
+                                            onClick = {
+                                                albumOverflowOpen = false
+                                                onEnterSelection()
+                                            },
+                                        )
+                                    }
+                                    if (onTagUntaggedOnPc != null) {
+                                        DropdownMenuItem(
+                                            text = { Text(stringResource(UiR.string.action_tag_untagged_on_pc)) },
+                                            onClick = {
+                                                albumOverflowOpen = false
+                                                onTagUntaggedOnPc()
+                                            },
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -941,7 +998,7 @@ private fun AlbumBrowseContent(
                         title = header.title.text(),
                         summary = summary,
                         modifier = Modifier.onSizeChanged { size ->
-                            if (size.height > 0 && headerHeightPx == 0f) {
+                            if (size.height > 0 && (headerHeightPx == 0f || scrollOffset == 0f)) {
                                 headerHeightPx = size.height.toFloat()
                             }
                         },
@@ -1004,6 +1061,7 @@ private fun AlbumBrowseContent(
                 showUntagged = showUntagged,
                 showCountBadges = showCountBadges,
                 gridSpacing = gridSpacing,
+                holdToSelect = holdToSelect,
                 zoomedInLayout = zoomedInLayout,
                 grouping = currentGrouping,
                 onGrouping = onGrouping,
@@ -1025,6 +1083,7 @@ fun AlbumContent(
     showBack: Boolean = true,
     showTagCountBadges: Boolean = false,
     showUntaggedCounts: Boolean = false,
+    gridSpacing: Int = 3,
     thumbnail: @Composable (MediaItem, Modifier) -> Unit = { item, itemModifier ->
         MediaThumbnail(item, itemModifier)
     },
@@ -1076,8 +1135,8 @@ fun AlbumContent(
                 columns = GridCells.Fixed((columns ?: dayColumns).coerceAtLeast(1)),
                 modifier = Modifier.fillMaxWidth().weight(1f),
                 contentPadding = PaddingValues(0.dp),
-                horizontalArrangement = Arrangement.spacedBy(GridZoomMotion.GUTTER_DP.dp),
-                verticalArrangement = Arrangement.spacedBy(GridZoomMotion.GUTTER_DP.dp),
+                horizontalArrangement = Arrangement.spacedBy(gridSpacing.dp),
+                verticalArrangement = Arrangement.spacedBy(gridSpacing.dp),
             ) {
                 itemsIndexed(
                     items = state.items,
@@ -1181,21 +1240,24 @@ private fun CompactAlbumHeader(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 20.dp, vertical = 8.dp),
+            .padding(horizontal = 20.dp, vertical = 4.dp),
     ) {
         Text(
             text = title,
             fontFamily = Lora,
             fontWeight = FontWeight.Bold,
-            style = MaterialTheme.typography.headlineMedium,
-            maxLines = 2,
+            fontSize = 20.sp,
+            lineHeight = 24.sp,
+            maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
         Text(
             text = summary,
-            style = MaterialTheme.typography.bodyMedium,
+            style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(top = 4.dp),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(top = 2.dp),
         )
     }
 }

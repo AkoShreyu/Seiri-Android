@@ -18,6 +18,7 @@ data class StoredFile(
     val name: String,
     val favorite: Boolean,
     val trashed: Boolean,
+    val mime: String = "",
 )
 
 /** An indexed item passed to a MediaStore favorite, trash, or delete request. */

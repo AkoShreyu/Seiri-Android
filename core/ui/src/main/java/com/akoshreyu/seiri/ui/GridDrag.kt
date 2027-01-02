@@ -44,6 +44,7 @@ fun Modifier.photoDragSelect(
     onMove: (Long) -> Unit,
     onEnd: () -> Unit,
     selectionActive: Boolean = false,
+    holdToSelectEnabled: Boolean = true,
 ): Modifier {
     val view = LocalView.current
     val itemSink = rememberUpdatedState(itemAt)
@@ -53,6 +54,7 @@ fun Modifier.photoDragSelect(
     val moveSink = rememberUpdatedState(onMove)
     val endSink = rememberUpdatedState(onEnd)
     val selectionActiveSink = rememberUpdatedState(selectionActive)
+    val holdEnabledSink = rememberUpdatedState(holdToSelectEnabled)
     // Layout position of this node. A toolbar that pushes the grid down changes it
     // while the finger stays still; that shift must not become a drag delta.
     val layoutInRoot = remember { floatArrayOf(0f, 0f) }
@@ -92,6 +94,7 @@ fun Modifier.photoDragSelect(
                 val input = this@pointerInput
                 input.awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                    if (!holdEnabledSink.value && !selectionActiveSink.value) return@awaitEachGesture
                     val origin = down.position
                     val originRoot = Offset(layoutInRoot[0], layoutInRoot[1])
                     fun adjusted(local: Offset): Offset = pointerAdjustedForLayoutShift(

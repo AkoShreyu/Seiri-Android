@@ -125,10 +125,11 @@ fun SettingsBridgeScreen(
     var forgetTarget by remember { mutableStateOf<PairedPc?>(null) }
     var backupAlbumsSheetOpen by remember { mutableStateOf(false) }
     var pendingPairAfterPermission by remember { mutableStateOf(false) }
-    var qrScannerReady by remember { mutableStateOf(false) }
+    var qrAvailability by remember { mutableStateOf(QrAvailability.Ready) }
+    var qrInstalling by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
-        QrScannerSupport.checkReady(context) { qrScannerReady = it }
+        QrScannerSupport.checkAvailability(context) { qrAvailability = it }
     }
 
     DisposableEffect(enabled) {
@@ -208,16 +209,22 @@ fun SettingsBridgeScreen(
             initialHost = pairDialogHost.orEmpty(),
             initialSpkiPrefixHex = pairDialogExpectedPin,
             discoveredPcs = discoveredPcs,
-            qrScannerReady = qrScannerReady,
-            onLaunchQrScan = { onScanned, onUnavailable ->
-                QrScannerSupport.scanQr(
-                    context = context,
-                    onScanned = onScanned,
-                    onUnavailableOrFailed = {
-                        qrScannerReady = false
-                        onUnavailable()
-                    },
-                )
+            qrScannerReady = true,
+            qrInstalling = qrInstalling,
+            onLaunchQrScan = { onScanned, onFailed ->
+                if (qrAvailability == QrAvailability.Unavailable) {
+                    onFailed(QrScannerSupport.UNAVAILABLE_MESSAGE)
+                } else {
+                    QrScannerSupport.installAndScan(
+                        context = context,
+                        onInstalling = { qrInstalling = it },
+                        onScanned = onScanned,
+                        onFailed = { message ->
+                            QrScannerSupport.checkAvailability(context) { qrAvailability = it }
+                            onFailed(message)
+                        },
+                    )
+                }
             },
             onDismiss = {
                 pairDialogHost = null
@@ -639,8 +646,9 @@ fun PairPcDialog(
     initialHost: String,
     initialSpkiPrefixHex: String? = null,
     discoveredPcs: List<DiscoveredPc> = emptyList(),
-    qrScannerReady: Boolean = false,
-    onLaunchQrScan: (onScanned: (String) -> Unit, onUnavailable: () -> Unit) -> Unit = { _, _ -> },
+    qrScannerReady: Boolean = true,
+    qrInstalling: Boolean = false,
+    onLaunchQrScan: (onScanned: (String) -> Unit, onFailed: (String) -> Unit) -> Unit = { _, _ -> },
     onDismiss: () -> Unit,
     onPair: suspend (hostPort: String, code: String, expectedSpkiPrefixHex: String?) -> PairAttemptResult,
 ) {
@@ -679,6 +687,7 @@ fun PairPcDialog(
                 error = error,
                 discoveredPcs = discoveredPcs,
                 qrScannerReady = qrScannerReady,
+                qrInstalling = qrInstalling,
                 onHostChange = { next ->
                     val parsedQr = BridgeQrParser.parse(next)
                     if (parsedQr != null) {
@@ -718,8 +727,8 @@ fun PairPcDialog(
                                 submitPair(endpoint, payload.code, payload.spkiPrefixHex)
                             }
                         },
-                        {
-                            // Availability toggled off by caller; manual entry remains active.
+                        { message ->
+                            error = message
                         },
                     )
                 },
@@ -758,6 +767,7 @@ fun PairPcDialogBody(
     error: String?,
     discoveredPcs: List<DiscoveredPc>,
     qrScannerReady: Boolean,
+    qrInstalling: Boolean = false,
     onHostChange: (String) -> Unit,
     onCodeChange: (String) -> Unit,
     onSelectDiscovered: (DiscoveredPc) -> Unit,
@@ -790,13 +800,13 @@ fun PairPcDialogBody(
         }
         if (qrScannerReady) {
             OutlinedButton(
-                enabled = !busy,
+                enabled = !busy && !qrInstalling,
                 modifier = Modifier.fillMaxWidth(),
                 onClick = onScanClick,
             ) {
                 Icon(Icons.Outlined.QrCodeScanner, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(8.dp))
-                Text("Scan QR code")
+                Text(if (qrInstalling) "Downloading QR scanner…" else "Scan QR code")
             }
         }
         OutlinedTextField(

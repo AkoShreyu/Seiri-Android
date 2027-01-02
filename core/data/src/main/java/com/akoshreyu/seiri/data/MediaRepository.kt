@@ -31,6 +31,7 @@ import com.akoshreyu.seiri.data.db.SeiriDatabase
 import com.akoshreyu.seiri.data.db.TagSuggestion
 import com.akoshreyu.seiri.tags.ParsedSidecar
 import com.akoshreyu.seiri.tags.search.BoundQuery
+import com.akoshreyu.seiri.tags.search.BoundScope
 import com.akoshreyu.seiri.tags.search.FilterSheet
 import com.akoshreyu.seiri.tags.search.SearchChip
 import com.akoshreyu.seiri.tags.search.SearchLexicon
@@ -361,15 +362,38 @@ class MediaRepository(
             }
         }
 
-    fun albumPages(albumKey: String, sort: SearchSort = SearchSort.Newest): Flow<PagingData<MediaItem>> = flow {
+    fun albumPages(
+        albumKey: String,
+        sort: SearchSort = SearchSort.Newest,
+        randomSeed: Long = 0L,
+    ): Flow<PagingData<MediaItem>> = flow {
         // One pager for the life of the collector. A new pager would load from offset 0 and the
         // grid would clamp its saved index onto that first page.
         val factory = InvalidatingPagingSourceFactory {
-            AlbumPagingSource(mediaStore, albumKey, snapshot().hidden, sort, PAGE_SIZE)
+            AlbumPagingSource(
+                reader = mediaStore,
+                albumKey = albumKey,
+                hiddenFolders = snapshot().hidden,
+                sort = sort,
+                pageSize = PAGE_SIZE,
+                randomSeed = randomSeed,
+                roomLoader = if (sort.usesRoomIndex) { limit, offset ->
+                    val bound = boundScopeForAlbum(albumKey)
+                    if (bound == null) emptyList()
+                    else searchRunner.page(bound.copy(sort = sort), limit, offset)
+                } else null,
+                roomCount = if (sort.usesRoomIndex) {
+                    {
+                        val bound = boundScopeForAlbum(albumKey)
+                        if (bound == null) 0 else searchRunner.count(bound.copy(sort = sort)).toInt()
+                    }
+                } else null,
+            )
         }
         coroutineScope {
             val watch = launch {
-                generation.drop(1).collect { factory.invalidate() }
+                val trigger = if (sort.usesRoomIndex) combine(generation, searchGeneration) { a, b -> a to b } else generation
+                trigger.drop(1).collect { factory.invalidate() }
             }
             try {
                 emitAll(
@@ -391,7 +415,7 @@ class MediaRepository(
         }
     }
 
-    fun searchPages(query: BoundQuery): Flow<PagingData<MediaItem>> =
+    fun searchPages(query: BoundQuery, randomSeed: Long = 0L): Flow<PagingData<MediaItem>> =
         combine(generation, searchGeneration) { library, index -> library to index }
             .flatMapLatest {
                 Pager(
@@ -401,15 +425,15 @@ class MediaRepository(
                         prefetchDistance = PAGE_SIZE / 2,
                         enablePlaceholders = false,
                     ),
-                    pagingSourceFactory = { SearchPagingSource(searchRunner, query) },
+                    pagingSourceFactory = { SearchPagingSource(searchRunner, query, randomSeed) },
                 ).flow
             }
 
     suspend fun searchCount(query: BoundQuery): Long = searchRunner.count(query)
 
-    suspend fun allSearchIds(query: BoundQuery): List<Long> = withContext(Dispatchers.IO) {
+    suspend fun allSearchIds(query: BoundQuery, randomSeed: Long = 0L): List<Long> = withContext(Dispatchers.IO) {
         try {
-            searchRunner.list(query).map { it.id }
+            searchRunner.list(query, randomSeed).map { it.id }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {
@@ -556,7 +580,12 @@ class MediaRepository(
     suspend fun finishPending(ok: Boolean): ActionReport = withLibrary {
         val pending = pendingAction
         pendingAction = null
-        if (pending == null || !ok) return@withLibrary ActionReport()
+        if (pending == null) return@withLibrary ActionReport()
+        if (!ok) {
+            return@withLibrary ActionReport(
+                errors = listOf(FileActionError("", FileActions.ACTION_CANCELLED)),
+            )
+        }
         val report = when (pending.kind) {
             PendingKind.Favorite -> fileActions.finishFavorite(pending.ids)
             PendingKind.Trash, PendingKind.Restore -> fileActions.finishTrash(pending.ids)
@@ -611,7 +640,8 @@ class MediaRepository(
         }
     }
 
-    suspend fun loadSearch(query: BoundQuery): List<MediaItem> = searchRunner.list(query)
+    suspend fun loadSearch(query: BoundQuery, randomSeed: Long = 0L): List<MediaItem> =
+        searchRunner.list(query, randomSeed)
 
     suspend fun searchSuggestions(
         category: String?,
@@ -664,10 +694,26 @@ class MediaRepository(
 
     fun cachedItem(id: Long): MediaItem? = itemSeedCache[id]
 
-    suspend fun loadAlbum(albumKey: String, sort: SearchSort = SearchSort.Newest): List<MediaItem> =
+    suspend fun loadAlbum(
+        albumKey: String,
+        sort: SearchSort = SearchSort.Newest,
+        randomSeed: Long = 0L,
+    ): List<MediaItem> =
         kotlinx.coroutines.withContext(Dispatchers.IO) {
-            mediaStore.listAlbum(albumKey, snapshot().hidden, sort)
+            if (sort.usesRoomIndex) {
+                val bound = boundScopeForAlbum(albumKey) ?: return@withContext emptyList()
+                searchRunner.list(bound.copy(sort = sort), randomSeed)
+            } else {
+                mediaStore.listAlbum(albumKey, snapshot().hidden, sort, randomSeed)
+            }
         }
+
+    private suspend fun boundScopeForAlbum(albumKey: String): BoundQuery? = when (val scope = SearchScope.fromKey(albumKey)) {
+        SearchScope.Global, SearchScope.All -> BoundQuery(scope = BoundScope.Library)
+        SearchScope.Favorites -> BoundQuery(scope = BoundScope.Favorites)
+        SearchScope.Trash -> BoundQuery(scope = BoundScope.Trash)
+        is SearchScope.Folder -> folderId(scope.path)?.let { BoundQuery(scope = BoundScope.Folder(it)) }
+    }
 
     suspend fun item(id: Long): MediaItem? = itemSeedCache[id] ?: kotlinx.coroutines.withContext(Dispatchers.IO) {
         database.library().item(id)?.toMediaItem()?.also { itemSeedCache[id] = it }

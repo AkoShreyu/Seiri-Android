@@ -48,6 +48,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
@@ -70,6 +71,7 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -126,6 +128,7 @@ import com.akoshreyu.seiri.bridge.BridgeJobState
 import com.akoshreyu.seiri.bridge.BridgeProgressUi
 import com.akoshreyu.seiri.data.Album
 import com.akoshreyu.seiri.data.AlbumSelection
+import com.akoshreyu.seiri.data.AlbumSort
 import com.akoshreyu.seiri.data.AlbumSources
 import com.akoshreyu.seiri.data.AlbumTitle
 import com.akoshreyu.seiri.data.HomePin
@@ -177,6 +180,8 @@ data class AlbumsHomeUiState(
     val albums: List<Album>,
     val pinnedPaths: Set<String>,
     val homePins: List<com.akoshreyu.seiri.data.HomePin>? = null,
+    val albumSort: AlbumSort = AlbumSort.LastEdited,
+    val albumManualOrder: List<String> = emptyList(),
     val indexStatus: IndexStatus = IndexStatus.Idle,
     val showUntaggedCounts: Boolean = false,
     val refreshing: Boolean = false,
@@ -206,18 +211,23 @@ class AlbumsViewModel(
         repository.refreshing,
         combine(
             preferences.showUntaggedCounts,
-            preferences.hiddenShortcuts,
             preferences.homePins,
-            bridge?.bridgeEnabled ?: flowOf(false),
-            bridge?.activeProgress ?: flowOf(null),
-        ) { showUntagged, hidden, pins, bridgeEnabled, bridgeProgress ->
-            HomeExtraPrefs(showUntagged, hidden, pins, bridgeEnabled, bridgeProgress)
+            preferences.albumSort,
+            preferences.albumManualOrder,
+            combine(
+                bridge?.bridgeEnabled ?: flowOf(false),
+                bridge?.activeProgress ?: flowOf(null),
+            ) { bridgeEnabled, bridgeProgress -> bridgeEnabled to bridgeProgress },
+        ) { showUntagged, pins, sort, manualOrder, bridgePair ->
+            HomeExtraPrefs(showUntagged, pins, sort, manualOrder, bridgePair.first, bridgePair.second)
         },
     ) { browse, status, untagged, refreshing, prefs ->
-        mapLibrary(browse, status, untagged, prefs.hidden).copy(
+        mapLibrary(browse, status, untagged).copy(
             showUntaggedCounts = prefs.showUntagged,
             refreshing = refreshing,
             homePins = HomePins.resolve(prefs.pins, browse.pinnedPaths),
+            albumSort = prefs.albumSort,
+            albumManualOrder = prefs.albumManualOrder,
             bridgeEnabled = prefs.bridgeEnabled,
             bridgeProgress = prefs.bridgeProgress,
         )
@@ -292,6 +302,14 @@ class AlbumsViewModel(
         }
     }
 
+    fun setAlbumSort(sort: AlbumSort) {
+        viewModelScope.launch { preferences.setAlbumSort(sort) }
+    }
+
+    fun setAlbumManualOrder(paths: List<String>) {
+        viewModelScope.launch { preferences.setAlbumManualOrder(paths) }
+    }
+
     fun refresh() {
         viewModelScope.launch { repository.refresh() }
     }
@@ -310,11 +328,54 @@ class AlbumsViewModel(
 
 private data class HomeExtraPrefs(
     val showUntagged: Boolean,
-    val hidden: Set<String>,
     val pins: List<String>?,
+    val albumSort: AlbumSort,
+    val albumManualOrder: List<String>,
     val bridgeEnabled: Boolean,
     val bridgeProgress: BridgeProgressUi?,
 )
+
+@Composable
+fun PinEditorScreen(
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val graph = LocalSeiriGraph.current
+    val viewModel: AlbumsViewModel = viewModel(
+        factory = AlbumsViewModel.factory(graph.repository, graph.preferences, graph.bridge),
+    )
+    val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val tagChoices by viewModel.tagChoices.collectAsStateWithLifecycle()
+    val pins = state.homePins ?: HomePins.resolve(null, state.pinnedPaths.toList())
+    Scaffold(
+        modifier = modifier.fillMaxSize(),
+        topBar = {
+            TopAppBar(
+                title = { Text(stringResource(R.string.edit_shortcuts_title)) },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(
+                            Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = stringResource(UiR.string.back),
+                        )
+                    }
+                },
+            )
+        },
+    ) { innerPadding ->
+        HomePinEditor(
+            pins = pins,
+            albums = state.albums,
+            tags = tagChoices,
+            onChange = viewModel::setHomePins,
+            onSearchTags = viewModel::searchPinTags,
+            contentBottomPadding = 16.dp,
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding),
+        )
+    }
+}
 
 @Composable
 fun AlbumsHomeScreen(
@@ -328,6 +389,7 @@ fun AlbumsHomeScreen(
     contentBottomPadding: Dp = 0.dp,
     onOpenTagOnPc: () -> Unit = {},
     onOpenUpdates: () -> Unit = {},
+    onOpenAlbumOrder: () -> Unit = {},
 ) {
     val graph = LocalSeiriGraph.current
     val viewModel: AlbumsViewModel = viewModel(
@@ -391,6 +453,14 @@ fun AlbumsHomeScreen(
         onRefresh = viewModel::refresh,
         onOpenQuery = onOpenQuery,
         onSavePins = viewModel::setHomePins,
+        onAlbumSort = { sort ->
+            if (sort == AlbumSort.Manual && state.albumManualOrder.isEmpty()) {
+                val currentOrder = collectionsLayout(state).deviceAlbums.map { it.path }
+                viewModel.setAlbumManualOrder(currentOrder)
+            }
+            viewModel.setAlbumSort(sort)
+        },
+        onOpenAlbumOrder = onOpenAlbumOrder,
         onSearchTags = viewModel::searchPinTags,
         tagChoices = tagChoices,
         deviceAlbumsColumns = deviceAlbumsColumns,
@@ -424,6 +494,8 @@ fun AlbumsHomeContent(
     onHide: () -> Unit = {},
     onOpenQuery: (String) -> Unit = {},
     onSavePins: (List<HomePin>) -> Unit = {},
+    onAlbumSort: (AlbumSort) -> Unit = {},
+    onOpenAlbumOrder: () -> Unit = {},
     onSearchTags: (String) -> Unit = {},
     tagChoices: List<HomePin.Tag> = emptyList(),
     deviceAlbumsColumns: Int = 2,
@@ -442,10 +514,9 @@ fun AlbumsHomeContent(
     val homeListState = rememberLazyListState()
     val allPinned = selection.paths.isNotEmpty() && selection.paths.all { it in state.pinnedPaths }
     var showAll by rememberSaveable { mutableStateOf(false) }
-    var editorOpen by rememberSaveable { mutableStateOf(false) }
+    var orderMenuOpen by remember { mutableStateOf(false) }
     ClearSelectionOnBack(selection.active, onClearSelection)
-    BackHandler(enabled = editorOpen && !selection.active) { editorOpen = false }
-    BackHandler(enabled = showAll && !editorOpen && !selection.active) { showAll = false }
+    BackHandler(enabled = showAll && !selection.active) { showAll = false }
     val pins = state.homePins ?: HomePins.resolve(null, state.pinnedPaths.toList())
     Scaffold(
         modifier = modifier.fillMaxSize(),
@@ -522,17 +593,7 @@ fun AlbumsHomeContent(
                 .fillMaxSize()
                 .padding(innerPadding),
         ) {
-            if (editorOpen) {
-                HomePinEditor(
-                    pins = pins,
-                    albums = state.albums,
-                    tags = tagChoices,
-                    onChange = onSavePins,
-                    onSearchTags = onSearchTags,
-                    contentBottomPadding = contentBottomPadding,
-                    modifier = Modifier.fillMaxSize(),
-                )
-            } else if (showAll) {
+            if (showAll) {
                 Column(Modifier.fillMaxSize()) {
                     IndexProgressBar(state)
                     TagOnPcProgressBar(state, onClick = onOpenTagOnPc)
@@ -595,15 +656,8 @@ fun AlbumsHomeContent(
                         }
                     }
                     if (pinnedRows.isNotEmpty()) {
-                        item(key = "pinned_header", contentType = "header") {
-                            Column {
-                                SectionHeader(
-                                    title = stringResource(R.string.pinned),
-                                    action = stringResource(R.string.pinned_edit),
-                                    onAction = { editorOpen = true },
-                                )
-                                Spacer(Modifier.height(8.dp))
-                            }
+                        item(key = "pinned_top_spacer", contentType = "spacer") {
+                            Spacer(Modifier.height(8.dp))
                         }
                         itemsIndexed(
                             items = pinnedRows,
@@ -656,12 +710,56 @@ fun AlbumsHomeContent(
                     }
                     item(key = "device_header", contentType = "header") {
                         Column {
-                            SectionHeader(
-                                title = stringResource(R.string.on_this_device),
-                                action = if (layout.pinned.isEmpty()) stringResource(R.string.pinned_edit) else "",
-                                onAction = { if (layout.pinned.isEmpty()) editorOpen = true },
-                            )
-                            Spacer(Modifier.height(8.dp))
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(start = 16.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.on_this_device),
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                                Box {
+                                    TextButton(onClick = { orderMenuOpen = true }) {
+                                        Icon(
+                                            Icons.AutoMirrored.Filled.Sort,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                        Spacer(Modifier.size(6.dp))
+                                        Text(albumSortLabel(state.albumSort))
+                                    }
+                                    DropdownMenu(
+                                        expanded = orderMenuOpen,
+                                        onDismissRequest = { orderMenuOpen = false },
+                                    ) {
+                                        AlbumSort.entries.forEach { sort ->
+                                            DropdownMenuItem(
+                                                text = { Text(albumSortLabel(sort)) },
+                                                leadingIcon = if (state.albumSort == sort) {
+                                                    { Icon(Icons.Filled.Check, contentDescription = null) }
+                                                } else null,
+                                                onClick = {
+                                                    orderMenuOpen = false
+                                                    onAlbumSort(sort)
+                                                },
+                                            )
+                                        }
+                                        HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+                                        DropdownMenuItem(
+                                            text = { Text(stringResource(R.string.album_order_customize)) },
+                                            onClick = {
+                                                orderMenuOpen = false
+                                                onOpenAlbumOrder()
+                                            },
+                                        )
+                                    }
+                                }
+                            }
+                            Spacer(Modifier.height(4.dp))
                         }
                     }
                     when {
@@ -1061,7 +1159,7 @@ private fun DeviceAlbumCard(
 }
 
 @Composable
-private fun HomePinEditor(
+internal fun HomePinEditor(
     pins: List<HomePin>,
     albums: List<Album>,
     tags: List<HomePin.Tag>,

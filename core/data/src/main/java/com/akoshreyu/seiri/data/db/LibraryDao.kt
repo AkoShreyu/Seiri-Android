@@ -460,6 +460,9 @@ interface LibraryDao {
     @Query("UPDATE items SET path = :path, name = :name, is_trashed = :trashed WHERE id = :id")
     suspend fun setTrashed(id: Long, path: String, name: String, trashed: Boolean)
 
+    @Query("UPDATE items SET sidecar_path = :sidecarPath WHERE id = :id")
+    suspend fun setSidecarPath(id: Long, sidecarPath: String?)
+
     /** Trash move. Keeps the original folder, sidecar stamp, and tags. */
     @Query(
         """

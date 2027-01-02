@@ -18,6 +18,7 @@ import android.database.Cursor
 import android.os.Bundle
 import android.provider.MediaStore
 import com.akoshreyu.seiri.tags.search.SearchSort
+import com.akoshreyu.seiri.tags.search.splitMix64
 
 /** Album summaries from one MediaStore pass. Callers must not invoke this on the main thread. */
 data class LibraryCatalog(
@@ -111,13 +112,15 @@ class MediaStoreReader(context: Context) {
         limit: Int,
         offset: Int,
         sort: SearchSort = SearchSort.Newest,
-    ): List<MediaItem> = loadAlbum(albumKey, hiddenFolders, limit, offset, sort)
+        randomSeed: Long = 0L,
+    ): List<MediaItem> = loadAlbum(albumKey, hiddenFolders, limit, offset, sort, randomSeed)
 
     fun listAlbum(
         albumKey: String,
         hiddenFolders: Set<String>,
         sort: SearchSort = SearchSort.Newest,
-    ): List<MediaItem> = loadAlbum(albumKey, hiddenFolders, limit = null, offset = null, sort)
+        randomSeed: Long = 0L,
+    ): List<MediaItem> = loadAlbum(albumKey, hiddenFolders, limit = null, offset = null, sort, randomSeed)
 
     /** Rows in [albumKey], same order as [page]. Empty when [albumKey] is not an album. */
     fun sortTimes(
@@ -125,6 +128,7 @@ class MediaStoreReader(context: Context) {
         hiddenFolders: Set<String>,
         sort: SearchSort = SearchSort.Newest,
     ): LongArray {
+        if (sort == SearchSort.Random) return LongArray(0)
         val selection = albumSelection(albumKey, hiddenFolders) ?: return LongArray(0)
         val cursor = queryCursor(
             selection,
@@ -227,23 +231,44 @@ class MediaStoreReader(context: Context) {
         limit: Int?,
         offset: Int?,
         sort: SearchSort,
+        randomSeed: Long = 0L,
     ): List<MediaItem> {
         val selection = albumSelection(albumKey, hiddenFolders) ?: return emptyList()
+        if (sort == SearchSort.Random) {
+            val all = readRows(selection, sort = null, limit = null, offset = null)
+                .map { it.toMediaItem() }
+                .sortedWith(compareBy<MediaItem> { splitMix64(it.id xor randomSeed).toULong() }.thenBy { it.id })
+            if (limit == null) return all
+            val start = (offset ?: 0).coerceAtLeast(0).coerceAtMost(all.size)
+            val end = (start + limit.coerceAtLeast(0)).coerceAtMost(all.size)
+            return all.subList(start, end)
+        }
         return readRows(selection, mediaStoreOrder(sort), limit, offset).map { it.toMediaItem() }
     }
 
     private fun mediaStoreOrder(sort: SearchSort): String {
         val taken = MediaStore.MediaColumns.DATE_TAKEN
         val modified = MediaStore.MediaColumns.DATE_MODIFIED
+        val width = MediaStore.MediaColumns.WIDTH
+        val height = MediaStore.MediaColumns.HEIGHT
         val id = MediaStore.Files.FileColumns._ID
         val capture = "CASE WHEN $taken > 0 THEN $taken ELSE $modified * 1000 END"
+        val pixels = "(COALESCE($width, 0) * COALESCE($height, 0))"
         return when (sort) {
             SearchSort.Oldest -> "$capture ASC, $id ASC"
             SearchSort.Name -> "${MediaStore.MediaColumns.DISPLAY_NAME} COLLATE NOCASE ASC, $id ASC"
             SearchSort.NameDesc -> "${MediaStore.MediaColumns.DISPLAY_NAME} COLLATE NOCASE DESC, $id DESC"
             SearchSort.Size -> "${MediaStore.MediaColumns.SIZE} DESC, $id DESC"
             SearchSort.SizeAsc -> "${MediaStore.MediaColumns.SIZE} ASC, $id ASC"
-            SearchSort.Newest, SearchSort.TagCount, SearchSort.Rating -> "$capture DESC, $id DESC"
+            SearchSort.Dimensions -> "$pixels DESC, $id DESC"
+            SearchSort.DimensionsAsc -> "$pixels ASC, $id ASC"
+            SearchSort.Newest,
+            SearchSort.TagCount,
+            SearchSort.TagCountAsc,
+            SearchSort.Rating,
+            SearchSort.RatingAsc,
+            SearchSort.Random,
+            -> "$capture DESC, $id DESC"
         }
     }
 

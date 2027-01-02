@@ -37,6 +37,8 @@ data class ItemSelection(
         return base.copy(ids = next)
     }
 
+    fun enter(): ItemSelection = copy(active = true)
+
     fun clear(): ItemSelection = ItemSelection()
 
     /** Adds [more], including ids that are not loaded in the grid. */

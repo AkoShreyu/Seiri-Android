@@ -70,7 +70,9 @@ import com.akoshreyu.seiri.tags.search.SearchGrammar
 import com.akoshreyu.seiri.tags.search.SearchScope
 import com.akoshreyu.seiri.ui.album.AlbumScreen
 import com.akoshreyu.seiri.ui.hidden.HiddenFoldersScreen
+import com.akoshreyu.seiri.ui.home.AlbumOrderScreen
 import com.akoshreyu.seiri.ui.home.AlbumsHomeScreen
+import com.akoshreyu.seiri.ui.home.PinEditorScreen
 import com.akoshreyu.seiri.ui.permissions.PermissionsScreen
 import com.akoshreyu.seiri.ui.permissions.permissionsViewModel
 import com.akoshreyu.seiri.ui.search.SearchScreen
@@ -160,7 +162,8 @@ fun SeiriNavHost(
     val searchSaveHistory by settingsViewModel.searchSaveHistory.collectAsStateWithLifecycle()
     val videoMuted by settingsViewModel.videoMuted.collectAsStateWithLifecycle()
     val confirmTrash by settingsViewModel.confirmTrash.collectAsStateWithLifecycle()
-    val hiddenShortcuts by settingsViewModel.hiddenShortcuts.collectAsStateWithLifecycle()
+    val holdToSelect by settingsViewModel.holdToSelect.collectAsStateWithLifecycle()
+    val albumSort by settingsViewModel.albumSort.collectAsStateWithLifecycle()
     val viewerQuickActions by settingsViewModel.viewerQuickActions.collectAsStateWithLifecycle()
     val viewerOverflowActions by settingsViewModel.viewerOverflowActions.collectAsStateWithLifecycle()
     val viewerHideTitle by settingsViewModel.viewerHideTitle.collectAsStateWithLifecycle()
@@ -171,7 +174,15 @@ fun SeiriNavHost(
     val startTabPref by settingsViewModel.startTab.collectAsStateWithLifecycle()
     val animatedImageControls by settingsViewModel.animatedImageControlsEnabled.collectAsStateWithLifecycle()
     val observedStartTab by graph.preferences.startTab.collectAsStateWithLifecycle(initialValue = null)
-    val homeTabRoute = remember(observedStartTab) { startTabRouteForKey(observedStartTab ?: UserPreferences.START_TAB_PHOTOS) }
+    // Freeze the initial start destination on first emission so changing it in Settings
+    // never rebuilds the NavGraph or jumps away from Settings.
+    var launchStartTabKey by rememberSaveable { mutableStateOf<String?>(null) }
+    if (launchStartTabKey == null && observedStartTab != null) {
+        launchStartTabKey = observedStartTab
+    }
+    val frozenHomeRoute = remember(launchStartTabKey) {
+        startTabRouteForKey(launchStartTabKey ?: UserPreferences.START_TAB_PHOTOS)
+    }
     val browseCatalog by graph.repository.browse.collectAsStateWithLifecycle()
     val updateState by graph.updater.state.collectAsStateWithLifecycle()
 
@@ -189,8 +200,8 @@ fun SeiriNavHost(
         onPauseOrDispose { }
     }
 
-    LaunchedEffect(access.allFiles, access.mediaManagement, observedStartTab) {
-        if (startOnAlbums && observedStartTab == null) return@LaunchedEffect
+    LaunchedEffect(access.allFiles, access.mediaManagement, launchStartTabKey) {
+        if (startOnAlbums && launchStartTabKey == null) return@LaunchedEffect
         val onPermissions = navController.currentDestination?.hasRoute<PermissionsRoute>() == true
         when {
             !access.ready && !onPermissions -> {
@@ -200,7 +211,7 @@ fun SeiriNavHost(
                 }
             }
             access.ready && onPermissions -> {
-                navController.navigate(homeTabRoute) {
+                navController.navigate(frozenHomeRoute) {
                     popUpTo<PermissionsRoute> { inclusive = true }
                     launchSingleTop = true
                 }
@@ -225,8 +236,8 @@ fun SeiriNavHost(
         backEntry?.destination?.hasRoute<TagsTabRoute>() == true -> SeiriTab.Tags
         else -> null
     }
-    val nonStartRootTab = currentTab != null && tabRoute(currentTab) != homeTabRoute
-    BackHandler(enabled = activeViewer == null && nonStartRootTab) { navController.openTab(homeTabRoute) }
+    val nonStartRootTab = currentTab != null && tabRoute(currentTab) != frozenHomeRoute
+    BackHandler(enabled = activeViewer == null && nonStartRootTab) { navController.openTab(frozenHomeRoute) }
 
     var lastActiveTab by rememberSaveable { mutableStateOf(SeiriTab.Photos) }
     if (currentTab != null) {
@@ -240,14 +251,14 @@ fun SeiriNavHost(
     val navEnter = fadeIn(animationSpec = SeiriShare.ContentFadeSpec)
     val navExit = fadeOut(animationSpec = SeiriShare.ContentFadeSpec)
     val galleryBridge = remember { GalleryViewerBridge() }
-    if (!startOnAlbums || observedStartTab != null) {
+    if (!startOnAlbums || launchStartTabKey != null) {
         CompositionLocalProvider(
             LocalGalleryViewerBridge provides galleryBridge,
         ) {
             Box(modifier = modifier.fillMaxSize()) {
                 NavHost(
                     navController = navController,
-                    startDestination = if (startOnAlbums) homeTabRoute else PermissionsRoute,
+                    startDestination = if (startOnAlbums) frozenHomeRoute else PermissionsRoute,
                     modifier = Modifier.fillMaxSize(),
                     enterTransition = {
                         val initialTab = initialState.destination.tabIndex()
@@ -351,7 +362,7 @@ fun SeiriNavHost(
                         ProvideTransition {
                             PermissionsScreen(
                                 onContinue = {
-                                    navController.navigate(homeTabRoute) {
+                                    navController.navigate(frozenHomeRoute) {
                                         popUpTo<PermissionsRoute> { inclusive = true }
                                         launchSingleTop = true
                                     }
@@ -376,6 +387,10 @@ fun SeiriNavHost(
                                     revealed = null
                                     activeViewer = ViewerRoute(AlbumSources.ALL, index, sort = sortKey, initialItemId = itemId)
                                 },
+                                onOpenItemSeeded = { index, itemId, sortKey, seed ->
+                                    revealed = null
+                                    activeViewer = ViewerRoute(AlbumSources.ALL, index, sort = sortKey, initialItemId = itemId, randomSeed = seed)
+                                },
                             )
                         }
                     }
@@ -395,6 +410,7 @@ fun SeiriNavHost(
                                 contentBottomPadding = underBar,
                                 onOpenTagOnPc = { navController.navigate(TagOnPcRoute) },
                                 onOpenUpdates = { navController.navigate(SettingsAboutRoute) },
+                                onOpenAlbumOrder = { navController.navigate(AlbumOrderRoute) },
                             )
                         }
                     }
@@ -411,6 +427,16 @@ fun SeiriNavHost(
                     composable<HiddenFoldersRoute> {
                         ProvideTransition {
                             HiddenFoldersScreen(onBack = { navController.popBackStack() })
+                        }
+                    }
+                    composable<PinEditorRoute> {
+                        ProvideTransition {
+                            PinEditorScreen(onBack = { navController.popBackStack() })
+                        }
+                    }
+                    composable<AlbumOrderRoute> {
+                        ProvideTransition {
+                            AlbumOrderScreen(onBack = { navController.popBackStack() })
                         }
                     }
                     composable<SettingsRoute> {
@@ -437,12 +463,14 @@ fun SeiriNavHost(
                                 themeMode = themeMode,
                                 dynamicColor = dynamicColor,
                                 gridSpacingDp = gridSpacing,
+                                holdToSelect = holdToSelect,
                                 startTab = startTabKeyOrDefault(startTabPref),
                                 onThemePalette = { settingsViewModel.setThemePalette(it) },
                                 onAmoledBlack = { settingsViewModel.setAmoledBlack(it) },
                                 onThemeMode = { settingsViewModel.setThemeMode(it) },
                                 onDynamicColor = { settingsViewModel.setDynamicColor(it) },
                                 onGridSpacingDp = { settingsViewModel.setGridSpacingDp(it) },
+                                onHoldToSelect = { settingsViewModel.setHoldToSelect(it) },
                                 onStartTab = { settingsViewModel.setStartTab(it) },
                                 onBack = { navController.popBackStack() },
                             )
@@ -467,10 +495,10 @@ fun SeiriNavHost(
                         ProvideTransition {
                             CollectionsSettingsScreen(
                                 deviceAlbumsColumns = deviceAlbumsColumns,
-                                hiddenShortcuts = hiddenShortcuts,
+                                albumSort = albumSort,
                                 onDeviceAlbumsColumns = { settingsViewModel.setDeviceAlbumsColumns(it) },
-                                onShortcutHidden = { key, hidden -> settingsViewModel.setShortcutHidden(key, hidden) },
-                                onOpenPinEditor = { navController.navigate(CollectionsTabRoute) },
+                                onOpenPinEditor = { navController.navigate(PinEditorRoute) },
+                                onOpenAlbumOrder = { navController.navigate(AlbumOrderRoute) },
                                 onOpenHiddenFolders = { navController.navigate(HiddenFoldersRoute) },
                                 onBack = { navController.popBackStack() },
                             )
@@ -586,6 +614,10 @@ fun SeiriNavHost(
                                     revealed = null
                                     activeViewer = ViewerRoute(route.albumKey, index, sort = sortKey, initialItemId = itemId)
                                 },
+                                onOpenItemSeeded = { index, itemId, sortKey, seed ->
+                                    revealed = null
+                                    activeViewer = ViewerRoute(route.albumKey, index, sort = sortKey, initialItemId = itemId, randomSeed = seed)
+                                },
                             )
                         }
                     }
@@ -617,6 +649,18 @@ fun SeiriNavHost(
                                         query = query,
                                         sort = sortKey,
                                         initialItemId = itemId,
+                                    )
+                                },
+                                onOpenItemSeeded = { index, scopeKey, query, sortKey, itemId, seed ->
+                                    revealed = null
+                                    activeViewer = ViewerRoute(
+                                        albumKey = scopeKey,
+                                        index = index,
+                                        fromSearch = true,
+                                        query = query,
+                                        sort = sortKey,
+                                        initialItemId = itemId,
+                                        randomSeed = seed,
                                     )
                                 },
                             )
@@ -653,6 +697,7 @@ fun SeiriNavHost(
                                 albumKey = currentViewer.albumKey,
                                 initialIndex = currentViewer.index,
                                 initialItemId = currentViewer.initialItemId,
+                                randomSeed = currentViewer.randomSeed,
                                 fromSearch = currentViewer.fromSearch,
                                 query = currentViewer.query,
                                 sort = currentViewer.sort,

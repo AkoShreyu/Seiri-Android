@@ -82,6 +82,7 @@ class AndroidMediaPort(context: Context) : MediaPort {
                 name = name,
                 favorite = rows.getInt(2) != 0,
                 trashed = rows.getInt(3) != 0,
+                mime = rows.getString(4).orEmpty(),
             )
         }
     }
@@ -119,6 +120,7 @@ class AndroidMediaPort(context: Context) : MediaPort {
             MediaStore.MediaColumns.DISPLAY_NAME,
             MediaStore.MediaColumns.IS_FAVORITE,
             MediaStore.MediaColumns.IS_TRASHED,
+            MediaStore.MediaColumns.MIME_TYPE,
         )
     }
 }

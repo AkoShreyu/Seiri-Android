@@ -37,7 +37,7 @@
     <string name="filter_video">Video</string>
     <string name="filter_size_hint">1mb..3mb</string>
     <string name="filter_date_hint">2024-01-01..2024-06-30</string>
-    <string name="filter_count_hint">2..5</string>
+    <string name="filter_count_hint">e.g. 50+, &gt;=10, 2..5</string>
     <string name="filter_file_hint">name</string>
     <string name="filter_tag_hint">Tag</string>
     <string name="tags_filter_hint">Filter tags</string>
@@ -72,6 +72,11 @@
     <string name="tag_count_1_plus">1+</string>
     <string name="tag_count_2_5">2..5</string>
     <string name="tag_count_10_plus">10+</string>
+    <string name="tag_count_50_plus">50+</string>
+    <string name="tag_count_100_plus">100+</string>
+    <string name="filter_favorites">Favorites</string>
+    <string name="filter_favorites_only">Favorites only</string>
+    <string name="filter_not_favorites">Not favorites</string>
     <string name="show_all_folders">Show all</string>
     <string name="show_less_folders">Show less</string>
     <string name="filter_all">All</string>

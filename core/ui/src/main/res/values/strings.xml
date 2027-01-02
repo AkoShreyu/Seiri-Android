@@ -42,6 +42,7 @@
     <string name="date_today">Today</string>
     <string name="date_yesterday">Yesterday</string>
     <string name="cd_select_date">Select all items for this date</string>
+    <string name="action_select">Select</string>
     <string name="action_more">More</string>
     <string name="rename_title">Rename</string>
     <string name="folder_picker_move">Move to</string>
@@ -49,8 +50,8 @@
     <string name="folder_picker_empty">No folders yet.</string>
     <string name="rename_confirm">Rename</string>
     <string name="delete_title">Delete permanently?</string>
-    <string name="delete_body">Delete %1$d items and their tag files? This cannot be undone.</string>
-    <string name="delete_one">Delete this item and its tag file? This cannot be undone.</string>
+    <string name="delete_body">Delete %1$d items? Their sidecar files (.seiri.json with tags, captions, and transcripts) will also be permanently deleted. This cannot be undone.</string>
+    <string name="delete_one">Delete this item? Its sidecar file (.seiri.json with tags, captions, and transcripts) will also be permanently deleted. This cannot be undone.</string>
     <string name="copied_to_clipboard">Copied to clipboard</string>
     <string name="action_info_tags">Info &amp; tags</string>
     <string name="delete_confirm">Delete</string>
@@ -83,6 +84,15 @@
     <string name="sort_name_desc">Name (Z–A)</string>
     <string name="sort_size_desc">Size (Largest)</string>
     <string name="sort_size_asc">Size (Smallest)</string>
+    <string name="sort_dimensions">Resolution</string>
+    <string name="sort_dimensions_desc">Resolution (Largest)</string>
+    <string name="sort_dimensions_asc">Resolution (Smallest)</string>
     <string name="sort_tag_count">Tag count</string>
+    <string name="sort_tag_count_desc">Tag count (Most)</string>
+    <string name="sort_tag_count_asc">Tag count (Fewest)</string>
     <string name="sort_rating">Rating</string>
+    <string name="sort_rating_desc">Rating (Explicit first)</string>
+    <string name="sort_rating_asc">Rating (General first)</string>
+    <string name="sort_random">Random</string>
+    <string name="sort_reshuffle">Reshuffle</string>
 </resources>

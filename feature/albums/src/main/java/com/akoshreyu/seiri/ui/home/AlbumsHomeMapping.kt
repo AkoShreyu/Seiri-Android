@@ -10,31 +10,26 @@
 package com.akoshreyu.seiri.ui.home
 
 import com.akoshreyu.seiri.data.Album
+import com.akoshreyu.seiri.data.AlbumSort
 import com.akoshreyu.seiri.data.AlbumSources
 import com.akoshreyu.seiri.data.AlbumTitle
 import com.akoshreyu.seiri.data.HomePin
 import com.akoshreyu.seiri.data.HomePins
 import com.akoshreyu.seiri.data.IndexStatus
 import com.akoshreyu.seiri.data.LibraryBrowse
+import com.akoshreyu.seiri.data.orderedBy
 import com.akoshreyu.seiri.ui.SeiriShare
 
 internal fun mapLibrary(
     browse: LibraryBrowse,
     indexStatus: IndexStatus = IndexStatus.Idle,
     untagged: Map<String, Int> = emptyMap(),
-    hiddenShortcuts: Set<String> = emptySet(),
 ): AlbumsHomeUiState {
     val albums = applyUntagged(browse.albums, untagged)
     val shortcuts = buildList {
-        if (AlbumSources.ALL !in hiddenShortcuts) {
-            add(ShortcutUi(AlbumSources.ALL, AlbumTitle.All, browse.allCount, browse.allCover))
-        }
-        if (AlbumSources.FAVORITES !in hiddenShortcuts) {
-            add(ShortcutUi(AlbumSources.FAVORITES, AlbumTitle.Favorites, browse.favoritesCount, browse.favoritesCover))
-        }
-        if (AlbumSources.TRASH !in hiddenShortcuts) {
-            add(ShortcutUi(AlbumSources.TRASH, AlbumTitle.Trash, browse.trashCount, browse.trashCover))
-        }
+        add(ShortcutUi(AlbumSources.ALL, AlbumTitle.All, browse.allCount, browse.allCover))
+        add(ShortcutUi(AlbumSources.FAVORITES, AlbumTitle.Favorites, browse.favoritesCount, browse.favoritesCover))
+        add(ShortcutUi(AlbumSources.TRASH, AlbumTitle.Trash, browse.trashCount, browse.trashCover))
         for (path in browse.pinnedPaths) {
             val album = albums.find { it.path == path } ?: continue
             add(ShortcutUi(AlbumSources.folder(album.path), AlbumTitle.Folder(album.name), album.count, album.backdrop ?: album.cover))
@@ -119,7 +114,8 @@ internal fun collectionsLayout(state: AlbumsHomeUiState): CollectionsLayout {
     val pins = state.homePins ?: HomePins.resolve(null, state.pinnedPaths.toList())
     val pinned = pinnedRow(pins, state.albums, state.shortcuts)
     val screenshotsPath = pinned.filterIsInstance<PinnedEntry.ScreenshotsAlbum>().firstOrNull()?.album?.path
-    val device = if (screenshotsPath == null) state.albums else state.albums.filter { it.path != screenshotsPath }
+    val unordered = if (screenshotsPath == null) state.albums else state.albums.filter { it.path != screenshotsPath }
+    val device = unordered.orderedBy(state.albumSort, state.albumManualOrder)
     return CollectionsLayout(
         pinned = pinned,
         deviceAlbums = device,

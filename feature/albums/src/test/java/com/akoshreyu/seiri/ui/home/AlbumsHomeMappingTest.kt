@@ -76,14 +76,8 @@ class AlbumsHomeMappingTest {
             listOf(AlbumSources.ALL, AlbumSources.FAVORITES, AlbumSources.TRASH, AlbumSources.folder(pinned.path)),
             shown.shortcuts.map { it.key },
         )
-
-        val hidden = mapLibrary(browse, hiddenShortcuts = setOf(AlbumSources.FAVORITES))
-        assertEquals(
-            listOf(AlbumSources.ALL, AlbumSources.TRASH, AlbumSources.folder(pinned.path)),
-            hidden.shortcuts.map { it.key },
-        )
-        assertEquals(listOf(pinned.path, other.path), hidden.albums.map { it.path })
-        val shortcutKeys = hidden.shortcuts.map { it.key }.toSet()
+        assertEquals(listOf(pinned.path, other.path), shown.albums.map { it.path })
+        val shortcutKeys = shown.shortcuts.map { it.key }.toSet()
         assertNull(folderCardShareKey(pinned.path, shortcutKeys))
         assertEquals(SeiriShare.album(AlbumSources.folder(other.path)), folderCardShareKey(other.path, shortcutKeys))
     }
@@ -126,7 +120,7 @@ class AlbumsHomeMappingTest {
             ),
             layout.pinned.map { it.id },
         )
-        assertEquals(listOf(vacation.path, camera.path), layout.deviceAlbums.map { it.path })
+        assertEquals(listOf(camera.path, vacation.path), layout.deviceAlbums.map { it.path })
         assertEquals(
             listOf(
                 OtherKind.All,
@@ -142,10 +136,6 @@ class AlbumsHomeMappingTest {
         assertEquals(UNTAGGED_QUERY, layout.others.first { it.kind == OtherKind.Untagged }.key)
         assertEquals(HomePin.Screenshots, PinnedEntry.ScreenshotsAlbum(shots).toHomePin())
         assertEquals(HomePin.Folder(vacation.path), PinnedEntry.Folder(vacation).toHomePin())
-
-        val hidden = collectionsLayout(mapLibrary(browse, hiddenShortcuts = setOf(AlbumSources.FAVORITES)))
-        assertTrue(hidden.pinned.none { it.id == AlbumSources.FAVORITES })
-        assertTrue(hidden.others.none { it.kind == OtherKind.Favorites })
     }
 
     @Test

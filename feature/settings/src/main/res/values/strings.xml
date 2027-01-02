@@ -51,6 +51,11 @@
     <string name="dialog_add_hidden_search">Search folders or enter path</string>
     <string name="dialog_add_hidden_hide">Hide</string>
     <string name="dialog_no_matching_folders">No matching folders found</string>
+    <string name="settings_edit_shortcuts">Shortcuts editing</string>
+    <string name="settings_edit_shortcuts_detail">Choose and reorder shortcut buttons shown at the top of Collections.</string>
+    <string name="settings_album_order">Album order</string>
+    <string name="settings_hold_to_select">Hold to select</string>
+    <string name="settings_hold_to_select_detail">Long-press inside an album or Photos tab to start selection. When off, use the overflow menu.</string>
     <string name="settings_edit_pins">Manage pinned collections</string>
     <string name="settings_edit_pins_detail">Reorder, pin, or unpin shortcuts, folders, and tags.</string>
     <string name="settings_clear_search_history">Clear search history</string>

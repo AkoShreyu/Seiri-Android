@@ -20,5 +20,5 @@
     <string name="trash_restore_all_title">Restore all items?</string>
     <string name="trash_restore_all_body">Restore all %1$d items from Trash?</string>
     <string name="trash_delete_all_title">Delete all permanently?</string>
-    <string name="trash_delete_all_body">Permanently delete all %1$d items in Trash and their tag files? This cannot be undone.</string>
+    <string name="trash_delete_all_body">Permanently delete all %1$d items in Trash? Their sidecar files (.seiri.json with tags, captions, and transcripts) will also be permanently deleted. This cannot be undone.</string>
 </resources>

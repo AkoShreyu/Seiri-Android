@@ -136,6 +136,7 @@ fun MediaPagesGrid(
     grouping: AlbumGrouping = AlbumGrouping.Day,
     onGrouping: (AlbumGrouping) -> Unit = {},
     onScrollOffsetChange: (Float) -> Unit = {},
+    holdToSelect: Boolean = true,
 ) {
     val view = LocalView.current
     val config = LocalConfiguration.current
@@ -240,7 +241,7 @@ fun MediaPagesGrid(
             }
         }
     }
-    val comfortableGap = with(density) { GridZoomMotion.COMFORTABLE_GUTTER_DP.dp.roundToPx() }
+    val comfortableGap = gapPx.toInt().coerceAtLeast(0)
     val zoomedInMode = remember(zoomedInLayout) {
         GridZoomLevel.Comfortable.toLayoutMode(zoomedInLayout)
     }
@@ -271,13 +272,12 @@ fun MediaPagesGrid(
             }
             GalleryLayoutMode.MASONRY_GRID -> {
                 val colsMasonry = fixedColumns ?: 2
-                val masonryGap = with(density) { 6.dp.toPx() }
                 layoutMasonrySections(
                     spans = modeSpans,
                     aspects = aspects,
                     columns = colsMasonry.coerceAtLeast(1),
                     viewportWidthPx = viewportWidth,
-                    gapPx = masonryGap,
+                    gapPx = gapPx,
                     headerPx = headerPx,
                 )
             }
@@ -886,6 +886,7 @@ fun MediaPagesGrid(
         onMove = { id -> onDrag(pages.itemSnapshotList.mapNotNull { it?.id }, id) },
         onEnd = onDragEnd,
         selectionActive = selection.active,
+        holdToSelectEnabled = holdToSelect,
     )
 
     val gridModifier = modifier
@@ -1258,8 +1259,8 @@ fun MediaPagesGrid(
                             userScrollEnabled = scrollEnabled,
                             modifier = Modifier.fillMaxSize().then(dragModifier),
                             contentPadding = PaddingValues(bottom = bottomContentPadding),
-                            horizontalArrangement = Arrangement.spacedBy(2.dp),
-                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                            horizontalArrangement = Arrangement.spacedBy(gridSpacing.dp),
+                            verticalArrangement = Arrangement.spacedBy(gridSpacing.dp),
                         ) {
                             items(
                                 count = modeGeom.slots.size,
@@ -1313,8 +1314,8 @@ fun MediaPagesGrid(
                             userScrollEnabled = scrollEnabled,
                             modifier = Modifier.fillMaxSize().then(dragModifier),
                             contentPadding = PaddingValues(bottom = bottomContentPadding),
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(gridSpacing.dp),
+                            verticalArrangement = Arrangement.spacedBy(gridSpacing.dp),
                         ) {
                             items(
                                 count = modeGeom.slots.size,
@@ -1368,8 +1369,8 @@ fun MediaPagesGrid(
                             userScrollEnabled = scrollEnabled,
                             modifier = Modifier.fillMaxSize().then(dragModifier),
                             contentPadding = PaddingValues(bottom = bottomContentPadding),
-                            verticalItemSpacing = 6.dp,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalItemSpacing = gridSpacing.dp,
+                            horizontalArrangement = Arrangement.spacedBy(gridSpacing.dp),
                         ) {
                             items(
                                 count = modeGeom.slots.size,
@@ -1438,7 +1439,7 @@ fun MediaPagesGrid(
                             userScrollEnabled = scrollEnabled,
                             modifier = Modifier.fillMaxSize().then(dragModifier),
                             contentPadding = PaddingValues(bottom = bottomContentPadding),
-                            verticalArrangement = Arrangement.spacedBy(GridZoomMotion.COMFORTABLE_GUTTER_DP.dp),
+                            verticalArrangement = Arrangement.spacedBy(gridSpacing.dp),
                         ) {
                             items(
                                 count = modeGeom.slots.size,

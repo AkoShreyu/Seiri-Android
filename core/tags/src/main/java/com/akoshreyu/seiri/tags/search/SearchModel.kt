@@ -115,6 +115,11 @@ sealed interface SearchChip {
         override val polarity: ChipPolarity = ChipPolarity.Include,
     ) : SearchChip
 
+    data class Favorite(
+        val favorite: Boolean,
+        override val polarity: ChipPolarity = ChipPolarity.Include,
+    ) : SearchChip
+
     data class Invalid(
         val text: String,
         val reason: String,
@@ -126,6 +131,9 @@ sealed interface SearchChip {
 /** What a tag-status chip actually requires after `-`. */
 fun SearchChip.TagStatus.effectiveTagged(): Boolean = if (polarity == ChipPolarity.Exclude) !tagged else tagged
 
+/** What a favorite chip actually requires after `-`. */
+fun SearchChip.Favorite.effectiveFavorite(): Boolean = if (polarity == ChipPolarity.Exclude) !favorite else favorite
+
 fun SearchChip.withPolarity(polarity: ChipPolarity): SearchChip? = when (this) {
     is SearchChip.Tag -> copy(polarity = polarity)
     is SearchChip.Rating -> if (polarity == ChipPolarity.AnyOf) null else copy(polarity = polarity)
@@ -134,6 +142,7 @@ fun SearchChip.withPolarity(polarity: ChipPolarity): SearchChip? = when (this) {
     is SearchChip.Format -> if (polarity == ChipPolarity.AnyOf) null else copy(polarity = polarity)
     is SearchChip.Folder -> if (polarity == ChipPolarity.AnyOf) null else copy(polarity = polarity)
     is SearchChip.TagStatus -> if (polarity == ChipPolarity.AnyOf) null else copy(polarity = polarity)
+    is SearchChip.Favorite -> if (polarity == ChipPolarity.AnyOf) null else copy(polarity = polarity)
     is SearchChip.Size, is SearchChip.Modified, is SearchChip.Taken, is SearchChip.TagCount -> null
     is SearchChip.Invalid -> null
 }
@@ -147,6 +156,7 @@ object SearchReasons {
     const val ANY_OF_TAGS_ONLY = "any-of applies to tags only"
     const val EXPECTED_TYPE = "expected image or video"
     const val EXPECTED_STATUS = "expected tagged or untagged"
+    const val EXPECTED_FAVORITE = "expected fav"
     const val BAD_SIZE = "bad size"
     const val BAD_DATE = "bad date"
     const val BAD_TAG_COUNT = "bad tag count"
@@ -156,6 +166,7 @@ object SearchReasons {
     const val TAG_BOTH = "tag is both included and excluded"
     const val FILTER_BOTH = "filter is both included and excluded"
     const val STATUS_BOTH = "tag status contradicts itself"
+    const val FAVORITE_BOTH = "favorite status contradicts itself"
     const val SIZE_OVERLAP = "size ranges do not overlap"
     const val MODIFIED_OVERLAP = "modified ranges do not overlap"
     const val TAKEN_OVERLAP = "taken ranges do not overlap"
@@ -172,15 +183,20 @@ enum class SearchSort {
     NameDesc,
     Size,
     SizeAsc,
+    Dimensions,
+    DimensionsAsc,
     TagCount,
+    TagCountAsc,
     Rating,
+    RatingAsc,
+    Random,
     ;
 
     val key: String get() = keyOf(this)
 
     /** Tag count and rating are not on the MediaStore album query. */
     val usesRoomIndex: Boolean
-        get() = this == TagCount || this == Rating
+        get() = this == TagCount || this == TagCountAsc || this == Rating || this == RatingAsc
 
     companion object {
         fun fromKey(key: String): SearchSort =
@@ -193,10 +209,23 @@ enum class SearchSort {
             NameDesc -> "name_desc"
             Size -> "size"
             SizeAsc -> "size_asc"
+            Dimensions -> "dimensions"
+            DimensionsAsc -> "dimensions_asc"
             TagCount -> "tag_count"
+            TagCountAsc -> "tag_count_asc"
             Rating -> "rating"
+            RatingAsc -> "rating_asc"
+            Random -> "random"
         }
     }
+}
+
+/** Deterministic 64-bit mixing hash (matches Seiri Windows `splitmix64`) for stable random paging. */
+fun splitMix64(x: Long): Long {
+    var z = x + -7046029254386353131L // 0x9E3779B97F4A7C15
+    z = (z xor (z ushr 30)) * -4658895280553007687L // 0xBF58476D1CE4E5B9
+    z = (z xor (z ushr 27)) * -7723592293110705685L // 0x94D049BB133111EB
+    return z xor (z ushr 31)
 }
 
 /**

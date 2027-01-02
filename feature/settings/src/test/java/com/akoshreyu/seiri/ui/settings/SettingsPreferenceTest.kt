@@ -36,23 +36,34 @@ class SettingsPreferenceTest {
     }
 
     @Test
-    fun shortcutVisibilityAndTrashConfirmRoundTrip() = runBlocking {
+    fun holdToSelectAlbumSortAndTrashConfirmRoundTrip() = runBlocking {
         val file = Files.createTempDirectory("seiri-prefs").resolve("seiri.preferences_pb").toFile()
         val store = PreferenceDataStoreFactory.create(scope = CoroutineScope(Dispatchers.Unconfined)) { file }
         val preferences = UserPreferences(store)
         assertFalse(preferences.confirmTrash.first())
-        assertEquals(emptySet<String>(), preferences.hiddenShortcuts.first())
+        assertTrue(preferences.holdToSelect.first())
+        assertEquals(com.akoshreyu.seiri.data.AlbumSort.LastEdited, preferences.albumSort.first())
+        assertEquals(emptyList<String>(), preferences.albumManualOrder.first())
 
         preferences.setConfirmTrash(true)
+        preferences.setHoldToSelect(false)
+        preferences.setAlbumSort(com.akoshreyu.seiri.data.AlbumSort.Manual)
+        preferences.setAlbumManualOrder(listOf("/storage/emulated/0/B", "/storage/emulated/0/A"))
         assertTrue(preferences.confirmTrash.first())
-        preferences.setShortcutHidden(AlbumSources.FAVORITES, true)
-        preferences.setShortcutHidden(AlbumSources.TRASH, true)
-        assertEquals(setOf(AlbumSources.FAVORITES, AlbumSources.TRASH), preferences.hiddenShortcuts.first())
+        assertFalse(preferences.holdToSelect.first())
+        assertEquals(com.akoshreyu.seiri.data.AlbumSort.Manual, preferences.albumSort.first())
+        assertEquals(
+            listOf("/storage/emulated/0/B", "/storage/emulated/0/A"),
+            preferences.albumManualOrder.first(),
+        )
 
         preferences.setConfirmTrash(false)
-        preferences.setShortcutHidden(AlbumSources.FAVORITES, false)
-        preferences.setShortcutHidden(AlbumSources.TRASH, false)
+        preferences.setHoldToSelect(true)
+        preferences.setAlbumSort(com.akoshreyu.seiri.data.AlbumSort.LastEdited)
+        preferences.setAlbumManualOrder(emptyList())
         assertFalse(preferences.confirmTrash.first())
-        assertEquals(emptySet<String>(), preferences.hiddenShortcuts.first())
+        assertTrue(preferences.holdToSelect.first())
+        assertEquals(com.akoshreyu.seiri.data.AlbumSort.LastEdited, preferences.albumSort.first())
+        assertEquals(emptyList<String>(), preferences.albumManualOrder.first())
     }
 }
