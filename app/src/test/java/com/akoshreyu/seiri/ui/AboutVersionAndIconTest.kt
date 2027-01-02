@@ -46,18 +46,22 @@ class AboutVersionAndIconTest {
             context.packageName,
             PackageManager.PackageInfoFlags.of(0),
         )
-        assertEquals("0.6.2", info.versionName)
-        assertEquals(602L, info.longVersionCode)
+        val liveVersion = info.versionName ?: error("versionName missing")
+        val parts = liveVersion.substringBefore('-').split('.')
+        assertEquals("SemVer expected: $liveVersion", 3, parts.size)
+        val expectedCode = parts[0].toLong() * 10000L + parts[1].toLong() * 100L + parts[2].toLong()
+        assertEquals(expectedCode, info.longVersionCode)
 
+        val nextVersion = "${parts[0]}.${parts[1]}.${parts[2].toInt() + 1}"
         val sampleUpdate = AvailableUpdate(
-            tagName = "v0.6.3",
-            versionName = "0.6.3",
+            tagName = "v$nextVersion",
+            versionName = nextVersion,
             releaseNotes = "Updater release notes",
             isPrerelease = false,
-            apkName = "Seiri-0.6.3.apk",
-            apkUrl = "https://github.com/AkoShreyu/Seiri-Android/releases/download/v0.6.3/Seiri-0.6.3.apk",
+            apkName = "Seiri-$nextVersion.apk",
+            apkUrl = "https://github.com/AkoShreyu/Seiri-Android/releases/download/v$nextVersion/Seiri-$nextVersion.apk",
             apkSizeBytes = 6_500_000L,
-            sha256Url = "https://github.com/AkoShreyu/Seiri-Android/releases/download/v0.6.3/Seiri-0.6.3.apk.sha256",
+            sha256Url = "https://github.com/AkoShreyu/Seiri-Android/releases/download/v$nextVersion/Seiri-$nextVersion.apk.sha256",
         )
         var state: UpdateUiState by mutableStateOf(UpdateUiState.UpToDate)
 
@@ -66,26 +70,26 @@ class AboutVersionAndIconTest {
                 AboutSettingsContent(
                     onBack = {},
                     updateState = state,
-                    justUpdatedTo = "0.6.2",
+                    justUpdatedTo = liveVersion,
                 )
             }
         }
         rule.waitForIdle()
-        rule.onNodeWithText("v0.6.2").assertIsDisplayed()
-        rule.onNodeWithText("Updated to 0.6.2").performScrollTo().assertIsDisplayed()
+        rule.onNodeWithText("v$liveVersion").assertIsDisplayed()
+        rule.onNodeWithText("Updated to $liveVersion").performScrollTo().assertIsDisplayed()
         rule.onNodeWithText("You're up to date").performScrollTo().assertIsDisplayed()
 
         state = UpdateUiState.Available(sampleUpdate)
         rule.waitForIdle()
-        rule.onNodeWithText("v0.6.3 available").performScrollTo().assertIsDisplayed()
+        rule.onNodeWithText("v$nextVersion available").performScrollTo().assertIsDisplayed()
         rule.onNodeWithText("Download").performScrollTo().assertIsDisplayed()
 
         state = UpdateUiState.Downloading(sampleUpdate, downloadedBytes = 3_250_000L, totalBytes = 6_500_000L)
         rule.waitForIdle()
-        rule.onNodeWithText("Downloading v0.6.3").performScrollTo().assertIsDisplayed()
+        rule.onNodeWithText("Downloading v$nextVersion").performScrollTo().assertIsDisplayed()
         rule.onNodeWithText("Cancel").performScrollTo().assertIsDisplayed()
 
-        state = UpdateUiState.ReadyToInstall(sampleUpdate, apkPath = "/tmp/Seiri-0.6.3.apk")
+        state = UpdateUiState.ReadyToInstall(sampleUpdate, apkPath = "/tmp/Seiri-$nextVersion.apk")
         rule.waitForIdle()
         rule.onNodeWithText("Install").performScrollTo().assertIsDisplayed()
 
