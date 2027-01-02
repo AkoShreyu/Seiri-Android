@@ -6,6 +6,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.6.5] - 2027-01-02
+### Changes
+- **Top-bar album header:** Moved the album name and size/item count summary directly onto the top bar beside the back button, using `enterAlways` scrolling so it collapses completely when scrolling down and reappears immediately when scrolling up slightly.
+- **Grid corner rounding:** Masonry and River layouts (plus drag previews and zoom morph transitions) now use sharp `0dp` corners when **Grid spacing** is below the `3dp` default, and rounded `12dp` corners at `3dp` and above.
+- **Zoom level setting:** Added a persistent **Zoom level** selector (`Compact (5 col)`, `Normal (3 col)`, `Zoomed in`) in **Settings > Photos Tab** for changing grid zoom without pinch gestures.
+- **Tag on PC job thumbnails:** Recent jobs in **Tag on PC** now show a thumbnail collage (up to 4 items) per job, plus thumbnails beside expanded failed/skipped items.
+- **Updater auto-relaunch & Markdown notes:** After an in-app update completes, Seiri now attempts to relaunch automatically on `MY_PACKAGE_REPLACED` (with a high-priority notification fallback for Android 15+ background launch restrictions). Release notes now render in Markdown with a **Show more** / **Show less** toggle.
+- **Hidden album shortcuts:** Hidden albums now stay visible in Collections shortcuts and can be opened directly from a shortcut (while still staying excluded from **All** and **Favorites**). The hidden (`VisibilityOff`) icon is shown only inside **Edit shortcuts**.
+- **UI revamps:** Revamped **Edit shortcuts** (card-grouped sections, drag-and-drop reordering, tag search), **Album order** (top dropdown selector instead of chips + drag-and-drop reordering with album cover thumbnails), and **Hidden folders** (card-grouped layout, tap to open folder, trailing tonal **Unhide** button, single Add FAB, relative paths, and refreshed empty state).
+
+### Fixes
+- **QR scanner on Play Services devices:** Added missing ML Kit `barcode_ui` manifest metadata and ProGuard keep rules, unwrapped the hosting `Activity` reliably, kept consistent scanner options, surfaced actual Google Play Services / `ApiException` status codes in errors and logs, auto-launched scanning after on-demand module install, fell back to direct `startScan()` when availability probing fails, and stopped latching `Unavailable` across taps.
+- **Zoom sync across tabs:** Fixed `rememberGridZoomLevel` so changing the zoom level in Settings immediately updates the Photos tab when returning to it.
+- **Unindexed hidden folder loading:** Opening a hidden folder directly via shortcut falls back cleanly to MediaStore sort when not present in the Room index.
+
 ## [0.6.4] - 2027-01-02
 - Fixed `AboutVersionAndIconTest` to verify against the live package version/code dynamically instead of hardcoded `0.6.2`.
 - Updated `GalleryScreenshotTest` baselines for the compact 2-line album header and Collections `"Order"` header (without `"Pinned"` / `"Edit"`).
