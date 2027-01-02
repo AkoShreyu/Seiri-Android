@@ -53,8 +53,16 @@ class UpdateInstaller(private val context: Context) {
                 callbackIntent,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE,
             )
+            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putBoolean(KEY_PENDING_AUTO_RELAUNCH, true)
+                .commit()
             session.commit(pendingIntent.intentSender)
         } catch (t: Throwable) {
+            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putBoolean(KEY_PENDING_AUTO_RELAUNCH, false)
+                .apply()
             runCatching { session.abandon() }
             throw t
         } finally {
@@ -64,5 +72,7 @@ class UpdateInstaller(private val context: Context) {
 
     companion object {
         private const val INSTALL_REQUEST_CODE = 7401
+        const val PREFS_NAME = "seiri_update_prefs"
+        const val KEY_PENDING_AUTO_RELAUNCH = "pending_auto_relaunch"
     }
 }

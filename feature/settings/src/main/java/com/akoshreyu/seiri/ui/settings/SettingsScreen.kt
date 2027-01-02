@@ -65,7 +65,10 @@ class SettingsViewModel(private val preferences: UserPreferences) : ViewModel() 
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), true)
 
     val gridSpacingDp: StateFlow<Int> = preferences.gridSpacingDp
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 3)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), UserPreferences.GRID_SPACING_DEFAULT_DP)
+
+    val gridCellDp: StateFlow<Int> = preferences.gridCellDp
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), UserPreferences.GRID_CELL_DEFAULT_DP)
 
     val deviceAlbumsColumns: StateFlow<Int> = preferences.deviceAlbumsColumns
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 2)
@@ -159,6 +162,10 @@ class SettingsViewModel(private val preferences: UserPreferences) : ViewModel() 
 
     fun setGridSpacingDp(dp: Int) {
         viewModelScope.launch { preferences.setGridSpacingDp(dp) }
+    }
+
+    fun setGridCellDp(dp: Int) {
+        viewModelScope.launch { preferences.setGridCellDp(dp) }
     }
 
     fun setDeviceAlbumsColumns(columns: Int) {

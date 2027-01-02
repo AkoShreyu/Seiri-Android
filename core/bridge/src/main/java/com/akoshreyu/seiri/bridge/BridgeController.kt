@@ -166,6 +166,9 @@ class BridgeController(
     fun observeJobItems(localJobId: String): Flow<List<BridgeJobItemEntity>> =
         dao.observeItemsForJob(localJobId)
 
+    fun observeJobPreviewItems(localJobId: String, limit: Int = 4): Flow<List<BridgeJobItemEntity>> =
+        dao.observePreviewItems(localJobId, limit)
+
     suspend fun setEnabled(enabled: Boolean) {
         preferences.setBridgeEnabled(enabled)
     }

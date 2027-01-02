@@ -184,6 +184,7 @@ fun MediaPagesGrid(
     var viewportWidth by remember { mutableFloatStateOf(widthPx.toFloat()) }
     var viewportHeight by remember { mutableFloatStateOf(heightPx.toFloat()) }
     val gapPx = with(density) { gridSpacing.dp.toPx() }
+    val zoomedCornerDp = if (gridSpacing < UserPreferences.GRID_SPACING_DEFAULT_DP) 0f else 12f
     val zone = remember { java.time.ZoneId.systemDefault() }
     val today = remember(zone) { java.time.LocalDate.now(zone) }
     val headerPx = with(density) { GridHeaderMotion.HEIGHT_DP.dp.toPx() }
@@ -990,7 +991,7 @@ fun MediaPagesGrid(
                                         grabMediaIdx = chosenIndex
                                         grabItemObj = chosenItem
                                         grabRootRectObj = rootRect
-                                        grabCorner = if (currentSourceMode == GalleryLayoutMode.MASONRY_GRID) 12f else 0f
+                                        grabCorner = if (currentSourceMode == GalleryLayoutMode.MASONRY_GRID || currentSourceMode == GalleryLayoutMode.RIVER_GRID) zoomedCornerDp else 0f
                                         grabbedItem = chosenItem
                                         grabbedLocalRect = localRect
                                         grabbedCornerDp = grabCorner
@@ -1409,7 +1410,7 @@ fun MediaPagesGrid(
                                             Modifier
                                                 .fillMaxWidth()
                                                 .aspectRatio(aspect)
-                                                .clip(RoundedCornerShape(12.dp)),
+                                                .clip(RoundedCornerShape(zoomedCornerDp.dp)),
                                         ) {
                                             val item = pages[slot.mediaIndex]
                                             PagingCell(
@@ -1423,7 +1424,7 @@ fun MediaPagesGrid(
                                                 square = false,
                                                 showUntagged = showUntagged,
                                                 showCountBadges = showCountBadges,
-                                                originCornerDp = 12f,
+                                                originCornerDp = zoomedCornerDp,
                                                 hidden = isGrabOpening && item != null && item.id == grabbedItem?.id,
                                             )
                                         }
@@ -1473,7 +1474,8 @@ fun MediaPagesGrid(
                                                     .size(
                                                         with(density) { rect.width.toDp() },
                                                         with(density) { rect.height.toDp() },
-                                                    ),
+                                                    )
+                                                    .clip(RoundedCornerShape(zoomedCornerDp.dp)),
                                             ) {
                                                 val item = pages[media]
                                                 PagingCell(
@@ -1487,7 +1489,7 @@ fun MediaPagesGrid(
                                                     square = false,
                                                     showUntagged = showUntagged,
                                                     showCountBadges = showCountBadges,
-                                                    originCornerDp = 0f,
+                                                    originCornerDp = zoomedCornerDp,
                                                     hidden = isGrabOpening && item != null && item.id == grabbedItem?.id,
                                                 )
                                             }
@@ -1517,8 +1519,8 @@ fun MediaPagesGrid(
                 viewportHeightPx = viewportHeight,
                 count = currentItemCount,
                 spans = currentSpansFor(morphSourceMode),
-                sourceCornerDp = if (morphSourceMode == GalleryLayoutMode.MASONRY_GRID) 12f else 0f,
-                destCornerDp = if (morphDestMode == GalleryLayoutMode.MASONRY_GRID) 12f else 0f,
+                sourceCornerDp = if (morphSourceMode == GalleryLayoutMode.MASONRY_GRID || morphSourceMode == GalleryLayoutMode.RIVER_GRID) zoomedCornerDp else 0f,
+                destCornerDp = if (morphDestMode == GalleryLayoutMode.MASONRY_GRID || morphDestMode == GalleryLayoutMode.RIVER_GRID) zoomedCornerDp else 0f,
                 headerPx = headerPx,
                 headerContent = { secIndex ->
                     val morphSpans = currentSpansFor(morphSourceMode)

@@ -80,6 +80,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
@@ -869,14 +870,12 @@ private fun AlbumBrowseContent(
     }
     val countLabel = pluralStringResource(UiR.plurals.item_count, header.fileCount.coerceAtLeast(pages.itemCount), header.fileCount.coerceAtLeast(pages.itemCount))
     val summary = stringResource(R.string.album_summary, FileSize.format(header.totalSizeBytes), countLabel)
-    var scrollOffset by remember { mutableFloatStateOf(0f) }
-    var headerHeightPx by remember { mutableFloatStateOf(0f) }
-    val density = LocalDensity.current
-    val collapseDistancePx = if (headerHeightPx > 0f) headerHeightPx else with(density) { 72.dp.toPx() }
-    val collapseFraction = (scrollOffset / collapseDistancePx).coerceIn(0f, 1f)
+    val scrollBehavior = TopAppBarDefaults.enterAlwaysScrollBehavior()
 
     Scaffold(
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier
+            .fillMaxSize()
+            .then(if (!selection.active) Modifier.nestedScroll(scrollBehavior.nestedScrollConnection) else Modifier),
         topBar = {
             if (selection.active) {
                 SelectionBar(
@@ -896,14 +895,12 @@ private fun AlbumBrowseContent(
                     onTagOnPc = onTagOnPc,
                 )
             } else {
-                val titleAlpha = if (showBack) ((collapseFraction - 0.35f) / 0.65f).coerceIn(0f, 1f) else 1f
-                val titleTranslationY = if (showBack) (1f - collapseFraction) * with(density) { 16.dp.toPx() } else 0f
                 var albumOverflowOpen by remember { mutableStateOf(false) }
                 LibraryTopBar(
                     title = if (!showBack) stringResource(UiR.string.app_display_name) else header.title.text(),
+                    subtitle = if (showBack && (header.totalSizeBytes > 0L || header.fileCount > 0 || pages.itemCount > 0)) summary else null,
                     onBack = if (showBack) onBack else null,
-                    titleAlpha = titleAlpha,
-                    titleTranslationY = titleTranslationY,
+                    scrollBehavior = scrollBehavior,
                 ) {
                     SortGroupMenu(currentSort, currentGrouping, onSort, onGrouping)
                     if (!showBack) {
@@ -980,31 +977,6 @@ private fun AlbumBrowseContent(
                 .fillMaxSize()
                 .padding(innerPadding),
         ) {
-            if (!selection.active && showBack) {
-                val headerAlpha = (1f - collapseFraction * 1.5f).coerceIn(0f, 1f)
-                val headerOffset = -scrollOffset.coerceAtMost(collapseDistancePx)
-                val currentHeaderHeight = with(density) { (collapseDistancePx - scrollOffset.coerceAtMost(collapseDistancePx)).toDp() }
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(currentHeaderHeight)
-                        .graphicsLayer {
-                            translationY = headerOffset
-                            alpha = headerAlpha
-                            clip = true
-                        },
-                ) {
-                    CompactAlbumHeader(
-                        title = header.title.text(),
-                        summary = summary,
-                        modifier = Modifier.onSizeChanged { size ->
-                            if (size.height > 0 && (headerHeightPx == 0f || scrollOffset == 0f)) {
-                                headerHeightPx = size.height.toFloat()
-                            }
-                        },
-                    )
-                }
-            }
             if (!selection.active && inTrash && header.fileCount.coerceAtLeast(pages.itemCount) > 0) {
                 Row(
                     modifier = Modifier
@@ -1065,7 +1037,6 @@ private fun AlbumBrowseContent(
                 zoomedInLayout = zoomedInLayout,
                 grouping = currentGrouping,
                 onGrouping = onGrouping,
-                onScrollOffsetChange = { scrollOffset = it },
                 modifier = Modifier.fillMaxWidth().weight(1f),
             )
         }
@@ -1120,16 +1091,25 @@ fun AlbumContent(
 
     val countLabel = pluralStringResource(UiR.plurals.item_count, state.items.size, state.items.size)
     val summary = stringResource(R.string.album_summary, FileSize.format(state.totalSizeBytes), countLabel)
-    Scaffold(modifier = modifier.fillMaxSize()) { innerPadding ->
+    Scaffold(
+        modifier = modifier.fillMaxSize(),
+        topBar = {
+            LibraryTopBar(
+                title = state.title.text(),
+                subtitle = summary,
+                onBack = onBack,
+            ) {
+                IconButton(onClick = onSearch) {
+                    Icon(Icons.Filled.Search, contentDescription = stringResource(UiR.string.search))
+                }
+            }
+        },
+    ) { innerPadding ->
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding),
         ) {
-            CompactAlbumHeader(
-                title = state.title.text(),
-                summary = summary,
-            )
             val dayColumns = rememberSquareColumns(GridZoomLevel.Day)
             LazyVerticalGrid(
                 columns = GridCells.Fixed((columns ?: dayColumns).coerceAtLeast(1)),
@@ -1178,45 +1158,48 @@ fun AlbumContent(
     }
 }
 
-/** Album and search action bar: 64 dp, 20 sp title, 3 dp elevation. */
+/** Album and search action bar: 64 dp, title + optional compact subtitle, collapses cleanly on scroll. */
 @Composable
 private fun LibraryTopBar(
     title: String,
     onBack: (() -> Unit)?,
-    titleAlpha: Float = 1f,
-    titleTranslationY: Float = 0f,
+    subtitle: String? = null,
+    scrollBehavior: androidx.compose.material3.TopAppBarScrollBehavior? = null,
     actions: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit,
 ) {
     TopAppBar(
         expandedHeight = 64.dp,
+        scrollBehavior = scrollBehavior,
         colors = TopAppBarDefaults.topAppBarColors(
             containerColor = MaterialTheme.colorScheme.surface,
+            scrolledContainerColor = MaterialTheme.colorScheme.surface,
         ),
         title = {
             if (title.isNotEmpty()) {
                 val isBrand = onBack == null && title == stringResource(UiR.string.app_display_name)
                 if (isBrand) {
-                    SeiriBrandHeader(
-                        title = title,
-                        modifier = Modifier.graphicsLayer {
-                            alpha = titleAlpha
-                            translationY = titleTranslationY
-                        },
-                    )
+                    SeiriBrandHeader(title = title)
                 } else {
-                    Text(
-                        text = title,
-                        fontFamily = if (onBack != null) Lora else null,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 20.sp,
-                        lineHeight = 28.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.graphicsLayer {
-                            alpha = titleAlpha
-                            translationY = titleTranslationY
-                        },
-                    )
+                    Column {
+                        Text(
+                            text = title,
+                            fontFamily = if (onBack != null) Lora else null,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 18.sp,
+                            lineHeight = 22.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        if (!subtitle.isNullOrEmpty()) {
+                            Text(
+                                text = subtitle,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
                 }
             }
         },
@@ -1229,35 +1212,4 @@ private fun LibraryTopBar(
         },
         actions = actions,
     )
-}
-
-@Composable
-private fun CompactAlbumHeader(
-    title: String,
-    summary: String,
-    modifier: Modifier = Modifier,
-) {
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(horizontal = 20.dp, vertical = 4.dp),
-    ) {
-        Text(
-            text = title,
-            fontFamily = Lora,
-            fontWeight = FontWeight.Bold,
-            fontSize = 20.sp,
-            lineHeight = 24.sp,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-        Text(
-            text = summary,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(top = 2.dp),
-        )
-    }
 }

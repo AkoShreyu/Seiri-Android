@@ -70,8 +70,12 @@ internal sealed interface PinnedEntry {
         override val id: String get() = HomePins.SCREENSHOTS
     }
 
-    data class Folder(val album: Album) : PinnedEntry {
-        override val id: String get() = HomePins.encode(HomePin.Folder(album.path))
+    data class Folder(
+        val path: String,
+        val name: String,
+        val album: Album? = null,
+    ) : PinnedEntry {
+        override val id: String get() = HomePins.encode(HomePin.Folder(path))
     }
 
     data class TagPin(val category: String, val name: String) : PinnedEntry {
@@ -112,7 +116,7 @@ internal data class CollectionsLayout(
  */
 internal fun collectionsLayout(state: AlbumsHomeUiState): CollectionsLayout {
     val pins = state.homePins ?: HomePins.resolve(null, state.pinnedPaths.toList())
-    val pinned = pinnedRow(pins, state.albums, state.shortcuts)
+    val pinned = pinnedRow(pins, state.albums, state.shortcuts, state.hiddenFolders)
     val screenshotsPath = pinned.filterIsInstance<PinnedEntry.ScreenshotsAlbum>().firstOrNull()?.album?.path
     val unordered = if (screenshotsPath == null) state.albums else state.albums.filter { it.path != screenshotsPath }
     val device = unordered.orderedBy(state.albumSort, state.albumManualOrder)
@@ -141,6 +145,7 @@ internal fun pinEditorRows(
     pins: List<HomePin>,
     albums: List<Album>,
     tagCandidates: List<HomePin.Tag>,
+    hiddenFolders: Set<String> = emptySet(),
 ): PinEditorRows {
     val pinnedSet = pins.toSet()
     val shortcuts = listOf(
@@ -152,7 +157,12 @@ internal fun pinEditorRows(
         HomePin.Untagged,
         HomePin.HiddenFolders,
     ).filter { it !in pinnedSet }
-    val albumPins = albums.map { HomePin.Folder(it.path) }.filter { it !in pinnedSet }
+    val allFolderPaths = (albums.map { it.path } + hiddenFolders).distinct()
+    val nameByPath = albums.associate { it.path to it.name }
+    val albumPins = allFolderPaths
+        .sortedBy { (nameByPath[it] ?: it.substringAfterLast('/')).lowercase() }
+        .map { HomePin.Folder(it) }
+        .filter { it !in pinnedSet }
     val tags = tagCandidates.filter { it !in pinnedSet }.distinct().take(PinTagCandidateLimit)
     return PinEditorRows(pins, shortcuts, albumPins, tags)
 }
@@ -161,6 +171,7 @@ internal fun pinnedRow(
     pins: List<HomePin>,
     albums: List<Album>,
     shortcuts: List<ShortcutUi>,
+    hiddenFolders: Set<String> = emptySet(),
 ): List<PinnedEntry> = pins.mapNotNull { pin ->
     when (pin) {
         HomePin.Favorites -> shortcuts.find { it.key == AlbumSources.FAVORITES }?.let { PinnedEntry.Library(it) }
@@ -170,7 +181,18 @@ internal fun pinnedRow(
         HomePin.Videos -> PinnedEntry.Videos
         HomePin.Untagged -> PinnedEntry.Untagged
         HomePin.HiddenFolders -> PinnedEntry.HiddenFolders
-        is HomePin.Folder -> albums.find { it.path == pin.path }?.let { PinnedEntry.Folder(it) }
+        is HomePin.Folder -> {
+            val found = albums.find { it.path == pin.path }
+            when {
+                found != null -> PinnedEntry.Folder(found.path, found.name, found)
+                pin.path in hiddenFolders -> PinnedEntry.Folder(
+                    path = pin.path,
+                    name = pin.path.substringAfterLast('/').ifEmpty { pin.path },
+                    album = null,
+                )
+                else -> null
+            }
+        }
         is HomePin.Tag -> PinnedEntry.TagPin(pin.category, pin.name)
     }
 }
@@ -192,7 +214,7 @@ internal fun PinnedEntry.toHomePin(): HomePin? = when (this) {
         else -> null
     }
     is PinnedEntry.ScreenshotsAlbum -> HomePin.Screenshots
-    is PinnedEntry.Folder -> HomePin.Folder(album.path)
+    is PinnedEntry.Folder -> HomePin.Folder(path)
     is PinnedEntry.TagPin -> HomePin.Tag(category, name)
     PinnedEntry.All -> HomePin.All
     PinnedEntry.Videos -> HomePin.Videos

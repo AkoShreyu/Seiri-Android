@@ -82,7 +82,7 @@ class UserPreferences private constructor(
     }
 
     val gridSpacingDp: Flow<Int> by lazy {
-        dataStore.data.map { it[GRID_SPACING_DP] ?: 3 }.distinctUntilChanged()
+        dataStore.data.map { it[GRID_SPACING_DP] ?: GRID_SPACING_DEFAULT_DP }.distinctUntilChanged()
     }
 
     val deviceAlbumsColumns: Flow<Int> by lazy {
@@ -426,7 +426,7 @@ class UserPreferences private constructor(
 
     suspend fun setGridSpacingDp(dp: Int) {
         dataStore.edit { prefs ->
-            if (dp == 3) prefs.remove(GRID_SPACING_DP) else prefs[GRID_SPACING_DP] = dp
+            if (dp == GRID_SPACING_DEFAULT_DP) prefs.remove(GRID_SPACING_DP) else prefs[GRID_SPACING_DP] = dp
         }
     }
 
@@ -754,11 +754,6 @@ class UserPreferences private constructor(
             val hidden = prefs[HIDDEN_KEY].orEmpty().toMutableSet()
             hidden += folder
             prefs[HIDDEN_KEY] = hidden
-            val pinned = decodePinned(prefs[PINNED_KEY]).filter { it != folder }
-            writePinned(prefs, pinned)
-            if (HOME_PINS in prefs) {
-                writeHomePins(prefs, HomePins.withoutFolder(readHomePins(prefs), folder))
-            }
         }
     }
 
@@ -832,6 +827,7 @@ class UserPreferences private constructor(
     }
 
     companion object {
+        const val GRID_SPACING_DEFAULT_DP = 3
         const val GRID_CELL_DEFAULT_DP = 100
         const val GRID_CELL_MIN_DP = 72
         const val GRID_CELL_MAX_DP = 220

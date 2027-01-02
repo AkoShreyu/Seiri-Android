@@ -52,6 +52,17 @@ class AlbumQueriesTest {
     }
 
     @Test
+    fun explicitHiddenFolderBypassesVisibilityFilterWhileAllAndFavoritesStillExcludeIt() {
+        val hidden = "/storage/emulated/0/Pictures/Secret"
+        val folder = AlbumQueries.pageSelection(AlbumSources.folder(hidden), listOf(hidden), "1", "3")!!
+        val all = AlbumQueries.pageSelection(AlbumSources.ALL, listOf(hidden), "1", "3")!!
+        val favs = AlbumQueries.pageSelection(AlbumSources.FAVORITES, listOf(hidden), "1", "3")!!
+        assertFalse(folder.args.any { it.contains("Secret") && it == hidden })
+        assertTrue(all.args.contains(hidden))
+        assertTrue(favs.args.contains(hidden))
+    }
+
+    @Test
     fun likePrefixEscapesUnderscore() {
         assertEquals(
             "/storage/emulated/0/Pictures/Twit\\_x/%",

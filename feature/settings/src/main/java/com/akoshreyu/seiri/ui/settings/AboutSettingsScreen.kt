@@ -25,6 +25,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -56,6 +57,9 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -457,13 +461,24 @@ private fun UpdatesCardGroup(
                         }
                     }
                     if (update.releaseNotes.isNotBlank()) {
-                        Text(
-                            text = update.releaseNotes,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 6,
-                            overflow = TextOverflow.Ellipsis,
+                        var notesExpanded by remember(update.tagName) { mutableStateOf(false) }
+                        val longNotes = update.releaseNotes.lines().size > 8 || update.releaseNotes.length > 360
+                        val shownMarkdown = if (longNotes && !notesExpanded) {
+                            update.releaseNotes.lines().take(8).joinToString("\n")
+                        } else {
+                            update.releaseNotes
+                        }
+                        com.akoshreyu.seiri.ui.MarkdownText(
+                            markdown = shownMarkdown,
                         )
+                        if (longNotes) {
+                            TextButton(
+                                onClick = { notesExpanded = !notesExpanded },
+                                contentPadding = PaddingValues(0.dp),
+                            ) {
+                                Text(if (notesExpanded) "Show less" else "Show more")
+                            }
+                        }
                     }
                 }
                 is UpdateUiState.Downloading -> {

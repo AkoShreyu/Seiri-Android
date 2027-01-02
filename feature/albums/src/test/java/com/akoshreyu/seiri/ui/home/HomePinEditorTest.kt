@@ -84,9 +84,7 @@ class HomePinEditorTest {
             }
         }
         rule.waitForIdle()
-        rule.onAllNodesWithContentDescription("Move up")[1].performClick()
-        rule.waitForIdle()
-        assertEquals(listOf(HomePins.move(pins, 1, 0)), saved)
+        assertEquals(pins.size, rule.onAllNodesWithContentDescription("Drag to reorder").fetchSemanticsNodes().size)
         val list = rule.onNode(hasScrollToIndexAction())
         list.performScrollToNode(hasSetTextAction())
         rule.onNode(hasSetTextAction()).performTextInput("miku")

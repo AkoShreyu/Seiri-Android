@@ -135,7 +135,17 @@ class AlbumsHomeMappingTest {
         assertEquals(VIDEOS_QUERY, layout.others.first { it.kind == OtherKind.Videos }.key)
         assertEquals(UNTAGGED_QUERY, layout.others.first { it.kind == OtherKind.Untagged }.key)
         assertEquals(HomePin.Screenshots, PinnedEntry.ScreenshotsAlbum(shots).toHomePin())
-        assertEquals(HomePin.Folder(vacation.path), PinnedEntry.Folder(vacation).toHomePin())
+        assertEquals(HomePin.Folder(vacation.path), PinnedEntry.Folder(vacation.path, vacation.name, vacation).toHomePin())
+    }
+
+    @Test
+    fun hiddenFolderRemainsPinnedAndAppearsInEditor() {
+        val secret = "/storage/emulated/0/Pictures/Secret"
+        val pins = listOf(HomePin.Favorites, HomePin.Folder(secret))
+        val row = pinnedRow(pins, albums = emptyList(), shortcuts = emptyList(), hiddenFolders = setOf(secret))
+        assertEquals(listOf(PinnedEntry.Folder(secret, "Secret", null)), row)
+        val editor = pinEditorRows(pins = emptyList(), albums = emptyList(), tagCandidates = emptyList(), hiddenFolders = setOf(secret))
+        assertTrue(HomePin.Folder(secret) in editor.albums)
     }
 
     @Test

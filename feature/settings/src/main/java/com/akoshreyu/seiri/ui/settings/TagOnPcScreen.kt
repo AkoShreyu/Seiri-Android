@@ -12,7 +12,9 @@
 package com.akoshreyu.seiri.ui.settings
 
 import android.text.format.DateUtils
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -20,11 +22,14 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.AlertDialog
@@ -51,10 +56,15 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.akoshreyu.seiri.data.MediaItem
+import com.akoshreyu.seiri.data.MediaUris
+import com.akoshreyu.seiri.ui.MediaThumbnail
 import com.akoshreyu.seiri.ui.SeiriAnimatedCountText
 import com.akoshreyu.seiri.ui.SeiriLinearProgressIndicator
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -382,6 +392,9 @@ fun TagOnPcScreen(
                 }
                 items(items = recentJobs, key = { it.localJobId }) { job ->
                     val expanded = expandedRecentJobId == job.localJobId
+                    val previewItems by remember(job.localJobId) {
+                        bridge.observeJobPreviewItems(job.localJobId, limit = 4)
+                    }.collectAsStateWithLifecycle(emptyList())
                     val recentItems by remember(expanded, job.localJobId) {
                         if (expanded) bridge.observeJobItems(job.localJobId) else kotlinx.coroutines.flow.flowOf(emptyList())
                     }.collectAsStateWithLifecycle(emptyList())
@@ -389,6 +402,7 @@ fun TagOnPcScreen(
                         RecentJobRow(
                             job = job,
                             expanded = expanded,
+                            previewItems = previewItems,
                             items = recentItems,
                             onToggleExpand = {
                                 expandedRecentJobId = if (expanded) null else job.localJobId
@@ -537,6 +551,7 @@ private fun ActiveJobCardContent(
 private fun RecentJobRow(
     job: BridgeJobEntity,
     expanded: Boolean,
+    previewItems: List<BridgeJobItemEntity>,
     items: List<BridgeJobItemEntity>,
     onToggleExpand: () -> Unit,
     onRetryFailed: () -> Unit,
@@ -547,13 +562,14 @@ private fun RecentJobRow(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            JobThumbnailCollage(previewItems)
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = "${job.albumName} · ${job.state}",
@@ -602,15 +618,98 @@ private fun RecentJobRow(
                 )
             } else {
                 bad.take(15).forEach { item ->
-                    Text(
-                        text = "• ${item.displayName}: ${item.errorMessage ?: item.error ?: item.state}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.padding(vertical = 2.dp),
+                    ) {
+                        JobItemThumbnail(
+                            item = item,
+                            modifier = Modifier
+                                .size(32.dp)
+                                .clip(RoundedCornerShape(6.dp)),
+                        )
+                        Text(
+                            text = "${item.displayName}: ${item.errorMessage ?: item.error ?: item.state}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
                 }
             }
         }
     }
+}
+
+@Composable
+private fun JobThumbnailCollage(
+    items: List<BridgeJobItemEntity>,
+    modifier: Modifier = Modifier,
+) {
+    val shown = items.take(4)
+    val shape = RoundedCornerShape(10.dp)
+    Box(
+        modifier = modifier
+            .size(48.dp)
+            .clip(shape)
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+        contentAlignment = Alignment.Center,
+    ) {
+        when (shown.size) {
+            0 -> Icon(
+                imageVector = Icons.Outlined.Image,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(22.dp),
+            )
+            1 -> JobItemThumbnail(shown[0], Modifier.fillMaxSize())
+            else -> Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                Row(Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(1.dp)) {
+                    JobItemThumbnail(shown[0], Modifier.weight(1f).fillMaxSize())
+                    JobItemThumbnail(shown[1], Modifier.weight(1f).fillMaxSize())
+                }
+                if (shown.size > 2) {
+                    Row(Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(1.dp)) {
+                        JobItemThumbnail(shown[2], Modifier.weight(1f).fillMaxSize())
+                        if (shown.size > 3) {
+                            JobItemThumbnail(shown[3], Modifier.weight(1f).fillMaxSize())
+                        } else {
+                            Spacer(Modifier.weight(1f))
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun JobItemThumbnail(
+    item: BridgeJobItemEntity,
+    modifier: Modifier = Modifier,
+) {
+    val mediaItem = remember(item.mediaId, item.mediaPath, item.origModifiedMillis) {
+        MediaItem(
+            id = item.mediaId,
+            path = item.mediaPath,
+            displayName = item.displayName,
+            mimeType = item.mimeType,
+            dateTakenMillis = item.origModifiedMillis,
+            dateModifiedMillis = item.origModifiedMillis,
+            durationMillis = 0L,
+            isFavorite = false,
+            isTrashed = false,
+            contentUri = MediaUris.file(item.mediaId),
+            width = item.width,
+            height = item.height,
+        )
+    }
+    MediaThumbnail(
+        item = mediaItem,
+        contentScale = ContentScale.Crop,
+        modifier = modifier,
+    )
 }
 
 private fun formatJobStatusLabel(job: BridgeJobEntity): String = when (job.waitingFor) {

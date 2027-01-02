@@ -212,19 +212,15 @@ fun SettingsBridgeScreen(
             qrScannerReady = true,
             qrInstalling = qrInstalling,
             onLaunchQrScan = { onScanned, onFailed ->
-                if (qrAvailability == QrAvailability.Unavailable) {
-                    onFailed(QrScannerSupport.UNAVAILABLE_MESSAGE)
-                } else {
-                    QrScannerSupport.installAndScan(
-                        context = context,
-                        onInstalling = { qrInstalling = it },
-                        onScanned = onScanned,
-                        onFailed = { message ->
-                            QrScannerSupport.checkAvailability(context) { qrAvailability = it }
-                            onFailed(message)
-                        },
-                    )
-                }
+                QrScannerSupport.installAndScan(
+                    context = context,
+                    onInstalling = { qrInstalling = it },
+                    onScanned = onScanned,
+                    onFailed = { message ->
+                        QrScannerSupport.checkAvailability(context) { qrAvailability = it }
+                        onFailed(message)
+                    },
+                )
             },
             onDismiss = {
                 pairDialogHost = null

@@ -223,18 +223,20 @@ fun rememberGridZoomLevel(
     val level = rememberSaveable(saver = GridZoomLevelSaver) {
         mutableStateOf(initialCellDp?.let { gridLevelFromCellDp(it) } ?: GridZoomLevel.Day)
     }
-    var initializedFromPrefs by rememberSaveable { mutableStateOf(false) }
+    var lastObservedPref by rememberSaveable { mutableStateOf<Int?>(null) }
     LaunchedEffect(preferences, initialCellDp) {
-        if (!initializedFromPrefs) {
-            val dp = initialCellDp ?: preferences.gridCellDp.first()
+        val dp = initialCellDp ?: preferences.gridCellDp.first()
+        if (lastObservedPref != dp) {
+            lastObservedPref = dp
             level.value = gridLevelFromCellDp(dp)
-            initializedFromPrefs = true
         }
         snapshotFlow { level.value }
             .distinctUntilChanged()
             .drop(1)
             .collect { value ->
-                withContext(NonCancellable) { preferences.setGridCellDp(cellDpForGridLevel(value)) }
+                val targetDp = cellDpForGridLevel(value)
+                lastObservedPref = targetDp
+                withContext(NonCancellable) { preferences.setGridCellDp(targetDp) }
             }
     }
     return level

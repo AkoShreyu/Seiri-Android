@@ -11,10 +11,12 @@
 
 package com.akoshreyu.seiri.ui.hidden
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -22,21 +24,29 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -47,7 +57,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
@@ -61,6 +74,8 @@ import com.akoshreyu.seiri.data.MediaRepository
 import com.akoshreyu.seiri.settings.R
 import com.akoshreyu.seiri.ui.LocalSeiriGraph
 import com.akoshreyu.seiri.ui.R as UiR
+import com.akoshreyu.seiri.ui.settings.SettingsCardGroup
+import com.akoshreyu.seiri.ui.settings.SettingsDivider
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
@@ -70,6 +85,9 @@ import kotlinx.coroutines.flow.stateIn
 data class HiddenFolderUi(val path: String, val name: String)
 
 data class HiddenFoldersUiState(val folders: List<HiddenFolderUi>)
+
+private fun prettyRelativePath(path: String): String =
+    path.removePrefix("/storage/emulated/0/").ifEmpty { path }
 
 class HiddenFoldersViewModel(private val repository: MediaRepository) : ViewModel() {
     val uiState: StateFlow<HiddenFoldersUiState> = repository.hiddenFolders
@@ -82,7 +100,7 @@ class HiddenFoldersViewModel(private val repository: MediaRepository) : ViewMode
                             name = path.substringAfterLast('/').ifEmpty { path },
                         )
                     }
-                    .sortedBy { it.path },
+                    .sortedBy { it.name.lowercase() },
             )
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), HiddenFoldersUiState(emptyList()))
@@ -112,7 +130,10 @@ class HiddenFoldersViewModel(private val repository: MediaRepository) : ViewMode
 }
 
 @Composable
-fun HiddenFoldersScreen(onBack: () -> Unit) {
+fun HiddenFoldersScreen(
+    onBack: () -> Unit,
+    onOpenFolder: (String) -> Unit = {},
+) {
     val graph = LocalSeiriGraph.current
     val viewModel: HiddenFoldersViewModel = viewModel(
         factory = HiddenFoldersViewModel.factory(graph.repository),
@@ -123,6 +144,7 @@ fun HiddenFoldersScreen(onBack: () -> Unit) {
         state = state,
         availableFolders = available,
         onBack = onBack,
+        onOpenFolder = onOpenFolder,
         onUnhide = viewModel::unhide,
         onHide = viewModel::hide,
     )
@@ -135,6 +157,7 @@ fun HiddenFoldersContent(
     onBack: () -> Unit,
     onUnhide: (String) -> Unit,
     onHide: (String) -> Unit = {},
+    onOpenFolder: (String) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     var showAddDialog by remember { mutableStateOf(false) }
@@ -160,46 +183,136 @@ fun HiddenFoldersContent(
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(UiR.string.back))
                     }
                 },
-                actions = {
-                    IconButton(onClick = { showAddDialog = true }) {
-                        Icon(Icons.Filled.Add, contentDescription = stringResource(R.string.action_add_hidden))
-                    }
-                },
             )
         },
         floatingActionButton = {
-            FloatingActionButton(
-                onClick = { showAddDialog = true },
-                containerColor = MaterialTheme.colorScheme.primaryContainer,
-                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-            ) {
-                Icon(Icons.Filled.Add, contentDescription = stringResource(R.string.action_add_hidden))
+            if (state.folders.isNotEmpty()) {
+                ExtendedFloatingActionButton(
+                    onClick = { showAddDialog = true },
+                    icon = { Icon(Icons.Filled.Add, contentDescription = null) },
+                    text = { Text(stringResource(R.string.action_add_hidden)) },
+                )
             }
         },
     ) { innerPadding ->
         if (state.folders.isEmpty()) {
-            Box(
-                modifier = Modifier.fillMaxSize().padding(innerPadding).padding(24.dp),
-                contentAlignment = Alignment.Center,
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+                    .padding(horizontal = 32.dp),
+                verticalArrangement = Arrangement.Center,
+                horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                Text(stringResource(R.string.hidden_empty), style = MaterialTheme.typography.bodyLarge)
+                Surface(
+                    shape = RoundedCornerShape(24.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    modifier = Modifier.size(80.dp),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Outlined.VisibilityOff,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(36.dp),
+                        )
+                    }
+                }
+                Spacer(Modifier.height(20.dp))
+                Text(
+                    text = stringResource(R.string.hidden_empty),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = "Hidden albums stay out of Photos and Collections unless pinned as a shortcut.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                )
+                Spacer(Modifier.height(20.dp))
+                FilledTonalButton(onClick = { showAddDialog = true }) {
+                    Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(stringResource(R.string.action_add_hidden))
+                }
             }
         } else {
-            LazyColumn(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
-                items(state.folders, key = { it.path }) { folder ->
-                    ListItem(
-                        headlineContent = {
-                            Text(folder.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        },
-                        supportingContent = {
-                            Text(folder.path, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        },
-                        trailingContent = {
-                            TextButton(onClick = { onUnhide(folder.path) }) {
-                                Text(stringResource(R.string.action_unhide))
-                            }
-                        },
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding),
+                contentPadding = PaddingValues(top = 8.dp, bottom = 96.dp),
+            ) {
+                item(key = "hidden-hint") {
+                    Text(
+                        text = "Tap a folder to browse it, or unhide to show it in Collections and Photos again.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp),
                     )
+                }
+                item(key = "hidden-card") {
+                    SettingsCardGroup {
+                        state.folders.forEachIndexed { index, folder ->
+                            if (index > 0) SettingsDivider()
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { onOpenFolder(folder.path) }
+                                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(40.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.VisibilityOff,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                }
+                                Column(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .padding(horizontal = 12.dp),
+                                ) {
+                                    Text(
+                                        text = folder.name,
+                                        style = MaterialTheme.typography.bodyLarge,
+                                        fontWeight = FontWeight.Medium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        text = prettyRelativePath(folder.path),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                FilledTonalButton(
+                                    onClick = { onUnhide(folder.path) },
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                ) {
+                                    Icon(
+                                        Icons.Outlined.Visibility,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(stringResource(R.string.action_unhide))
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -228,8 +341,10 @@ private fun AddHiddenFolderDialog(
                 OutlinedTextField(
                     value = query,
                     onValueChange = { query = it },
+                    leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
                     label = { Text(stringResource(R.string.dialog_add_hidden_search)) },
                     singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
                     modifier = Modifier.fillMaxWidth(),
                 )
                 Spacer(Modifier.height(8.dp))
@@ -251,9 +366,17 @@ private fun AddHiddenFolderDialog(
                         items(filtered, key = { it.path }) { folder ->
                             ListItem(
                                 headlineContent = { Text(folder.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                                supportingContent = { Text(folder.path, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                supportingContent = { Text(prettyRelativePath(folder.path), maxLines = 1, overflow = TextOverflow.Ellipsis) },
                                 leadingContent = {
-                                    Icon(Icons.Outlined.Folder, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                    Box(
+                                        modifier = Modifier
+                                            .size(36.dp)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Icon(Icons.Outlined.Folder, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+                                    }
                                 },
                                 modifier = Modifier.clickable { onHide(folder.path) },
                             )

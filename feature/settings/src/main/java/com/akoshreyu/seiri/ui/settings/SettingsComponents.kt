@@ -437,67 +437,15 @@ fun ReorderableSettingItem(
     onTransfer: (() -> Unit)? = null,
     onHide: (() -> Unit)? = null,
 ) {
-    val density = LocalDensity.current
-    val itemHeightPx = with(density) { 52.dp.toPx() }
-    var dragOffsetY by remember { mutableFloatStateOf(0f) }
-    var isDragging by remember { mutableStateOf(false) }
-
-    val currentCanMoveUp by rememberUpdatedState(canMoveUp)
-    val currentCanMoveDown by rememberUpdatedState(canMoveDown)
-    val currentOnMoveUp by rememberUpdatedState(onMoveUp)
-    val currentOnMoveDown by rememberUpdatedState(onMoveDown)
-    val currentOnDragEnd by rememberUpdatedState(onDragEnd)
-
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .zIndex(if (isDragging) 10f else 0f)
-            .graphicsLayer {
-                translationY = dragOffsetY
-                shadowElevation = if (isDragging) 8.dp.toPx() else 0f
-                scaleX = if (isDragging) 1.01f else 1f
-                scaleY = if (isDragging) 1.01f else 1f
-            }
-            .background(if (isDragging) MaterialTheme.colorScheme.surfaceContainerHigh else Color.Transparent)
-            .padding(horizontal = 16.dp, vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
+    com.akoshreyu.seiri.ui.ReorderableListItem(
+        canMoveUp = canMoveUp,
+        canMoveDown = canMoveDown,
+        onMoveUp = onMoveUp,
+        onMoveDown = onMoveDown,
+        onDragEnd = onDragEnd,
+        rowHeight = 52.dp,
+        modifier = modifier,
     ) {
-        Icon(
-            imageVector = Icons.Filled.DragHandle,
-            contentDescription = "Drag to reorder",
-            tint = if (isDragging) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
-            modifier = Modifier
-                .size(28.dp)
-                .padding(2.dp)
-                .pointerInput(Unit) {
-                    detectVerticalDragGestures(
-                        onDragStart = { isDragging = true },
-                        onDragEnd = {
-                            isDragging = false
-                            dragOffsetY = 0f
-                            currentOnDragEnd?.invoke()
-                        },
-                        onDragCancel = {
-                            isDragging = false
-                            dragOffsetY = 0f
-                            currentOnDragEnd?.invoke()
-                        },
-                        onVerticalDrag = { change, dragAmount ->
-                            change.consume()
-                            dragOffsetY += dragAmount
-                            val threshold = itemHeightPx * 0.7f
-                            if (dragOffsetY > threshold && currentCanMoveDown) {
-                                currentOnMoveDown()
-                                dragOffsetY -= itemHeightPx
-                            } else if (dragOffsetY < -threshold && currentCanMoveUp) {
-                                currentOnMoveUp()
-                                dragOffsetY += itemHeightPx
-                            }
-                        },
-                    )
-                },
-        )
-        Spacer(Modifier.width(10.dp))
         if (icon != null) {
             Box(
                 modifier = Modifier

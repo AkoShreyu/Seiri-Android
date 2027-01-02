@@ -55,6 +55,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.outlined.CollectionsBookmark
 import androidx.compose.material.icons.outlined.Computer
 import androidx.compose.material.icons.outlined.Delete
@@ -75,6 +76,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.ProgressIndicatorDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
@@ -147,6 +149,7 @@ import com.akoshreyu.seiri.ui.HomeProgressBar
 import com.akoshreyu.seiri.ui.LocalSeiriGraph
 import com.akoshreyu.seiri.ui.MediaThumbnail
 import com.akoshreyu.seiri.ui.R as UiR
+import com.akoshreyu.seiri.ui.ReorderableListItem
 import com.akoshreyu.seiri.tags.search.SearchGrammar
 import com.akoshreyu.seiri.ui.SeiriBrandHeader
 import com.akoshreyu.seiri.ui.SeiriCircularProgressIndicator
@@ -180,6 +183,7 @@ data class AlbumsHomeUiState(
     val albums: List<Album>,
     val pinnedPaths: Set<String>,
     val homePins: List<com.akoshreyu.seiri.data.HomePin>? = null,
+    val hiddenFolders: Set<String> = emptySet(),
     val albumSort: AlbumSort = AlbumSort.LastEdited,
     val albumManualOrder: List<String> = emptyList(),
     val indexStatus: IndexStatus = IndexStatus.Idle,
@@ -215,17 +219,19 @@ class AlbumsViewModel(
             preferences.albumSort,
             preferences.albumManualOrder,
             combine(
+                repository.hiddenFolders,
                 bridge?.bridgeEnabled ?: flowOf(false),
                 bridge?.activeProgress ?: flowOf(null),
-            ) { bridgeEnabled, bridgeProgress -> bridgeEnabled to bridgeProgress },
-        ) { showUntagged, pins, sort, manualOrder, bridgePair ->
-            HomeExtraPrefs(showUntagged, pins, sort, manualOrder, bridgePair.first, bridgePair.second)
+            ) { hidden, bridgeEnabled, bridgeProgress -> Triple(hidden, bridgeEnabled, bridgeProgress) },
+        ) { showUntagged, pins, sort, manualOrder, extra ->
+            HomeExtraPrefs(showUntagged, pins, extra.first, sort, manualOrder, extra.second, extra.third)
         },
     ) { browse, status, untagged, refreshing, prefs ->
         mapLibrary(browse, status, untagged).copy(
             showUntaggedCounts = prefs.showUntagged,
             refreshing = refreshing,
             homePins = HomePins.resolve(prefs.pins, browse.pinnedPaths),
+            hiddenFolders = prefs.hiddenFolders,
             albumSort = prefs.albumSort,
             albumManualOrder = prefs.albumManualOrder,
             bridgeEnabled = prefs.bridgeEnabled,
@@ -329,6 +335,7 @@ class AlbumsViewModel(
 private data class HomeExtraPrefs(
     val showUntagged: Boolean,
     val pins: List<String>?,
+    val hiddenFolders: Set<String>,
     val albumSort: AlbumSort,
     val albumManualOrder: List<String>,
     val bridgeEnabled: Boolean,
@@ -366,6 +373,7 @@ fun PinEditorScreen(
         HomePinEditor(
             pins = pins,
             albums = state.albums,
+            hiddenFolders = state.hiddenFolders,
             tags = tagChoices,
             onChange = viewModel::setHomePins,
             onSearchTags = viewModel::searchPinTags,
@@ -673,7 +681,7 @@ fun AlbumsHomeContent(
                                 ) {
                                     row.forEach { entry ->
                                         val folderPath = when (entry) {
-                                            is PinnedEntry.Folder -> entry.album.path
+                                            is PinnedEntry.Folder -> entry.path
                                             is PinnedEntry.ScreenshotsAlbum -> entry.album.path
                                             else -> null
                                         }
@@ -684,7 +692,7 @@ fun AlbumsHomeContent(
                                             onClick = {
                                                 when (entry) {
                                                     is PinnedEntry.Library -> onOpenShortcut(entry.shortcut.key)
-                                                    is PinnedEntry.Folder -> onOpenAlbum(entry.album.path)
+                                                    is PinnedEntry.Folder -> onOpenAlbum(entry.path)
                                                     is PinnedEntry.ScreenshotsAlbum -> onOpenAlbum(entry.album.path)
                                                     is PinnedEntry.TagPin -> onOpenQuery(SearchGrammar.tagToken(entry.category, entry.name))
                                                     PinnedEntry.All -> onOpenShortcut(AlbumSources.ALL)
@@ -1011,7 +1019,7 @@ private fun PinnedPill(
 ) {
     val title = when (entry) {
         is PinnedEntry.Library -> entry.shortcut.title.text()
-        is PinnedEntry.Folder -> entry.album.name
+        is PinnedEntry.Folder -> entry.name
         is PinnedEntry.ScreenshotsAlbum -> entry.album.name
         is PinnedEntry.TagPin -> entry.name
         PinnedEntry.All -> stringResource(UiR.string.shortcut_all)
@@ -1020,7 +1028,7 @@ private fun PinnedPill(
         PinnedEntry.HiddenFolders -> stringResource(R.string.menu_hidden_folders)
     }
     val untagged = when (entry) {
-        is PinnedEntry.Folder -> entry.album.untaggedCount
+        is PinnedEntry.Folder -> entry.album?.untaggedCount
         is PinnedEntry.ScreenshotsAlbum -> entry.album.untaggedCount
         else -> null
     }
@@ -1167,93 +1175,212 @@ internal fun HomePinEditor(
     onSearchTags: (String) -> Unit,
     contentBottomPadding: Dp,
     modifier: Modifier = Modifier,
+    hiddenFolders: Set<String> = emptySet(),
 ) {
     var query by rememberSaveable { mutableStateOf("") }
     LaunchedEffect(query) { onSearchTags(query) }
-    val rows = pinEditorRows(pins, albums, tags)
+    val rows = pinEditorRows(pins, albums, tags, hiddenFolders)
     LazyColumn(
         modifier = modifier,
-        contentPadding = PaddingValues(bottom = contentBottomPadding),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp + contentBottomPadding),
     ) {
         item(key = "edit-title") {
-            Text(
-                text = stringResource(R.string.pinned_edit),
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-                style = MaterialTheme.typography.titleMedium,
-            )
+            Column(modifier = Modifier.padding(start = 4.dp, end = 4.dp, top = 4.dp, bottom = 8.dp)) {
+                Text(
+                    text = stringResource(R.string.pinned),
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+                Text(
+                    text = "Drag the handle to reorder shortcut buttons.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 2.dp),
+                )
+            }
         }
         if (rows.pinned.isEmpty()) {
             item(key = "no-pinned") {
-                Text(
-                    text = stringResource(R.string.no_pinned_items),
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        text = stringResource(R.string.no_pinned_items),
+                        modifier = Modifier.padding(16.dp),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
         } else {
-            itemsIndexed(
-                items = rows.pinned,
-                key = { _, pin -> HomePins.encode(pin) },
-                contentType = { _, _ -> "pinned_row" },
-            ) { index, pin ->
-                PinnedEditorRow(
-                    label = pinLabel(pin, albums),
-                    icon = pinIcon(pin),
-                    moveUpEnabled = index > 0,
-                    moveDownEnabled = index < rows.pinned.lastIndex,
-                    onMoveUp = { onChange(HomePins.move(pins, index, index - 1)) },
-                    onMoveDown = { onChange(HomePins.move(pins, index, index + 1)) },
-                    onRemove = { onChange(HomePins.toggle(pins, pin)) },
-                )
+            item(key = "pinned-card") {
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column {
+                        rows.pinned.forEachIndexed { index, pin ->
+                            if (index > 0) {
+                                HorizontalDivider(
+                                    modifier = Modifier.padding(horizontal = 16.dp),
+                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+                                )
+                            }
+                            val isHidden = pin is HomePin.Folder && pin.path in hiddenFolders
+                            ReorderableListItem(
+                                canMoveUp = index > 0,
+                                canMoveDown = index < rows.pinned.lastIndex,
+                                rowHeight = 56.dp,
+                                onMoveUp = { onChange(HomePins.move(pins, index, index - 1)) },
+                                onMoveDown = { onChange(HomePins.move(pins, index, index + 1)) },
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(34.dp)
+                                        .clip(CircleShape)
+                                        .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        imageVector = pinIcon(pin),
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
+                                Text(
+                                    text = pinLabel(pin, albums),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .padding(horizontal = 12.dp),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                if (isHidden) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.VisibilityOff,
+                                        contentDescription = stringResource(R.string.menu_hidden_folders),
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier
+                                            .padding(end = 4.dp)
+                                            .size(18.dp),
+                                    )
+                                }
+                                IconButton(onClick = { onChange(HomePins.toggle(pins, pin)) }) {
+                                    Icon(
+                                        Icons.Filled.Close,
+                                        contentDescription = stringResource(UiR.string.action_unpin),
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
 
-        item(key = "shortcuts-title") {
-            Text(
-                text = stringResource(R.string.section_system_shortcuts),
-                modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 20.dp, bottom = 8.dp),
-                style = MaterialTheme.typography.titleMedium,
-            )
-        }
-        items(
-            items = rows.shortcuts,
-            key = { HomePins.encode(it) },
-            contentType = { "shortcut_row" },
-        ) { pin ->
-            PinAddRow(pinLabel(pin, albums), pinIcon(pin)) { onChange(HomePins.toggle(pins, pin)) }
+        if (rows.shortcuts.isNotEmpty()) {
+            item(key = "shortcuts-title") {
+                Text(
+                    text = stringResource(R.string.section_system_shortcuts),
+                    modifier = Modifier.padding(start = 4.dp, end = 4.dp, top = 20.dp, bottom = 8.dp),
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            }
+            item(key = "shortcuts-card") {
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column {
+                        rows.shortcuts.forEachIndexed { index, pin ->
+                            if (index > 0) {
+                                HorizontalDivider(
+                                    modifier = Modifier.padding(horizontal = 16.dp),
+                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+                                )
+                            }
+                            PinAddRow(
+                                label = pinLabel(pin, albums),
+                                icon = pinIcon(pin),
+                                isHidden = false,
+                                onAdd = { onChange(HomePins.toggle(pins, pin)) },
+                            )
+                        }
+                    }
+                }
+            }
         }
 
-        item(key = "folders-title") {
-            Text(
-                text = stringResource(R.string.section_folders),
-                modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 20.dp, bottom = 8.dp),
-                style = MaterialTheme.typography.titleMedium,
-            )
-        }
-        items(
-            items = rows.albums,
-            key = { HomePins.encode(it) },
-            contentType = { "album_row" },
-        ) { pin ->
-            PinAddRow(pinLabel(pin, albums), pinIcon(pin)) { onChange(HomePins.toggle(pins, pin)) }
+        if (rows.albums.isNotEmpty()) {
+            item(key = "folders-title") {
+                Text(
+                    text = stringResource(R.string.section_folders),
+                    modifier = Modifier.padding(start = 4.dp, end = 4.dp, top = 20.dp, bottom = 8.dp),
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            }
+            item(key = "folders-card") {
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column {
+                        rows.albums.forEachIndexed { index, pin ->
+                            if (index > 0) {
+                                HorizontalDivider(
+                                    modifier = Modifier.padding(horizontal = 16.dp),
+                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+                                )
+                            }
+                            val isHidden = pin is HomePin.Folder && pin.path in hiddenFolders
+                            PinAddRow(
+                                label = pinLabel(pin, albums),
+                                icon = pinIcon(pin),
+                                isHidden = isHidden,
+                                onAdd = { onChange(HomePins.toggle(pins, pin)) },
+                            )
+                        }
+                    }
+                }
+            }
         }
 
         item(key = "tags-title") {
             Text(
                 text = stringResource(R.string.section_tags),
-                modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 20.dp, bottom = 8.dp),
-                style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.padding(start = 4.dp, end = 4.dp, top = 20.dp, bottom = 8.dp),
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.primary,
             )
         }
         item(key = "tag-search") {
-            TextField(
+            OutlinedTextField(
                 value = query,
                 onValueChange = { query = it },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 4.dp),
+                    .padding(bottom = 8.dp),
                 singleLine = true,
+                shape = RoundedCornerShape(16.dp),
+                leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                trailingIcon = if (query.isNotEmpty()) {
+                    {
+                        IconButton(onClick = { query = "" }) {
+                            Icon(Icons.Filled.Close, contentDescription = null)
+                        }
+                    }
+                } else null,
                 label = { Text(stringResource(R.string.pin_search_tags)) },
             )
         }
@@ -1262,52 +1389,59 @@ internal fun HomePinEditor(
             key = { HomePins.encode(it) },
             contentType = { "tag_row" },
         ) { pin ->
-            PinAddRow(pinLabel(pin, albums), pinIcon(pin)) { onChange(HomePins.toggle(pins, pin)) }
+            PinAddRow(
+                label = pinLabel(pin, albums),
+                icon = pinIcon(pin),
+                isHidden = false,
+                onAdd = { onChange(HomePins.toggle(pins, pin)) },
+            )
         }
     }
 }
 
 @Composable
-private fun PinnedEditorRow(
+private fun PinAddRow(
     label: String,
     icon: ImageVector,
-    moveUpEnabled: Boolean,
-    moveDownEnabled: Boolean,
-    onMoveUp: () -> Unit,
-    onMoveDown: () -> Unit,
-    onRemove: () -> Unit,
+    isHidden: Boolean = false,
+    onAdd: () -> Unit,
 ) {
-    Row(Modifier.fillMaxWidth().padding(start = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-        Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
-        Text(
-            text = label,
-            modifier = Modifier.weight(1f).padding(start = 12.dp),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-        IconButton(onClick = onMoveUp, enabled = moveUpEnabled) {
-            Icon(Icons.Filled.KeyboardArrowUp, contentDescription = stringResource(R.string.pin_move_up))
-        }
-        IconButton(onClick = onMoveDown, enabled = moveDownEnabled) {
-            Icon(Icons.Filled.KeyboardArrowDown, contentDescription = stringResource(R.string.pin_move_down))
-        }
-        IconButton(onClick = onRemove) {
-            Icon(Icons.Filled.Close, contentDescription = stringResource(UiR.string.action_unpin))
-        }
-    }
-}
-
-@Composable
-private fun PinAddRow(label: String, icon: ImageVector, onAdd: () -> Unit) {
     Row(
         Modifier
             .fillMaxWidth()
             .combinedClickable(onClick = onAdd)
-            .padding(horizontal = 16.dp, vertical = 6.dp),
+            .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
-        Text(label, modifier = Modifier.weight(1f).padding(start = 12.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Box(
+            modifier = Modifier
+                .size(34.dp)
+                .clip(CircleShape)
+                .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+        }
+        Text(
+            text = label,
+            modifier = Modifier
+                .weight(1f)
+                .padding(horizontal = 12.dp),
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        if (isHidden) {
+            Icon(
+                imageVector = Icons.Outlined.VisibilityOff,
+                contentDescription = stringResource(R.string.menu_hidden_folders),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier
+                    .padding(end = 4.dp)
+                    .size(18.dp),
+            )
+        }
         Checkbox(checked = false, onCheckedChange = { onAdd() })
     }
 }

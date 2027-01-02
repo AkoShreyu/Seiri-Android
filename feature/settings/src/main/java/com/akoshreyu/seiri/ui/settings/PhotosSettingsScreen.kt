@@ -31,6 +31,9 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
@@ -39,15 +42,20 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.akoshreyu.seiri.data.UserPreferences
 import com.akoshreyu.seiri.settings.R
+import com.akoshreyu.seiri.ui.GridZoomLevel
 import com.akoshreyu.seiri.ui.R as UiR
+import com.akoshreyu.seiri.ui.cellDpForGridLevel
+import com.akoshreyu.seiri.ui.gridLevelFromCellDp
 
 @Composable
 fun PhotosSettingsScreen(
     zoomedInLayout: String,
+    gridCellDp: Int = UserPreferences.GRID_CELL_DEFAULT_DP,
     albumGrouping: String,
     showUntaggedCounts: Boolean,
     showTagCountBadges: Boolean,
     onZoomedInLayout: (String) -> Unit,
+    onGridCellDp: (Int) -> Unit = {},
     onAlbumGrouping: (String) -> Unit,
     onShowUntaggedCounts: (Boolean) -> Unit,
     onShowTagCountBadges: (Boolean) -> Unit,
@@ -107,6 +115,42 @@ fun PhotosSettingsScreen(
                             onClick = { onZoomedInLayout(UserPreferences.ZOOMED_IN_MASONRY) },
                             modifier = Modifier.weight(1f),
                         )
+                    }
+                }
+            }
+
+            // Default zoom level (for devices without pinch-to-zoom)
+            item {
+                val activeLevel = gridLevelFromCellDp(gridCellDp)
+                val options = listOf(
+                    GridZoomLevel.Month to "Compact (5 col)",
+                    GridZoomLevel.Day to "Normal (3 col)",
+                    GridZoomLevel.Comfortable to "Zoomed in",
+                )
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 12.dp),
+                ) {
+                    Text(
+                        text = "Zoom level",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.padding(horizontal = 24.dp, vertical = 6.dp),
+                    )
+                    SingleChoiceSegmentedButtonRow(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 4.dp),
+                    ) {
+                        options.forEachIndexed { index, (level, label) ->
+                            SegmentedButton(
+                                selected = activeLevel == level,
+                                onClick = { onGridCellDp(cellDpForGridLevel(level)) },
+                                shape = SegmentedButtonDefaults.itemShape(index = index, count = options.size),
+                                label = { Text(label, maxLines = 1) },
+                            )
+                        }
                     }
                 }
             }

@@ -13,3 +13,8 @@
 
 # WorkManager stores this class name. The factory constructs it.
 -keep class com.akoshreyu.seiri.data.FileJobWorker { *; }
+
+# ML Kit / Google Play Services unbundled barcode scanner.
+-keep class com.google.mlkit.** { *; }
+-keep class com.google.android.gms.common.moduleinstall.** { *; }
+-dontwarn com.google.mlkit.**

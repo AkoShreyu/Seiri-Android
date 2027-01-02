@@ -379,13 +379,14 @@ class MediaRepository(
                 randomSeed = randomSeed,
                 roomLoader = if (sort.usesRoomIndex) { limit, offset ->
                     val bound = boundScopeForAlbum(albumKey)
-                    if (bound == null) emptyList()
+                    if (bound == null) mediaStore.page(albumKey, snapshot().hidden, limit, offset, SearchSort.Newest, randomSeed)
                     else searchRunner.page(bound.copy(sort = sort), limit, offset)
                 } else null,
                 roomCount = if (sort.usesRoomIndex) {
                     {
                         val bound = boundScopeForAlbum(albumKey)
-                        if (bound == null) 0 else searchRunner.count(bound.copy(sort = sort)).toInt()
+                        if (bound == null) mediaStore.countAlbum(albumKey, snapshot().hidden)
+                        else searchRunner.count(bound.copy(sort = sort)).toInt()
                     }
                 } else null,
             )
@@ -701,8 +702,9 @@ class MediaRepository(
     ): List<MediaItem> =
         kotlinx.coroutines.withContext(Dispatchers.IO) {
             if (sort.usesRoomIndex) {
-                val bound = boundScopeForAlbum(albumKey) ?: return@withContext emptyList()
-                searchRunner.list(bound.copy(sort = sort), randomSeed)
+                val bound = boundScopeForAlbum(albumKey)
+                if (bound == null) mediaStore.listAlbum(albumKey, snapshot().hidden, SearchSort.Newest, randomSeed)
+                else searchRunner.list(bound.copy(sort = sort), randomSeed)
             } else {
                 mediaStore.listAlbum(albumKey, snapshot().hidden, sort, randomSeed)
             }

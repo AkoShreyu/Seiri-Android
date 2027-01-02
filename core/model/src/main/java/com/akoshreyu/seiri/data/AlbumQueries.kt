@@ -25,7 +25,8 @@ object AlbumQueries {
         trashedColumn: String = "is_trashed",
     ): SqlSelection? {
         // Trash lives under dot paths on API 35–37. The trashed flag is the filter.
-        val visibility = if (key == AlbumSources.TRASH) {
+        // An explicit folder:<path> shortcut may open a hidden album directly.
+        val visibility = if (key == AlbumSources.TRASH || AlbumSources.folderPath(key) != null) {
             null
         } else {
             FolderRules.visibilitySelection(dataColumn, hiddenFolders)

@@ -151,6 +151,7 @@ fun SeiriNavHost(
     val themeMode by settingsViewModel.themeMode.collectAsStateWithLifecycle()
     val dynamicColor by settingsViewModel.dynamicColor.collectAsStateWithLifecycle()
     val gridSpacing by settingsViewModel.gridSpacingDp.collectAsStateWithLifecycle()
+    val gridCellDp by settingsViewModel.gridCellDp.collectAsStateWithLifecycle()
     val deviceAlbumsColumns by settingsViewModel.deviceAlbumsColumns.collectAsStateWithLifecycle()
     val albumGrouping by settingsViewModel.albumGrouping.collectAsStateWithLifecycle()
     val zoomedInLayout by settingsViewModel.zoomedInLayout.collectAsStateWithLifecycle()
@@ -426,7 +427,10 @@ fun SeiriNavHost(
                     }
                     composable<HiddenFoldersRoute> {
                         ProvideTransition {
-                            HiddenFoldersScreen(onBack = { navController.popBackStack() })
+                            HiddenFoldersScreen(
+                                onBack = { navController.popBackStack() },
+                                onOpenFolder = { path -> navController.navigate(AlbumRoute(AlbumSources.folder(path))) },
+                            )
                         }
                     }
                     composable<PinEditorRoute> {
@@ -480,10 +484,12 @@ fun SeiriNavHost(
                         ProvideTransition {
                             PhotosSettingsScreen(
                                 zoomedInLayout = zoomedInLayout,
+                                gridCellDp = gridCellDp,
                                 albumGrouping = albumGrouping,
                                 showUntaggedCounts = showUntagged,
                                 showTagCountBadges = showTagBadges,
                                 onZoomedInLayout = { settingsViewModel.setZoomedInLayout(it) },
+                                onGridCellDp = { settingsViewModel.setGridCellDp(it) },
                                 onAlbumGrouping = { settingsViewModel.setAlbumGrouping(it) },
                                 onShowUntaggedCounts = { settingsViewModel.setShowUntaggedCounts(it) },
                                 onShowTagCountBadges = { settingsViewModel.setShowTagCountBadges(it) },

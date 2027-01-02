@@ -9,12 +9,20 @@
 
 package com.akoshreyu.seiri.ui.settings
 
+import android.app.Activity
 import android.content.Context
+import android.content.ContextWrapper
+import android.util.Log
 import com.google.android.gms.common.ConnectionResult
 import com.google.android.gms.common.GoogleApiAvailabilityLight
+import com.google.android.gms.common.api.ApiException
+import com.google.android.gms.common.api.CommonStatusCodes
+import com.google.android.gms.common.moduleinstall.InstallStatusListener
 import com.google.android.gms.common.moduleinstall.ModuleInstall
 import com.google.android.gms.common.moduleinstall.ModuleInstallRequest
+import com.google.android.gms.common.moduleinstall.ModuleInstallStatusUpdate
 import com.google.mlkit.vision.barcode.common.Barcode
+import com.google.mlkit.vision.codescanner.GmsBarcodeScanner
 import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
 import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
 
@@ -26,30 +34,79 @@ internal enum class QrAvailability {
 
 /**
  * Checks Google Play Services and the unbundled ML Kit barcode scanner module.
- * When Play Services is present but the module is missing, [installAndScan] downloads it
- * before launching the scanner. On devices without Play Services, callers keep the button
- * visible and show an explanatory message only when tapped.
+ * Always unwraps an Activity context, inspects actual GMS status codes, installs the module
+ * with an [InstallStatusListener] when missing, and surfaces specific actionable errors.
  */
 internal object QrScannerSupport {
+    private const val TAG = "QrScannerSupport"
+
+    private fun scannerOptions(): GmsBarcodeScannerOptions =
+        GmsBarcodeScannerOptions.Builder()
+            .setBarcodeFormats(Barcode.FORMAT_QR_CODE)
+            .enableAutoZoom()
+            .build()
+
+    private tailrec fun Context.findActivity(): Activity? = when (this) {
+        is Activity -> this
+        is ContextWrapper -> baseContext?.findActivity()
+        else -> null
+    }
+
+    private fun createScanner(context: Context): GmsBarcodeScanner {
+        val target = context.findActivity() ?: context
+        return GmsBarcodeScanning.getClient(target, scannerOptions())
+    }
+
+    private fun playServicesError(status: Int): String = when (status) {
+        ConnectionResult.SERVICE_VERSION_UPDATE_REQUIRED,
+        ConnectionResult.SERVICE_UPDATING,
+        -> "Google Play Services needs to update before QR scanning can be used."
+        ConnectionResult.SERVICE_DISABLED ->
+            "Google Play Services is disabled. Enable it to scan QR codes, or enter the code manually."
+        else -> UNAVAILABLE_MESSAGE
+    }
+
+    private fun taskErrorMessage(error: Throwable): String {
+        val statusCode = (error as? ApiException)?.statusCode
+        Log.w(TAG, "QR scanner task failed (status=$statusCode): ${error.message}", error)
+        return when (statusCode) {
+            CommonStatusCodes.NETWORK_ERROR,
+            CommonStatusCodes.TIMEOUT,
+            -> "Network error while preparing the QR scanner. Check your connection or enter the code manually."
+            CommonStatusCodes.API_NOT_CONNECTED,
+            CommonStatusCodes.CONNECTION_SUSPENDED_DURING_CALL,
+            -> "Google Play Services connection was interrupted. Please try again."
+            CommonStatusCodes.DEVELOPER_ERROR ->
+                "QR scanner is unavailable in this build. Enter the PC IP and 6-digit code manually."
+            else -> FAILED_MESSAGE
+        }
+    }
+
     fun checkAvailability(context: Context, onResult: (QrAvailability) -> Unit) {
         val playStatus = runCatching {
             GoogleApiAvailabilityLight.getInstance().isGooglePlayServicesAvailable(context)
-        }.getOrElse { ConnectionResult.SERVICE_MISSING }
+        }.getOrElse {
+            Log.w(TAG, "Play Services availability check threw", it)
+            ConnectionResult.SERVICE_MISSING
+        }
         if (playStatus != ConnectionResult.SUCCESS) {
+            Log.w(TAG, "Play Services unavailable: status=$playStatus")
             onResult(QrAvailability.Unavailable)
             return
         }
         runCatching {
-            val scanner = GmsBarcodeScanning.getClient(context)
-            ModuleInstall.getClient(context)
-                .areModulesAvailable(scanner)
+            val scanner = createScanner(context)
+            val moduleClient = ModuleInstall.getClient(context.findActivity() ?: context)
+            moduleClient.areModulesAvailable(scanner)
                 .addOnSuccessListener { response ->
                     onResult(if (response.areModulesAvailable()) QrAvailability.Ready else QrAvailability.NeedsDownload)
                 }
-                .addOnFailureListener {
-                    onResult(QrAvailability.Unavailable)
+                .addOnFailureListener { error ->
+                    Log.w(TAG, "areModulesAvailable failed", error)
+                    onResult(QrAvailability.NeedsDownload)
                 }
-        }.onFailure {
+        }.onFailure { error ->
+            Log.w(TAG, "createScanner/ModuleInstall threw", error)
             onResult(QrAvailability.Unavailable)
         }
     }
@@ -62,76 +119,99 @@ internal object QrScannerSupport {
     ) {
         val playStatus = runCatching {
             GoogleApiAvailabilityLight.getInstance().isGooglePlayServicesAvailable(context)
-        }.getOrElse { ConnectionResult.SERVICE_MISSING }
+        }.getOrElse {
+            Log.w(TAG, "Play Services check threw in installAndScan", it)
+            ConnectionResult.SERVICE_MISSING
+        }
         if (playStatus != ConnectionResult.SUCCESS) {
-            onFailed(UNAVAILABLE_MESSAGE)
+            Log.w(TAG, "Play Services status in installAndScan: $playStatus")
+            onFailed(playServicesError(playStatus))
             return
         }
-        val scanner = runCatching { GmsBarcodeScanning.getClient(context) }.getOrNull()
-        if (scanner == null) {
-            onFailed(UNAVAILABLE_MESSAGE)
+        val scanner = runCatching { createScanner(context) }.getOrElse { error ->
+            onFailed(taskErrorMessage(error))
             return
         }
-        val client = ModuleInstall.getClient(context)
+        val client = ModuleInstall.getClient(context.findActivity() ?: context)
         client.areModulesAvailable(scanner)
             .addOnSuccessListener { response ->
                 if (response.areModulesAvailable()) {
-                    scanQr(context, onScanned) { onFailed(FAILED_MESSAGE) }
+                    scanWithClient(scanner, onScanned) { err ->
+                        onFailed(err?.let(::taskErrorMessage) ?: FAILED_MESSAGE)
+                    }
                     return@addOnSuccessListener
                 }
                 onInstalling(true)
+                var listenerRef: InstallStatusListener? = null
+                val listener = InstallStatusListener { update ->
+                    when (update.installState) {
+                        ModuleInstallStatusUpdate.InstallState.STATE_COMPLETED -> {
+                            onInstalling(false)
+                            listenerRef?.let { runCatching { client.unregisterListener(it) } }
+                            scanWithClient(scanner, onScanned) { err ->
+                                onFailed(err?.let(::taskErrorMessage) ?: FAILED_MESSAGE)
+                            }
+                        }
+                        ModuleInstallStatusUpdate.InstallState.STATE_FAILED,
+                        ModuleInstallStatusUpdate.InstallState.STATE_CANCELED,
+                        -> {
+                            onInstalling(false)
+                            listenerRef?.let { runCatching { client.unregisterListener(it) } }
+                            Log.w(TAG, "ModuleInstall failed: code=${update.errorCode}, state=${update.installState}")
+                            onFailed(FAILED_MESSAGE)
+                        }
+                        else -> Unit
+                    }
+                }
+                listenerRef = listener
                 val request = ModuleInstallRequest.newBuilder()
                     .addApi(scanner)
+                    .setListener(listener)
                     .build()
                 client.installModules(request)
                     .addOnSuccessListener { installResponse ->
-                        onInstalling(false)
                         if (installResponse.areModulesAlreadyInstalled()) {
-                            scanQr(context, onScanned) { onFailed(FAILED_MESSAGE) }
-                        } else {
-                            // Play Services installs in background if not immediate; retry check cleanly.
-                            checkAvailability(context) { next ->
-                                if (next == QrAvailability.Ready) {
-                                    scanQr(context, onScanned) { onFailed(FAILED_MESSAGE) }
-                                } else {
-                                    onFailed("Downloading Google Play Services QR scanner module. Try again in a moment, or enter the code manually.")
-                                }
+                            onInstalling(false)
+                            runCatching { client.unregisterListener(listener) }
+                            scanWithClient(scanner, onScanned) { err ->
+                                onFailed(err?.let(::taskErrorMessage) ?: FAILED_MESSAGE)
                             }
                         }
                     }
-                    .addOnFailureListener {
+                    .addOnFailureListener { error ->
                         onInstalling(false)
-                        onFailed(UNAVAILABLE_MESSAGE)
+                        runCatching { client.unregisterListener(listener) }
+                        onFailed(taskErrorMessage(error))
                     }
             }
-            .addOnFailureListener {
-                onFailed(UNAVAILABLE_MESSAGE)
+            .addOnFailureListener { error ->
+                // Try launching the scanner directly in case Play Services already bundles it
+                // even when ModuleInstall is unsupported on this device.
+                Log.w(TAG, "areModulesAvailable failed, attempting direct startScan", error)
+                scanWithClient(scanner, onScanned) { scanErr ->
+                    onFailed(taskErrorMessage(scanErr ?: error))
+                }
             }
     }
 
-    fun scanQr(
-        context: Context,
+    private fun scanWithClient(
+        scanner: GmsBarcodeScanner,
         onScanned: (String) -> Unit,
-        onUnavailableOrFailed: () -> Unit,
+        onFailed: (Throwable?) -> Unit,
     ) {
         runCatching {
-            val options = GmsBarcodeScannerOptions.Builder()
-                .setBarcodeFormats(Barcode.FORMAT_QR_CODE)
-                .enableAutoZoom()
-                .build()
-            GmsBarcodeScanning.getClient(context, options)
-                .startScan()
+            scanner.startScan()
                 .addOnSuccessListener { barcode ->
                     val raw = barcode.rawValue
                     if (!raw.isNullOrBlank()) {
                         onScanned(raw)
                     }
                 }
-                .addOnFailureListener {
-                    onUnavailableOrFailed()
+                .addOnFailureListener { error ->
+                    onFailed(error)
                 }
-        }.onFailure {
-            onUnavailableOrFailed()
+        }.onFailure { error ->
+            onFailed(error)
         }
     }
 

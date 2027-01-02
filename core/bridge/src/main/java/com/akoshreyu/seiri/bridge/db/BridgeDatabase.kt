@@ -284,6 +284,9 @@ interface BridgeDao {
         retryable: Boolean = false,
     )
 
+    @Query("SELECT * FROM bridge_job_item WHERE local_job_id = :localJobId ORDER BY id ASC LIMIT :limit")
+    fun observePreviewItems(localJobId: String, limit: Int = 4): Flow<List<BridgeJobItemEntity>>
+
     @Query(
         """
         UPDATE bridge_job_item SET
