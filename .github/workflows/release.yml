@@ -9,6 +9,10 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   release:
     runs-on: ubuntu-latest
@@ -83,17 +87,64 @@ jobs:
           RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
           RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
         run: |
-          if [ -z "$RELEASE_KEYSTORE_B64" ] || [ -z "$RELEASE_KEYSTORE_PASSWORD" ] || [ -z "$RELEASE_KEY_ALIAS" ] || [ -z "$RELEASE_KEY_PASSWORD" ]; then
-            echo "Missing release signing secrets." >&2
+          set -euo pipefail
+          if [ -z "$RELEASE_KEYSTORE_B64" ] || [ -z "$RELEASE_KEYSTORE_PASSWORD" ] || [ -z "$RELEASE_KEY_ALIAS" ]; then
+            echo "Missing release signing secrets (RELEASE_KEYSTORE_B64, RELEASE_KEYSTORE_PASSWORD, RELEASE_KEY_ALIAS)." >&2
             exit 1
           fi
           KEYSTORE_PATH="$RUNNER_TEMP/release.jks"
-          echo "$RELEASE_KEYSTORE_B64" | base64 -d > "$KEYSTORE_PATH"
+          # Strip whitespace/newlines/CRLF that can be introduced when a secret is pasted.
+          if ! printf '%s' "$RELEASE_KEYSTORE_B64" | tr -d '[:space:]' | base64 -d > "$KEYSTORE_PATH"; then
+            echo "RELEASE_KEYSTORE_B64 is not valid base64." >&2
+            exit 1
+          fi
+          chmod 600 "$KEYSTORE_PATH"
+
+          export KS_PASS="$RELEASE_KEYSTORE_PASSWORD"
+          if ! keytool -list -keystore "$KEYSTORE_PATH" -storepass:env KS_PASS > "$RUNNER_TEMP/ks-list.txt" 2>&1; then
+            echo "Could not open the release keystore with RELEASE_KEYSTORE_PASSWORD (wrong password or corrupted keystore)." >&2
+            exit 1
+          fi
+          if ! grep -qE "^${RELEASE_KEY_ALIAS}," "$RUNNER_TEMP/ks-list.txt"; then
+            echo "RELEASE_KEY_ALIAS does not name a key entry in the release keystore." >&2
+            exit 1
+          fi
+
+          # Probe which password unlocks the private key by signing a throwaway jar.
+          PROBE_DIR="$RUNNER_TEMP/sign-probe"
+          mkdir -p "$PROBE_DIR" && echo probe > "$PROBE_DIR/probe.txt"
+          can_unlock_key() {
+            rm -f "$PROBE_DIR/probe.jar"
+            (cd "$PROBE_DIR" && jar cf probe.jar probe.txt) || return 1
+            jarsigner -keystore "$KEYSTORE_PATH" -storepass:env KS_PASS -keypass:env PROBE_KEY_PASS \
+              "$PROBE_DIR/probe.jar" "$RELEASE_KEY_ALIAS" > "$PROBE_DIR/jarsigner.log" 2>&1
+          }
+
+          KEY_PASS=""
+          if [ -n "$RELEASE_KEY_PASSWORD" ]; then
+            export PROBE_KEY_PASS="$RELEASE_KEY_PASSWORD"
+            if can_unlock_key; then
+              KEY_PASS="$RELEASE_KEY_PASSWORD"
+            fi
+          fi
+          if [ -z "$KEY_PASS" ]; then
+            export PROBE_KEY_PASS="$RELEASE_KEYSTORE_PASSWORD"
+            if can_unlock_key; then
+              KEY_PASS="$RELEASE_KEYSTORE_PASSWORD"
+              echo "::warning::RELEASE_KEY_PASSWORD does not unlock the private key; using RELEASE_KEYSTORE_PASSWORD, which does (PKCS12 keystores always use the store password for their keys)."
+            else
+              echo "Neither RELEASE_KEY_PASSWORD nor RELEASE_KEYSTORE_PASSWORD unlocks the private key '$RELEASE_KEY_ALIAS'." >&2
+              exit 1
+            fi
+          fi
+          rm -rf "$PROBE_DIR" "$RUNNER_TEMP/ks-list.txt"
+
+          echo "::add-mask::$KEY_PASS"
           {
             echo "SEIRI_KEYSTORE_FILE=$KEYSTORE_PATH"
             echo "SEIRI_KEYSTORE_PASSWORD=$RELEASE_KEYSTORE_PASSWORD"
             echo "SEIRI_KEY_ALIAS=$RELEASE_KEY_ALIAS"
-            echo "SEIRI_KEY_PASSWORD=$RELEASE_KEY_PASSWORD"
+            echo "SEIRI_KEY_PASSWORD=$KEY_PASS"
           } >> "$GITHUB_ENV"
 
       - name: Build release APK, run unit tests and lint
@@ -101,20 +152,30 @@ jobs:
 
       - name: Verify APK signature and prepare release assets
         run: |
+          set -euo pipefail
           APK_IN="app/build/outputs/apk/release/app-release.apk"
           APKSIGNER="$(ls -1d "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -n 1)"
-          CERT_OUT="$("$APKSIGNER" verify --print-certs "$APK_IN")"
-          echo "$CERT_OUT"
+          "$APKSIGNER" verify --verbose --print-certs "$APK_IN" | tee "$RUNNER_TEMP/apksigner.txt"
           EXPECTED_SHA256="93da8ca97c2c60750ed65c9dcde5f720628296fed587549c93abfd06c9c310be"
-          ACTUAL_SHA256="$(printf '%s\n' "$CERT_OUT" | sed -n 's/.*SHA-256 digest:[[:space:]]*//p' | tr -d ':' | tr '[:upper:]' '[:lower:]' | head -n 1)"
+          ACTUAL_SHA256="$(sed -n 's/.*SHA-256 digest:[[:space:]]*//p' "$RUNNER_TEMP/apksigner.txt" | tr -d ':' | tr '[:upper:]' '[:lower:]' | head -n 1)"
           if [ "$ACTUAL_SHA256" != "$EXPECTED_SHA256" ]; then
             echo "Unexpected release signing certificate SHA-256: $ACTUAL_SHA256" >&2
+            exit 1
+          fi
+          AAPT="$(ls -1d "$ANDROID_HOME"/build-tools/*/aapt2 | sort -V | tail -n 1)"
+          BADGING="$("$AAPT" dump badging "$APK_IN" | head -n 1)"
+          echo "$BADGING"
+          APK_VER="$(printf '%s\n' "$BADGING" | sed -n "s/.*versionName='\([^']*\)'.*/\1/p")"
+          if [ "$APK_VER" != "$VER" ]; then
+            echo "APK versionName '$APK_VER' != expected '$VER'" >&2
             exit 1
           fi
           OUT_DIR="$RUNNER_TEMP/release-assets"
           mkdir -p "$OUT_DIR"
           cp "$APK_IN" "$OUT_DIR/Seiri-${VER}.apk"
-          (cd "$OUT_DIR" && sha256sum "Seiri-${VER}.apk" > "Seiri-${VER}.apk.sha256")
+          # The in-app updater requires both Seiri-<ver>.apk and Seiri-<ver>.apk.sha256.
+          (cd "$OUT_DIR" && sha256sum "Seiri-${VER}.apk" > "Seiri-${VER}.apk.sha256" && sha256sum "Seiri-${VER}.apk" > SHA256SUMS.txt)
+          cat "$OUT_DIR/SHA256SUMS.txt"
 
       - name: Upload release APK artifact (dry run & verification)
         uses: actions/upload-artifact@v7
@@ -123,6 +184,7 @@ jobs:
           path: |
             ${{ runner.temp }}/release-assets/Seiri-${{ env.VER }}.apk
             ${{ runner.temp }}/release-assets/Seiri-${{ env.VER }}.apk.sha256
+            ${{ runner.temp }}/release-assets/SHA256SUMS.txt
 
       - name: Upload R8 mapping artifact
         uses: actions/upload-artifact@v7
@@ -135,6 +197,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            echo "Release $GITHUB_REF_NAME already exists; refusing to overwrite it." >&2
+            exit 1
+          fi
           FLAGS=()
           if [[ "$VER" == *-* ]]; then
             FLAGS+=(--prerelease)
@@ -142,9 +208,15 @@ jobs:
           gh release create "$GITHUB_REF_NAME" \
             "$RUNNER_TEMP/release-assets/Seiri-${VER}.apk" \
             "$RUNNER_TEMP/release-assets/Seiri-${VER}.apk.sha256" \
+            "$RUNNER_TEMP/release-assets/SHA256SUMS.txt" \
             --title "Seiri Gallery ${VER}" \
             --notes-file "$RUNNER_TEMP/notes.md" \
+            --verify-tag \
             "${FLAGS[@]}"
+
+      - name: Delete decoded keystore
+        if: always()
+        run: rm -f "$RUNNER_TEMP/release.jks" "$RUNNER_TEMP/ks-list.txt"; rm -rf "$RUNNER_TEMP/sign-probe"
 
       - if: failure()
         uses: actions/upload-artifact@v7
